@@ -56,7 +56,7 @@ check:
   covers: all
 coverage:
   status: MULTI_INPUT
-  reason: default generated matrix plus two larger ones through -s
+  reason: default generated matrix plus four larger ones through -s
 inputs:
 - id: s110503
   case: spmv-random
@@ -111,6 +111,42 @@ inputs:
   build_config: null
   backends_validated:
   - cuda
+- id: s7072192
+  case: spmv-random
+  variant: size
+  source:
+    kind: derived
+    derivation: -s 7072192 (64x rows)
+  params:
+    rows: 7072192
+    loop: default
+  args:
+  - -s
+  - '7072192'
+  runtime_config:
+    gpus: 1
+  build_config: null
+  backends_validated:
+  - cuda
+  notes: 'selected 2026-11-03 for performance modeling: kernels dominate the ROI on a B200 (trial run, tools/timing): 97.7 % of the ROI in kernels, 387 us per SpMV'
+- id: s28288768
+  case: spmv-random
+  variant: size
+  source:
+    kind: derived
+    derivation: -s 28288768 (256x rows)
+  params:
+    rows: 28288768
+    loop: default
+  args:
+  - -s
+  - '28288768'
+  runtime_config:
+    gpus: 1
+  build_config: null
+  backends_validated:
+  - cuda
+  notes: 'selected 2026-11-03 for performance modeling: kernels dominate the ROI on a B200 (trial run, tools/timing): 99.3 % of the ROI in kernels, 1.55 ms per SpMV'
 - id: probe-real
   purpose: correctness-probe
   probe_basis: >-

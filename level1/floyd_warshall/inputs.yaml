@@ -88,3 +88,43 @@ inputs:
   build_config: null
   backends_validated:
   - cuda
+- id: size4000
+  case: floyd-warshall
+  variant: size
+  source:
+    kind: upstream-parameterized
+    upstream:
+      repo: LLNL/RAJAPerf
+      version: b0f1cd36afd7c2ac57fcb1dc676012be28fb1327
+      path: 'upstream --size mechanism: problem size 4000 (N vertices (N^3 work)); reps unchanged'
+  params:
+    size: 4000
+    reps: 8
+  args:
+  - '4000'
+  - '8'
+  runtime_config:
+    gpus: 1
+  build_config: null
+  backends_validated:
+  - cuda
+  notes: 'selected 2026-11-03 for performance modeling: kernels dominate the ROI on a B200 (trial run, tools/timing): 99.6 % of the ROI in kernels, 61.5 us per k-step kernel (size2000: 10 us)'
+- id: size6000-r2
+  case: floyd-warshall
+  variant: size
+  source:
+    kind: derived
+    derivation: 'problem size 6000 through the port''s size argument (upstream --size mechanism) with 2 reps instead
+      of 8, which keeps the ROI near 2 s and the one-time CPU validation (reps x N^3 relaxations) at minutes'
+  params:
+    size: 6000
+    reps: 2
+  args:
+  - '6000'
+  - '2'
+  runtime_config:
+    gpus: 1
+  build_config: null
+  backends_validated:
+  - cuda
+  notes: 'selected 2026-11-03 for performance modeling: kernels dominate the ROI on a B200 (trial run, tools/timing): 99.8 % of the ROI in kernels, 140 us per k-step kernel'

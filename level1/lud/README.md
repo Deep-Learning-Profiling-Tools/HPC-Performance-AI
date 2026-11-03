@@ -80,6 +80,10 @@ line for line in all 55 runs where both ran)
 | s256  | 3.82e-6 | 1.34e-5 | 1.33e-5 | 2.8e-13 |
 | s2048 | 9.48e-6 | 2.10e-5 | 1.80e-5 | 2.3e-12 |
 | s8192 | 2.78e-5 | 3.62e-5 | 1.93e-5 | 9.1e-12 |
+| s16384 | 3.19e-5 | not run | not run | -- |
+| s24576 | 3.23e-5 | not run | not run | -- |
+
+s16384 and s24576 (registered 2026-11-03 for performance modeling) were checked with this check only, `tools/inputs check` on the B200 (residual 3.19e-5 / 3.23e-5, 0 elements above 1e-4); upstream's single-thread float32 recomposition was not run at these sizes (O(n^3): hours).
 
 * Accumulation: upstream sums L*U in float32 (no FMA: `-march=nocona`), so its verdict carries its own rounding
   (a-priori bound n u max(|L||U|) = 1.5e-4 / 1.2e-3 / 4.9e-3, measured at most 1.9e-5); this check's float64 error is

@@ -54,7 +54,7 @@ check:
   covers: all
 coverage:
   status: MULTI_INPUT
-  reason: three sizes of the upstream N.data sweep from the repository's deterministic generator
+  reason: three sizes of the upstream N.data sweep and a 1,048,576-node graph from the repository's deterministic generator
 inputs:
 - id: nodes16384
   case: pagerank-csr
@@ -114,6 +114,33 @@ inputs:
   backends_validated:
   - cuda
   input_form: file
+- id: nodes1048576-m1000
+  case: pagerank-csr
+  variant: size
+  source:
+    kind: derived
+    derivation: 'a 1,048,576-node graph from data/gen_input.py (the same generator, average out-degree 16, seed
+      20260831 + nodes as for the other derived sizes) and -m 1000 power iterations instead of 500, which amortises the
+      matrix upload that Run() repeats inside the ROI; no source change. 1000 keeps the scale drift of the
+      stored-f32 iteration (2.05e-8 per step, README "Scale-only variants") at 2.1e-5, inside the benchmark''s 3e-5
+      rule as at 500 iterations (2000 iterations would reach 4.1e-5)'
+  params:
+    nodes: 1048576
+    avg_out_degree: 16
+    max_iterations: 1000
+  args:
+  - -i
+  - build/pagerank/cuda/data/1048576.data
+  - -m
+  - '1000'
+  runtime_config:
+    gpus: 1
+  build_config: null
+  backends_validated:
+  - cuda
+  input_form: file
+  notes: 'added 2026-11-03 for performance modeling (89 us per iteration kernel on this graph; trial runs: 71 % of
+    the ROI in kernels and 24 % copies at -m 500, 91 % and 7.6 % at -m 2000)'
 - id: nodes16384-m5
   purpose: correctness-probe
   probe_basis: >-

@@ -24,7 +24,7 @@ baseline:
       rule: absent
 coverage:
   status: MULTI_INPUT
-  reason: upstream run line plus two larger grids
+  reason: upstream run line plus three larger grids
 inputs:
 - id: c100000-r100-p20
   case: pathfinder
@@ -86,6 +86,27 @@ inputs:
   build_config: null
   backends_validated:
   - cuda
+- id: c2000000-r250-p20
+  case: pathfinder
+  variant: size
+  source:
+    kind: derived
+    derivation: cols x20, rows x2.5
+  params:
+    cols: 2000000
+    rows: 250
+    pyramid_height: 20
+  args:
+  - '2000000'
+  - '250'
+  - '20'
+  runtime_config:
+    gpus: 1
+  build_config: null
+  backends_validated:
+  - cuda
+  notes: 'selected 2026-11-03 for performance modeling: kernels dominate the ROI on a B200 (trial run, tools/timing): 90.6 % of the ROI in kernels, 98.5 us per kernel; the ROI is only ~1.4 ms, and the program prints
+    the whole wall (~1 GB) to stdout after the ROI'
 golden:
   # tools/golden/README.md. make runs verify.py once with HPCPERF_CPU_REFERENCE=1 and HPCPERF_GOLDEN_DUMP: verify.py runs
   # the unmodified binary (which captures the final DP row it prints) and recomputes the minimum-path DP in pure Python

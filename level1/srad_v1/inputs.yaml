@@ -32,7 +32,7 @@ baseline:
       rule: present
 coverage:
   status: MULTI_INPUT
-  reason: the upstream image at three iteration counts (the image size is fixed by the only upstream input file)
+  reason: the upstream image at three iteration counts, and tiled to 6144^2 and 8192^2 by the program's own resize
 inputs:
 - id: iter100
   case: srad-v1-image
@@ -112,6 +112,60 @@ inputs:
   files:
   - data/image.pgm
   input_form: file
+- id: img6144sq-iter100
+  case: srad-v1-image
+  variant: size
+  source:
+    kind: derived
+    derivation: 'the upstream image (data/image.pgm, 502 x 458) tiled periodically to 6144 x 6144 by the program''s own
+      resize (cuda/resize.c) through the rows / cols arguments; 100 iterations and lambda 0.5 as upstream'
+  params:
+    iterations: 100
+    lambda: 0.5
+    rows: 6144
+    cols: 6144
+  args:
+  - '100'
+  - '0.5'
+  - '6144'
+  - '6144'
+  - level1/srad_v1/data/image.pgm
+  runtime_config:
+    gpus: 1
+  build_config: null
+  backends_validated:
+  - cuda
+  files:
+  - data/image.pgm
+  input_form: file
+  notes: 'selected 2026-11-03 for performance modeling: kernels dominate the ROI on a B200 (trial run, tools/timing): 95.2 % of the ROI in kernels, 155 us per kernel (502 x 458: 27 %, 3.6 us)'
+- id: img8192sq-iter100
+  case: srad-v1-image
+  variant: size
+  source:
+    kind: derived
+    derivation: 'the upstream image (data/image.pgm, 502 x 458) tiled periodically to 8192 x 8192 by the program''s own
+      resize (cuda/resize.c) through the rows / cols arguments; 100 iterations and lambda 0.5 as upstream'
+  params:
+    iterations: 100
+    lambda: 0.5
+    rows: 8192
+    cols: 8192
+  args:
+  - '100'
+  - '0.5'
+  - '8192'
+  - '8192'
+  - level1/srad_v1/data/image.pgm
+  runtime_config:
+    gpus: 1
+  build_config: null
+  backends_validated:
+  - cuda
+  files:
+  - data/image.pgm
+  input_form: file
+  notes: 'selected 2026-11-03 for performance modeling: kernels dominate the ROI on a B200 (trial run, tools/timing): 97.2 % of the ROI in kernels, 274 us per kernel (502 x 458: 27 %, 3.6 us)'
 - id: probe-edges-n20
   purpose: correctness-probe
   probe_basis: >-

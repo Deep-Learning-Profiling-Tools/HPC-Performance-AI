@@ -14,7 +14,10 @@ format read by PrBenchmark::LoadInputFile:
 Correctness semantics are unchanged: the GPU PageRank result is verified
 against the upstream CPU reference on the same matrix.
 
-Usage: gen_input.py <output_dir>   (writes 16384.data, 4096.data, 1024.data)
+Usage: gen_input.py <output_dir>   (writes 16384.data, 4096.data, 1024.data, 1048576.data)
+
+1048576.data (registered input nodes1048576-m1000, 2026-11-03: long enough kernels for performance
+modeling) is ~318 MB and takes ~25 s to write; it is generated with the others at configure time.
 """
 import random, sys, os
 
@@ -53,4 +56,5 @@ generate(16384, 20260831, "16384.data")       # the ctest default (unchanged: sa
 # Registered-input sizes (inputs.yaml): smaller points of the upstream N.data sweep, own seeds
 generate(4096, 20260831 + 4096, "4096.data")
 generate(1024, 20260831 + 1024, "1024.data")
+generate(1048576, 20260831 + 1048576, "1048576.data")   # nodes1048576-m1000 (performance-modeling size)
 print("pagerank input generated in", out_dir)

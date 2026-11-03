@@ -31,12 +31,12 @@ baseline:
 coverage:
   status: MULTI_INPUT
   reason: >-
-    classes A, B and C are materialized (B in the default build directory, A and C through
+    classes A, B, C and D are materialized (B in the default build directory, A, C and D through
     tools/inputs/npb_materialize_class.sh with the class headers under inputs/); the class is a
     compile-time upstream problem size
   upstream_inputs_not_added:
   - CLASS=S and W (upstream's tiny sanity classes, below the timer resolution)
-  - CLASS=D and E (upstream's large classes, not attempted within the single-GPU budget)
+  - "CLASS=E (upstream's largest class; its array sizes exceed the port's 32-bit int indexing)"
 inputs:
 - id: class-b
   case: npb-cg
@@ -107,4 +107,30 @@ inputs:
   - cuda
   notes: materialized as a separate build directory (the vendored sources with the class-C header); the
     class verification constants inside the port check the result
+  input_form: compile-time
+- id: class-d
+  case: npb-cg
+  variant: build-config
+  source:
+    kind: upstream-parameterized
+    upstream:
+      repo: GMAP/NPB-GPU
+      version: 3f12d84920ee315ab00ef283717c1e74b68f4d00
+      path: "NPB class D (upstream problem class; npbparams.hpp regenerated from the sys/setparams class table -> inputs/npbparams.D.hpp)"
+  params:
+    class: D
+  args: []
+  runtime_config:
+    gpus: 1
+  build_config:
+    CLASS: D
+    npbparams: level1/cg/inputs/npbparams.D.hpp
+    build_dir: build/cg/cuda-classD
+    materialize: tools/inputs/npb_materialize_class.sh cg D
+  binary: build/cg/cuda-classD/cg_cuda
+  backends_validated:
+  - cuda
+  notes: 'materialized as a separate build directory (the vendored sources with the class-D header); the class
+    verification constants inside the port check the result; about 9 GB of host and of device memory (~695 M nonzeros), 1-2 min of host set-up;
+    added 2026-11-03 for performance modeling (longer kernels than class C)'
   input_form: compile-time
