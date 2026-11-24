@@ -4,7 +4,7 @@ schema: hpcperf-inputs-1
 benchmark: burgers_equation
 level: 1
 selector: null
-default_input: x8200-y8100-t100
+default_input: x2526-y2494-t100
 entry:
   kind: binary
   path: build/burgers_equation/cuda/burgers_equation_cuda
@@ -56,68 +56,84 @@ check:
   covers: all
 coverage:
   status: MULTI_INPUT
-  reason: upstream run line plus a larger grid and a longer integration
+  reason: three size tiers s / m / l (Level 1, 2026-11-24; tools/inputs/README.md "Size tiers")
+tiers:
+  basis: footprint
+  scaled:
+  - dim_x
+  - dim_y
+  fixed: steps 100 (the time steps, upstream default)
+  note: footprint = 4 x 8 B x X x Y (u, v, u_new, v_new) at upstream's 8200:8100 aspect
 inputs:
-- id: x8200-y8100-t100
+- id: x516-y510-t100
   case: burgers-2d
-  variant: default
+  variant: size
+  tier: s
+  footprint_bytes: 8421120
   source:
     kind: upstream-parameterized
     upstream:
       repo: ORNL/HeCBench
       version: 23714d9980070bc5543e99c11fd93ee6f79c6947
-      path: 'src/burger-cuda Makefile run: ./main 8200 8100 100 (= ctest)'
+      path: 'upstream grid arguments: 516 x 510'
   params:
-    dim_x: 8200
-    dim_y: 8100
+    dim_x: 516
+    dim_y: 510
     steps: 100
   args:
-  - '8200'
-  - '8100'
+  - '516'
+  - '510'
   - '100'
   runtime_config:
     gpus: 1
   build_config: null
-  backends_validated:
-  - cuda
-- id: x16400-y16200-t100
+  backends_validated: []
+- id: x1460-y1442-t100
   case: burgers-2d
   variant: size
+  tier: m
+  footprint_bytes: 67370240
   source:
-    kind: derived
-    derivation: grid 2x in each direction
+    kind: upstream-parameterized
+    upstream:
+      repo: ORNL/HeCBench
+      version: 23714d9980070bc5543e99c11fd93ee6f79c6947
+      path: 'upstream grid arguments: 1460 x 1442'
   params:
-    dim_x: 16400
-    dim_y: 16200
+    dim_x: 1460
+    dim_y: 1442
     steps: 100
   args:
-  - '16400'
-  - '16200'
+  - '1460'
+  - '1442'
   - '100'
   runtime_config:
     gpus: 1
   build_config: null
-  backends_validated:
-  - cuda
-- id: x8200-y8100-t1000
+  backends_validated: []
+- id: x2526-y2494-t100
   case: burgers-2d
-  variant: steps
+  variant: size
+  tier: l
+  footprint_bytes: 201595008
   source:
-    kind: derived
-    derivation: 10x the time steps on the default grid
+    kind: upstream-parameterized
+    upstream:
+      repo: ORNL/HeCBench
+      version: 23714d9980070bc5543e99c11fd93ee6f79c6947
+      path: 'upstream grid arguments: 2526 x 2494'
   params:
-    dim_x: 8200
-    dim_y: 8100
-    steps: 1000
+    dim_x: 2526
+    dim_y: 2494
+    steps: 100
   args:
-  - '8200'
-  - '8100'
-  - '1000'
+  - '2526'
+  - '2494'
+  - '100'
   runtime_config:
     gpus: 1
   build_config: null
-  backends_validated:
-  - cuda
+  backends_validated: []
 - id: probe-x820-y810-t100
   purpose: correctness-probe
   probe_basis: >-

@@ -4,7 +4,7 @@ schema: hpcperf-inputs-1
 benchmark: binary_search
 level: 1
 selector: null
-default_input: n8388608
+default_input: n8388608-r1
 entry:
   kind: binary
   path: build/binary_search/cuda/binary_search_{version}_cuda
@@ -79,69 +79,77 @@ check:
   covers: all
 coverage:
   status: MULTI_INPUT
-  reason: upstream run line plus two larger element counts
+  reason: three size tiers s / m / l (Level 1, 2026-11-24; tools/inputs/README.md "Size tiers")
+tiers:
+  basis: footprint
+  scaled:
+  - elements
+  fixed: 'repeat 1 (pure repetition: every launch searches the same queries in the same array)'
+  note: footprint = 4 B x elements + 12 B x queries (2 x elements); powers of two as upstream
 inputs:
-- id: n8388608
+- id: n262144-r1
   case: binary-search
-  variant: default
+  variant: size
+  tier: s
+  footprint_bytes: 7340032
   source:
-    kind: upstream-parameterized
+    kind: derived
+    derivation: 'Level 1 size tier s: upstream element-count argument: 262144; repeat 1 (one pass)'
     upstream:
       repo: ORNL/HeCBench
       version: 23714d9980070bc5543e99c11fd93ee6f79c6947
-      path: 'src/binary-search-cuda Makefile run: ./main 8388608 100 (= ctest)'
+      path: 'upstream element-count argument: 262144; repeat 1 (one pass)'
+  params:
+    elements: 262144
+    repeat: 1
+  args:
+  - '262144'
+  - '1'
+  runtime_config:
+    gpus: 1
+  build_config: null
+  backends_validated: []
+- id: n2097152-r1
+  case: binary-search
+  variant: size
+  tier: m
+  footprint_bytes: 58720256
+  source:
+    kind: derived
+    derivation: 'Level 1 size tier m: upstream element-count argument: 2097152; repeat 1 (one pass)'
+    upstream:
+      repo: ORNL/HeCBench
+      version: 23714d9980070bc5543e99c11fd93ee6f79c6947
+      path: 'upstream element-count argument: 2097152; repeat 1 (one pass)'
+  params:
+    elements: 2097152
+    repeat: 1
+  args:
+  - '2097152'
+  - '1'
+  runtime_config:
+    gpus: 1
+  build_config: null
+  backends_validated: []
+- id: n8388608-r1
+  case: binary-search
+  variant: size
+  tier: l
+  footprint_bytes: 234881024
+  source:
+    kind: derived
+    derivation: 'Level 1 size tier l: upstream element-count argument: 8388608; repeat 1 (one pass)'
+    upstream:
+      repo: ORNL/HeCBench
+      version: 23714d9980070bc5543e99c11fd93ee6f79c6947
+      path: 'upstream element-count argument: 8388608; repeat 1 (one pass)'
   params:
     elements: 8388608
-    repeat: 100
+    repeat: 1
   args:
   - '8388608'
-  - '100'
+  - '1'
   runtime_config:
     gpus: 1
   build_config: null
-  backends_validated:
-  - cuda
-- id: n33554432
-  case: binary-search
-  variant: size
-  source:
-    kind: derived
-    derivation: elements x4
-  params:
-    elements: 33554432
-    repeat: 100
-  args:
-  - '33554432'
-  - '100'
-  runtime_config:
-    gpus: 1
-  build_config: null
-  backends_validated:
-  - cuda
-- id: n134217728
-  # Queries from the corrected generator (2026-10-28, README "Input n134217728"). Real_t is float, so above 2^24
-  # a[i] = i and z = rand() % N are rounded; upstream's generator rounds 6 of this input's 268435456 queries (the
-  # integers 2^27-4 .. 2^27-2) to a[aSize-1] = 2^27, for which no r with r+1 < aSize satisfies verify()'s
-  # a[r] <= z < a[r+1] (verify() FAILed all four variants: bs1/bs2 returned N-1, bs3/bs4 N). cuda/main.cu now moves
-  # such a query to the largest float below a[aSize-1] (134217720; its one answer is r = N-4) -- upstream's intent
-  # "upper = n-1" in float. Same element count, rand() stream, a[] and every other query (bit-identical); params
-  # and args unchanged: the correction is part of the benchmark's generator (a no-op for n8388608 and n33554432,
-  # whose queries never reach a[aSize-1]), not an input knob. verify() PASS for all four variants (2026-10-28).
-  case: binary-search
-  variant: size
-  source:
-    kind: derived
-    derivation: 'elements x16; the 6 of 268435456 queries that upstream''s float generator rounds to a[aSize-1] (no
-      valid answer) are moved to the largest float below it (cuda/main.cu query-range correction, README "Input
-      n134217728")'
-  params:
-    elements: 134217728
-    repeat: 100
-  args:
-  - '134217728'
-  - '100'
-  runtime_config:
-    gpus: 1
-  build_config: null
-  backends_validated:
-  - cuda
+  backends_validated: []

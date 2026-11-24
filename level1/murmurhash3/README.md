@@ -81,3 +81,18 @@ ctest --test-dir build/murmurhash3/cuda --output-on-failure
 
 CUDA: 308 (3 source files, cuda/: driver `main.cu` 151, `impl/impl.h` 15, `impl/default.cu` 142; non-blank non-comment lines, recounted 2026-11-24 after the driver / implementation split -- method in level1/README.md)
 HIP: 308 (3 source files, hip/; same split)
+
+## Size tiers (Level 1, 2026-11-24)
+
+The registered performance inputs are three size tiers s / m / l of the task (device footprint targets 8 / 64 / 192 MiB; rule and schema: [tools/inputs/README.md](../../tools/inputs/README.md) "Size tiers"). They replaced the earlier performance inputs on 2026-11-24.
+
+- basis: footprint; scaled: keys
+- fixed: repeat 1 (pure repetition: every launch hashes the same keys -- cuda/impl/default.cu:183)
+- footprint: footprint = the packed key bytes (lengths rand() % 10000 after srand(3)) + 24 B x keys
+- default input: `k40000-r1`
+
+| id | tier | params | footprint (MiB) |
+|---|---|---|--:|
+| `k1700-r1` | s | keys 1700, repeat 1 | 8.1 |
+| `k13000-r1` | m | keys 13000, repeat 1 | 62.4 |
+| `k40000-r1` | l | keys 40000, repeat 1 | 192.3 |

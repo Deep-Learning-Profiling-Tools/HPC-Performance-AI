@@ -73,3 +73,18 @@ ctest --test-dir build/bitonic_sort/cuda --output-on-failure
 
 CUDA: 152 (3 source files, cuda/ + common/: driver `main.cu` 98, `impl/impl.h` 12, `impl/default.cu` 42; non-blank non-comment lines, recounted 2026-11-24 after the driver / implementation split -- method in level1/README.md)
 HIP: 152 (3 source files, hip/ + common/; same split)
+
+## Size tiers (Level 1, 2026-11-24)
+
+The registered performance inputs are three size tiers s / m / l of the task (device footprint targets 8 / 64 / 192 MiB; rule and schema: [tools/inputs/README.md](../../tools/inputs/README.md) "Size tiers"). They replaced the earlier performance inputs on 2026-11-24.
+
+- basis: footprint; scaled: exponent, elements
+- fixed: the seed 2 (second argument, registered as k)
+- footprint: footprint = 4 B x 2^exponent
+- default input: `exp24`
+
+| id | tier | params | footprint (MiB) |
+|---|---|---|--:|
+| `exp22` | s | exponent 22, elements 4194304, k 2 | 16.0 |
+| `exp24` | m | exponent 24, elements 16777216, k 2 | 64.0 |
+| `exp26` | l | exponent 26, elements 67108864, k 2 | 256.0 |

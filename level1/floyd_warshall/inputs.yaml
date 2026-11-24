@@ -4,7 +4,7 @@ schema: hpcperf-inputs-1
 benchmark: floyd_warshall
 level: 1
 selector: null
-default_input: size1000
+default_input: size1000-r1
 entry:
   kind: binary
   path: build/floyd_warshall/cuda/floyd_warshall_cuda
@@ -51,83 +51,77 @@ check:
   covers: all
 coverage:
   status: MULTI_INPUT
-  reason: upstream default size plus larger sizes through the port's size argument (upstream --size)
+  reason: three size tiers s / m / l (Level 1, 2026-11-24; tools/inputs/README.md "Size tiers")
+tiers:
+  basis: footprint
+  scaled:
+  - size
+  fixed: 'reps 1 (pure repetition: every repetition runs the size launches from the same pin into pout -- cuda/impl/default.cu:50-51)'
+  note: footprint = 2 x 8 B x size^2 (pin, pout)
 inputs:
-- id: size1000
-  case: floyd-warshall
-  variant: default
-  source:
-    kind: upstream-parameterized
-    upstream:
-      repo: LLNL/RAJAPerf
-      version: b0f1cd36afd7c2ac57fcb1dc676012be28fb1327
-      path: upstream default problem size 1000 (N vertices (N^3 work)), 8 reps (= ctest, no arguments)
-  params:
-    size: 1000
-    reps: 8
-  args: []
-  runtime_config:
-    gpus: 1
-  build_config: null
-  backends_validated:
-  - cuda
-- id: size2000
+- id: size1000-r1
   case: floyd-warshall
   variant: size
-  source:
-    kind: upstream-parameterized
-    upstream:
-      repo: LLNL/RAJAPerf
-      version: b0f1cd36afd7c2ac57fcb1dc676012be28fb1327
-      path: 'upstream --size mechanism: problem size 2000 (N vertices (N^3 work)); reps unchanged'
-  params:
-    size: 2000
-    reps: 8
-  args:
-  - '2000'
-  - '8'
-  runtime_config:
-    gpus: 1
-  build_config: null
-  backends_validated:
-  - cuda
-- id: size4000
-  case: floyd-warshall
-  variant: size
-  source:
-    kind: upstream-parameterized
-    upstream:
-      repo: LLNL/RAJAPerf
-      version: b0f1cd36afd7c2ac57fcb1dc676012be28fb1327
-      path: 'upstream --size mechanism: problem size 4000 (N vertices (N^3 work)); reps unchanged'
-  params:
-    size: 4000
-    reps: 8
-  args:
-  - '4000'
-  - '8'
-  runtime_config:
-    gpus: 1
-  build_config: null
-  backends_validated:
-  - cuda
-  notes: 'selected 2026-11-03 for performance modeling: kernels dominate the ROI on a B200 (trial run, tools/timing): 99.6 % of the ROI in kernels, 61.5 us per k-step kernel (size2000: 10 us); measured with the ROI of that date, the repetition loop only (the Level 1 rule ROI also holds the allocation, the uploads and the copy-back)'
-- id: size6000-r2
-  case: floyd-warshall
-  variant: size
+  tier: s
+  footprint_bytes: 16000000
   source:
     kind: derived
-    derivation: 'problem size 6000 through the port''s size argument (upstream --size mechanism) with 2 reps instead
-      of 8, which keeps the ROI near 2 s and the one-time CPU validation (reps x N^3 relaxations) at minutes'
+    derivation: 'Level 1 size tier s: upstream --size mechanism (setSize): problem size 1000; reps 1 (one pass)'
+    upstream:
+      repo: LLNL/RAJAPerf
+      version: b0f1cd36afd7c2ac57fcb1dc676012be28fb1327
+      path: 'upstream --size mechanism (setSize): problem size 1000; reps 1 (one pass)'
   params:
-    size: 6000
-    reps: 2
+    size: 1000
+    reps: 1
   args:
-  - '6000'
-  - '2'
+  - '1000'
+  - '1'
   runtime_config:
     gpus: 1
   build_config: null
-  backends_validated:
-  - cuda
-  notes: 'selected 2026-11-03 for performance modeling: kernels dominate the ROI on a B200 (trial run, tools/timing): 99.8 % of the ROI in kernels, 140 us per k-step kernel; measured with the ROI of that date, the repetition loop only (the Level 1 rule ROI also holds the allocation, the uploads and the copy-back)'
+  backends_validated: []
+- id: size2048-r1
+  case: floyd-warshall
+  variant: size
+  tier: m
+  footprint_bytes: 67108864
+  source:
+    kind: derived
+    derivation: 'Level 1 size tier m: upstream --size mechanism (setSize): problem size 2048; reps 1 (one pass)'
+    upstream:
+      repo: LLNL/RAJAPerf
+      version: b0f1cd36afd7c2ac57fcb1dc676012be28fb1327
+      path: 'upstream --size mechanism (setSize): problem size 2048; reps 1 (one pass)'
+  params:
+    size: 2048
+    reps: 1
+  args:
+  - '2048'
+  - '1'
+  runtime_config:
+    gpus: 1
+  build_config: null
+  backends_validated: []
+- id: size3544-r1
+  case: floyd-warshall
+  variant: size
+  tier: l
+  footprint_bytes: 200958976
+  source:
+    kind: derived
+    derivation: 'Level 1 size tier l: upstream --size mechanism (setSize): problem size 3544; reps 1 (one pass)'
+    upstream:
+      repo: LLNL/RAJAPerf
+      version: b0f1cd36afd7c2ac57fcb1dc676012be28fb1327
+      path: 'upstream --size mechanism (setSize): problem size 3544; reps 1 (one pass)'
+  params:
+    size: 3544
+    reps: 1
+  args:
+  - '3544'
+  - '1'
+  runtime_config:
+    gpus: 1
+  build_config: null
+  backends_validated: []

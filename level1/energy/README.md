@@ -106,3 +106,18 @@ Measured on the B200 against a scratch reference (2026-10-28): each candidate th
 
 CUDA: 500 (4 source files, cuda/ + common/: driver `main.cu` 176, `common/rp_common.hpp` 120, `impl/impl.h` 33, `impl/default.cu` 171; non-blank non-comment lines, recounted 2026-11-24 after the driver / implementation split -- method in level1/README.md)
 HIP: 500 (4 source files, hip/ + common/; same split)
+
+## Size tiers (Level 1, 2026-11-24)
+
+The registered performance inputs are three size tiers s / m / l of the task (device footprint targets 8 / 64 / 192 MiB; rule and schema: [tools/inputs/README.md](../../tools/inputs/README.md) "Size tiers"). They replaced the earlier performance inputs on 2026-11-24; correctness-probe inputs are unchanged.
+
+- basis: footprint; scaled: size
+- fixed: reps 1 (pure repetition: each repetition recomputes e_new and q_new from the unchanged inputs e_old, delvc, p_old, q_old, ... -- cuda/impl/default.cu:171)
+- footprint: footprint = 15 arrays x 8 B x size
+- default input: `size1700000-r1`
+
+| id | tier | params | footprint (MiB) |
+|---|---|---|--:|
+| `size70000-r1` | s | size 70000, reps 1 | 8.0 |
+| `size560000-r1` | m | size 560000, reps 1 | 64.1 |
+| `size1700000-r1` | l | size 1700000, reps 1 | 194.5 |

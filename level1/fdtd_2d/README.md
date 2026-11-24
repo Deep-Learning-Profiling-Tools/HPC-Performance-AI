@@ -74,3 +74,18 @@ ctest --test-dir build/fdtd_2d/cuda --output-on-failure
 
 CUDA: 310 (4 source files, cuda/ + common/: driver `main.cu` 84, `common/rp_common.hpp` 120, `impl/impl.h` 21, `impl/default.cu` 85; non-blank non-comment lines, recounted 2026-11-24 after the driver / implementation split -- method in level1/README.md)
 HIP: 310 (4 source files, hip/ + common/; same split)
+
+## Size tiers (Level 1, 2026-11-24)
+
+The registered performance inputs are three size tiers s / m / l of the task (device footprint targets 8 / 64 / 192 MiB; rule and schema: [tools/inputs/README.md](../../tools/inputs/README.md) "Size tiers"). They replaced the earlier performance inputs on 2026-11-24.
+
+- basis: footprint; scaled: size
+- fixed: reps 320 = the time steps (each step advances t and updates ey, ex, hz from the previous step's fields -- cuda/impl/default.cu:91-97; upstream default)
+- footprint: footprint = 3 x 8 B x size^2 (hz, ex, ey) + 8 B x tsteps (fict)
+- default input: `size1672`
+
+| id | tier | params | footprint (MiB) |
+|---|---|---|--:|
+| `size592` | s | size 592, reps 320 | 8.0 |
+| `size1672` | m | size 1672, reps 320 | 64.0 |
+| `size2896` | l | size 2896, reps 320 | 192.0 |

@@ -4,7 +4,7 @@ schema: hpcperf-inputs-1
 benchmark: block_scan
 level: 1
 selector: null
-default_input: g2227104
+default_input: g2227104-r1
 entry:
   kind: binary
   path: build/block_scan/cuda/block_scan_{version}_cuda
@@ -69,45 +69,81 @@ check:
   covers: all
 coverage:
   status: MULTI_INPUT
-  reason: ctest run line plus a 4x grid
+  reason: three size tiers s / m / l (Level 1, 2026-11-24; tools/inputs/README.md "Size tiers")
+tiers:
+  basis: work
+  scaled:
+  - grid_size
+  fixed: 'repeat 1 (pure repetition: every launch scans the same tile in every block -- cuda/impl/raking.cu:126)'
+  note: 'every block scans the same uploaded tile, so the device footprint (TILE_SIZE ints in, TILE_SIZE + 1 out) does not
+    grow: basis work, grid_size x8 per tier around the upstream default 2227104'
 inputs:
-- id: g2227104
+- id: g278388-r1
   case: block-scan
-  variant: default
+  variant: size
+  tier: s
+  footprint_bytes: 8196
   source:
-    kind: upstream-parameterized
+    kind: derived
+    derivation: 'Level 1 size tier s: upstream grid-size argument: 278388 blocks; repeat 1 (one pass)'
     upstream:
       repo: ORNL/HeCBench
       version: 23714d9980070bc5543e99c11fd93ee6f79c6947
-      path: 'src/block-scan-cuda (= ctest): ./main 2227104 100'
+      path: 'upstream grid-size argument: 278388 blocks; repeat 1 (one pass)'
   params:
-    grid_size: 2227104
-    repeat: 100
+    grid_size: 278388
+    repeat: 1
   args:
-  - '2227104'
-  - '100'
+  - '278388'
+  - '1'
   runtime_config:
     gpus: 1
   build_config: null
-  backends_validated:
-  - cuda
-- id: g8908416
+  backends_validated: []
+- id: g2227104-r1
   case: block-scan
   variant: size
+  tier: m
+  footprint_bytes: 8196
   source:
     kind: derived
-    derivation: grid size x4
+    derivation: 'Level 1 size tier m: upstream grid-size argument: 2227104 blocks; repeat 1 (one pass)'
+    upstream:
+      repo: ORNL/HeCBench
+      version: 23714d9980070bc5543e99c11fd93ee6f79c6947
+      path: 'upstream grid-size argument: 2227104 blocks; repeat 1 (one pass)'
   params:
-    grid_size: 8908416
-    repeat: 100
+    grid_size: 2227104
+    repeat: 1
   args:
-  - '8908416'
-  - '100'
+  - '2227104'
+  - '1'
   runtime_config:
     gpus: 1
   build_config: null
-  backends_validated:
-  - cuda
+  backends_validated: []
+- id: g17816832-r1
+  case: block-scan
+  variant: size
+  tier: l
+  footprint_bytes: 8196
+  source:
+    kind: derived
+    derivation: 'Level 1 size tier l: upstream grid-size argument: 17816832 blocks; repeat 1 (one pass)'
+    upstream:
+      repo: ORNL/HeCBench
+      version: 23714d9980070bc5543e99c11fd93ee6f79c6947
+      path: 'upstream grid-size argument: 17816832 blocks; repeat 1 (one pass)'
+  params:
+    grid_size: 17816832
+    repeat: 1
+  args:
+  - '17816832'
+  - '1'
+  runtime_config:
+    gpus: 1
+  build_config: null
+  backends_validated: []
 - id: probe-randsigned
   purpose: correctness-probe
   probe_basis: >-

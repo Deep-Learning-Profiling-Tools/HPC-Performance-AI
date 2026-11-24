@@ -4,7 +4,7 @@ schema: hpcperf-inputs-1
 benchmark: all_pairs_distance
 level: 1
 selector: null
-default_input: iter10000
+default_input: n1024-iter1
 entry:
   kind: binary
   path: build/all_pairs_distance/cuda/all_pairs_distance_{version}_cuda
@@ -72,27 +72,61 @@ check:
     reference/<input_id>.json (upstream compares each exactly with memcmp); no CPU reference is run'
   covers: all
 coverage:
-  status: SINGLE_INPUT
-  reason: the only runtime parameter is the repeat count (timing repetitions are not inputs); the problem size is
-    a compile-time constant upstream
+  status: MULTI_INPUT
+  reason: 'three size tiers s / m / l (Level 1, 2026-11-24)'
+tiers:
+  basis: footprint
+  scaled: [instances]
+  fixed: 'iterations 1 (pure repetition: each pass clears the distance matrix and recomputes it from the same unchanged
+    data, cuda/impl/k1.cu:78-82, k2.cu:116-120, k3.cu:86-90; the result is the last pass''s); attributes 4096
+    (upstream''s compile-time ATTRIBUTES, cuda/impl/impl.h:13); data: upstream''s srand(2), random() % 3 per attribute
+    (cuda/main.cu:98-112)'
+  note: 'footprint = instances x 4096 (the char attribute data) + 4 x instances^2 (the int distance matrix) bytes
+    (cuda/impl/k1.cu:62-66, the same two allocations in k2/k3). instances = the root of the footprint target, rounded
+    to a multiple of 32: 1024 (8 MiB exactly), 3616 (64.0 MiB), 6592 (191.5 MiB); work grows as instances^2 x 4096,
+    the l tier stays far below the 10 s ROI cap (time cap evaluated on the B200), so no tier was shrunk. The instance
+    count is a driver argument since 2026-11-24 (upstream: the compile-time INSTANCES = 224, still the default
+    without it); the driver refuses more than 46340 instances (int index of the instances^2 matrix, cuda/main.cu:82-86)'
 inputs:
-- id: iter10000
+- id: n1024-iter1
   case: all-pairs-distance
-  variant: default
+  variant: size
+  tier: s
+  footprint_bytes: 8388608
   source:
-    kind: upstream-parameterized
-    upstream:
-      repo: ORNL/HeCBench
-      version: 23714d9980070bc5543e99c11fd93ee6f79c6947
-      path: 'src/all-pairs-distance-cuda Makefile run: ./main 10000 (= ctest)'
-  params:
-    iterations: 10000
-  args:
-  - '10000'
-  runtime_config:
-    gpus: 1
+    kind: derived
+    derivation: 'Level 1 size tier s (device footprint ~8 MiB): 1024 instances of upstream''s 4096 random attributes (upstream: 224) through the driver''s optional <instances> argument; iterations 1 (pure repetition)'
+    upstream: {repo: ORNL/HeCBench, version: 23714d9980070bc5543e99c11fd93ee6f79c6947, path: 'src/all-pairs-distance-cuda: ./main <iterations> (Makefile run: ./main 10000; INSTANCES 224, ATTRIBUTES 4096 compile-time)'}
+  params: {instances: 1024, attributes: 4096, iterations: 1}
+  args: ['1', '1024']
+  runtime_config: {gpus: 1}
   build_config: null
-  backends_validated:
-  - cuda
-  notes: the only command-line parameter is the repetition count; the instance/attribute counts are compile-time
-    constants of the upstream source
+  backends_validated: []
+- id: n3616-iter1
+  case: all-pairs-distance
+  variant: size
+  tier: m
+  footprint_bytes: 67112960
+  source:
+    kind: derived
+    derivation: 'Level 1 size tier m (device footprint ~64 MiB): 3616 instances of upstream''s 4096 random attributes (upstream: 224) through the driver''s optional <instances> argument; iterations 1 (pure repetition)'
+    upstream: {repo: ORNL/HeCBench, version: 23714d9980070bc5543e99c11fd93ee6f79c6947, path: 'src/all-pairs-distance-cuda: ./main <iterations> (Makefile run: ./main 10000; INSTANCES 224, ATTRIBUTES 4096 compile-time)'}
+  params: {instances: 3616, attributes: 4096, iterations: 1}
+  args: ['1', '3616']
+  runtime_config: {gpus: 1}
+  build_config: null
+  backends_validated: []
+- id: n6592-iter1
+  case: all-pairs-distance
+  variant: size
+  tier: l
+  footprint_bytes: 200818688
+  source:
+    kind: derived
+    derivation: 'Level 1 size tier l (device footprint ~192 MiB): 6592 instances of upstream''s 4096 random attributes (upstream: 224) through the driver''s optional <instances> argument; iterations 1 (pure repetition)'
+    upstream: {repo: ORNL/HeCBench, version: 23714d9980070bc5543e99c11fd93ee6f79c6947, path: 'src/all-pairs-distance-cuda: ./main <iterations> (Makefile run: ./main 10000; INSTANCES 224, ATTRIBUTES 4096 compile-time)'}
+  params: {instances: 6592, attributes: 4096, iterations: 1}
+  args: ['1', '6592']
+  runtime_config: {gpus: 1}
+  build_config: null
+  backends_validated: []

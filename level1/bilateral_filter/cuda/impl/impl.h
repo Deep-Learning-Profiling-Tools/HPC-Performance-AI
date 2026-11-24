@@ -4,12 +4,13 @@
 // The task of one run (HeCBench bilateral): the bilateral filter of one w x h float image with the three window radii
 // R = 3, 6, 9 (window (2R+1) x (2R+1), edges mirrored; weight a_square * exp(-(spatial distance^2) / (2 variance_spatial)
 // - (intensity difference^2) / (2 variance_I)), result = sum(weight * I) / sum(weight); common/reference.h), each
-// filter applied `repeat` times. The driver generates the image in host memory, creates the device context, and then
-// times the three calls impl_run(in, 3, out_r3), impl_run(in, 6, out_r6), impl_run(in, 9, out_r9), in this order and
-// with the same in, as one region of interest (tools/timing/roi/README.md, Level 1 rule); the device-error check, the
-// golden capture, the optional CPU reference and the prints come afterwards. An implementation does the whole task in
-// between: device allocation, the upload of the image, the `repeat` filter passes of every radius and the copy of each
-// filtered image into its out.dst. It may keep device state from one call to the next (upstream allocates and uploads
+// filter applied `repeat` times; with the driver's sixth argument <radius> (the size tiers' problem parameter,
+// 2026-11-24) only that radius. The driver generates the image in host memory, creates the device context, and then
+// times the calls impl_run(in, 3, out_r3), impl_run(in, 6, out_r6), impl_run(in, 9, out_r9) of the selected radii,
+// in this order and with the same in, as one region of interest (tools/timing/roi/README.md, Level 1 rule); the
+// device-error check, the golden capture, the optional CPU reference and the prints come afterwards. An implementation
+// does the whole task in between: device allocation, the upload of the image, the `repeat` filter passes of every
+// selected radius and the copy of each filtered image into its out.dst. It may keep device state from one call to the next (upstream allocates and uploads
 // once, in the first call); impl_release frees it.
 #ifndef HPCPERF_BILATERAL_FILTER_IMPL_H
 #define HPCPERF_BILATERAL_FILTER_IMPL_H
@@ -29,10 +30,10 @@ struct Output {
   float *dst;              // w x h filtered pixels, row-major, host memory
 };
 
-// the filter of radius `radius` (3, 6 or 9) from in (host memory) to out (host memory); the driver calls the radii
-// 3, 6, 9 in this order, inside one ROI
+// the filter of radius `radius` (3, 6 or 9) from in (host memory) to out (host memory); the driver calls the selected
+// radii (all three by default) in the order 3, 6, 9, inside one ROI
 void impl_run(const Input &in, int radius, Output &out);
-// frees what the three impl_run calls left allocated; called after the ROI and its device-error check
+// frees what the impl_run calls left allocated; called after the ROI and its device-error check
 void impl_release();
 
 #endif

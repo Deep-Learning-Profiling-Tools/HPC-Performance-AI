@@ -88,3 +88,18 @@ ctest --test-dir build/block_scan/cuda --output-on-failure
 
 CUDA: 326 (5 source files, cuda/ + common/: driver `main.cu` 107, `impl/impl.h` 15, `impl/raking.cu`, `impl/raking_memoize.cu`, `impl/warp_scans.cu` 68 each; non-blank non-comment lines, recounted 2026-11-24 after the driver / implementation split -- method in level1/README.md; one executable compiles the driver, `impl.h` and one version: 190)
 HIP: 326 (5 source files, hip/ + common/; same split)
+
+## Size tiers (Level 1, 2026-11-24)
+
+The registered performance inputs are three size tiers s / m / l of the task (device footprint targets 8 / 64 / 192 MiB; rule and schema: [tools/inputs/README.md](../../tools/inputs/README.md) "Size tiers"). They replaced the earlier performance inputs on 2026-11-24; correctness-probe inputs are unchanged.
+
+- basis: work; scaled: grid_size
+- fixed: repeat 1 (pure repetition: every launch scans the same tile in every block -- cuda/impl/raking.cu:126)
+- footprint: every block scans the same uploaded tile, so the device footprint (TILE_SIZE ints in, TILE_SIZE + 1 out) does not grow: basis work, grid_size x8 per tier around the upstream default 2227104
+- default input: `g2227104-r1`; versions: raking, raking_memoize, warp_scans (each runs every tier)
+
+| id | tier | params | footprint (MiB) |
+|---|---|---|--:|
+| `g278388-r1` | s | grid_size 278388, repeat 1 | 0.0 |
+| `g2227104-r1` | m | grid_size 2227104, repeat 1 | 0.0 |
+| `g17816832-r1` | l | grid_size 17816832, repeat 1 | 0.0 |

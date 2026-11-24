@@ -10,7 +10,9 @@
 // data, the `iterations` repetitions (each clears the matrix and launches k3) and the copy of the distance matrix
 // back to the host. Upstream's chrono timer and the synchronize that only served it are gone (the driver's ROI is
 // the measured time); kernel, launch configuration (INSTANCES x INSTANCES blocks of THREADS threads) and the order
-// of the device calls are upstream's.
+// of the device calls are upstream's. [HPC-Performance-AI, size tiers 2026-11-24] the instance count is Input.instances
+// (upstream: the compile-time constant INSTANCES = 224), passed to the kernel as its argument `instances` in place
+// of the constant; the launch is instances x instances blocks, the device buffers are sized from it.
 #include "impl.h"
 #include <cuda_runtime.h>
 #include <cub/cub.cuh>
@@ -19,7 +21,7 @@
 
 /*  coalesced GPU implementation of the all-pairs kernel using
     character data types, registers, and CUB block reduction */
-__global__ void k3 (const char *data, int *distance) {
+__global__ void k3 (const char *data, int *distance, const int instances) {
   int idx = threadIdx.x;
   int gx = blockIdx.x;
   int gy = blockIdx.y;
@@ -49,7 +51,7 @@ __global__ void k3 (const char *data, int *distance) {
   int sum = BlockReduce(temp_storage).Sum(dist);
 
   if(idx == 0) {
-    distance[INSTANCES*gy + gx] = sum;
+    distance[instances*gy + gx] = sum;
   }
 }
 
@@ -66,29 +68,29 @@ void impl_run(const Input &in, Output &out) {
 
   /* allocate GPU memory */
   cudaMalloc((void **)&data_char_device,
-      INSTANCES * ATTRIBUTES * sizeof(char));
+      (size_t)in.instances * ATTRIBUTES * sizeof(char));
 
   cudaMalloc((void **)&distance_device,
-      INSTANCES * INSTANCES * sizeof(int));
+      (size_t)in.instances * in.instances * sizeof(int));
 
   cudaMemcpy(data_char_device, in.data,
-      INSTANCES * ATTRIBUTES * sizeof(char),
+      (size_t)in.instances * ATTRIBUTES * sizeof(char),
       cudaMemcpyHostToDevice);
 
   /* specify grid and block dimensions */
   dimBlock.x = THREADS;
   dimBlock.y = 1;
-  dimGrid.x = INSTANCES;
-  dimGrid.y = INSTANCES;
+  dimGrid.x = in.instances;
+  dimGrid.y = in.instances;
 
   for (int n = 0; n < in.iterations; n++) {
     /* shared memory GPU kernel */
-    cudaMemset(distance_device, 0, INSTANCES * INSTANCES * sizeof(int));
-    k3<<<dimGrid,dimBlock>>>(data_char_device, distance_device);
+    cudaMemset(distance_device, 0, (size_t)in.instances * in.instances * sizeof(int));
+    k3<<<dimGrid,dimBlock>>>(data_char_device, distance_device, in.instances);
   }
 
   cudaMemcpy(out.distance, distance_device,
-             INSTANCES * INSTANCES * sizeof(int), cudaMemcpyDeviceToHost);
+             (size_t)in.instances * in.instances * sizeof(int), cudaMemcpyDeviceToHost);
 }
 
 void impl_release() {

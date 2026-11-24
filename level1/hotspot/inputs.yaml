@@ -4,14 +4,15 @@ schema: hpcperf-inputs-1
 benchmark: hotspot
 level: 1
 selector: null
-default_input: g512-p2-t2
+default_input: g1024-p2-t2-ex2
 entry:
   kind: binary
   path: build/hotspot/cuda/hotspot_cuda
 timing:
   kind: roi
   scope: 'the ROI log (tools/timing/roi): the one entry cuda/main.cu opens around impl_run (cuda/impl/default.cu),
-    from the temperature and power grids read from the files in host memory to the final temperature field in host
+    from the temperature and power grids read from the files (and expanded, --expand) in host memory to the final
+    temperature field in host
     memory -- device allocation, the uploads, the pyramid launches of all sim_time steps, the copy-back (Level 1
     rule)'
   reason: 'the port''s pin_stats timer macros were defined but never called (removed with the driver / implementation
@@ -28,90 +29,102 @@ baseline:
       rule: present
 coverage:
   status: MULTI_INPUT
-  reason: the vendored 512 grid at three iteration counts is registered; upstream's 64 and 1024 grids are not vendored
-  blocker: temp/power_64 and temp/power_1024 (upstream data package, ~11 MB each at 1024) are not in the repository;
-    needs the external-artifact mechanism
-  upstream_inputs_not_added:
-  - data/hotspot/temp_64+power_64
-  - data/hotspot/temp_1024+power_1024
+  reason: 'three size tiers s / m / l (Level 1, 2026-11-24)'
+tiers:
+  basis: footprint
+  scaled: [grid, expand]
+  fixed: 'sim_time 2 (the time steps are the task: upstream default, Rodinia cuda/hotspot/run `./hotspot 512 2 2 temp_512
+    power_512 output.out`; cuda/impl/default.cu:180-186 launches until sim_time steps are done); pyramid_height 2 (time
+    steps per launch: upstream default, cuda/impl/default.cu:203-208); the vendored temp_512 / power_512 pair as the base of
+    the expansion; no repetition parameter'
+  note: 'footprint = 3 x 4 x grid^2 bytes: two float temperature buffers and the float power map
+    (cuda/impl/default.cu:210-214). Upstream''s grids are 64, 512 and 1024 (512: 3 MiB, below s; 1024 not vendored); the
+    tiers use upstream''s own generator for larger grids, data/hotspot/inputGen/hotspotex.cpp (every cell repeated
+    multiplier x multiplier times; its headers make the powers of two 2048 .. 16384), ported into the driver as
+    `--expand <multiplier>` (cuda/main.cu, expandinput) on the vendored 512 pair: grid 1024 / 2048 / 4096 = 12 / 48 / 192
+    MiB, the powers of two in the s / m / l ranges. Above grid ~1385 upstream''s fixed time step (cuda/impl/default.cu:167-173)
+    exceeds the explicit scheme''s stability bound (neighbour coefficient 1.30e-7 grid^2 > 1/4), as at hotspotex''s own sizes'
 inputs:
-- id: g512-p2-t2
+- id: g1024-p2-t2-ex2
   case: hotspot-2d
-  variant: default
+  variant: size
+  tier: s
+  footprint_bytes: 12582912
   source:
-    kind: upstream-file
+    kind: derived
+    derivation: 'Level 1 size tier s (device footprint ~8 MiB): the vendored 512 grid (temp_512, power_512)
+      expanded 2x to 1024 x 1024 by upstream''s generator (hotspotex, ported as --expand 2); sim_time 2 and pyramid
+      height 2 as upstream''s run; no repetition parameter'
     upstream:
       repo: HPC-FAIR/rodinia_3.1
       version: 366b283456506ef2fe2c2b7dc5e83e941ffc5524
-      path: 'cuda/hotspot run.sh: ./hotspot 512 2 2 temp_512 power_512 output.out (= ctest)'
+      path: 'data/hotspot/inputGen/hotspotex.cpp (expand); cuda/hotspot run: ./hotspot 512 2 2 temp_512 power_512 output.out'
   params:
-    grid: 512
+    grid: 1024
     pyramid_height: 2
     sim_time: 2
-  args:
-  - '512'
-  - '2'
-  - '2'
-  - level1/hotspot/data/temp_512
-  - level1/hotspot/data/power_512
-  - output.out
+    expand: 2
+  args: ['1024', '2', '2', level1/hotspot/data/temp_512, level1/hotspot/data/power_512, output.out, --expand, '2']
   runtime_config:
     gpus: 1
   build_config: null
-  backends_validated:
-  - cuda
+  backends_validated: []
   files:
   - data/temp_512
   - data/power_512
   input_form: file
-- id: g512-p2-t20
+- id: g2048-p2-t2-ex4
   case: hotspot-2d
-  variant: steps
+  variant: size
+  tier: m
+  footprint_bytes: 50331648
   source:
     kind: derived
-    derivation: sim_time (iterations) 20 on the upstream 512 grid
+    derivation: 'Level 1 size tier m (device footprint ~64 MiB): the vendored 512 grid (temp_512, power_512)
+      expanded 4x to 2048 x 2048 by upstream''s generator (hotspotex, ported as --expand 4); sim_time 2 and pyramid
+      height 2 as upstream''s run; no repetition parameter'
+    upstream:
+      repo: HPC-FAIR/rodinia_3.1
+      version: 366b283456506ef2fe2c2b7dc5e83e941ffc5524
+      path: 'data/hotspot/inputGen/hotspotex.cpp (expand); cuda/hotspot run: ./hotspot 512 2 2 temp_512 power_512 output.out'
   params:
-    grid: 512
+    grid: 2048
     pyramid_height: 2
-    sim_time: 20
-  args:
-  - '512'
-  - '2'
-  - '20'
-  - level1/hotspot/data/temp_512
-  - level1/hotspot/data/power_512
-  - output.out
+    sim_time: 2
+    expand: 4
+  args: ['2048', '2', '2', level1/hotspot/data/temp_512, level1/hotspot/data/power_512, output.out, --expand, '4']
   runtime_config:
     gpus: 1
   build_config: null
-  backends_validated:
-  - cuda
+  backends_validated: []
   files:
   - data/temp_512
   - data/power_512
   input_form: file
-- id: g512-p2-t200
+- id: g4096-p2-t2-ex8
   case: hotspot-2d
-  variant: steps
+  variant: size
+  tier: l
+  footprint_bytes: 201326592
   source:
     kind: derived
-    derivation: sim_time 200
+    derivation: 'Level 1 size tier l (device footprint ~192 MiB): the vendored 512 grid (temp_512, power_512)
+      expanded 8x to 4096 x 4096 by upstream''s generator (hotspotex, ported as --expand 8); sim_time 2 and pyramid
+      height 2 as upstream''s run; no repetition parameter'
+    upstream:
+      repo: HPC-FAIR/rodinia_3.1
+      version: 366b283456506ef2fe2c2b7dc5e83e941ffc5524
+      path: 'data/hotspot/inputGen/hotspotex.cpp (expand); cuda/hotspot run: ./hotspot 512 2 2 temp_512 power_512 output.out'
   params:
-    grid: 512
+    grid: 4096
     pyramid_height: 2
-    sim_time: 200
-  args:
-  - '512'
-  - '2'
-  - '200'
-  - level1/hotspot/data/temp_512
-  - level1/hotspot/data/power_512
-  - output.out
+    sim_time: 2
+    expand: 8
+  args: ['4096', '2', '2', level1/hotspot/data/temp_512, level1/hotspot/data/power_512, output.out, --expand, '8']
   runtime_config:
     gpus: 1
   build_config: null
-  backends_validated:
-  - cuda
+  backends_validated: []
   files:
   - data/temp_512
   - data/power_512

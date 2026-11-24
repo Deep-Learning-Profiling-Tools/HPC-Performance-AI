@@ -63,6 +63,10 @@ class AesBenchmark {
 
   std::string input_file_name_;
   std::string key_file_name_;
+  // HPC-Performance-AI (Level 1 size tiers, 2026-11-24): > 0 generates the plaintext in host memory (--gen <MiB>
+  // [seed], GeneratePlaintext) instead of reading the -i file
+  uint32_t gen_mib_ = 0;
+  uint32_t gen_seed_ = 0;
 
   uint64_t text_length_;
   uint8_t *plaintext_;
@@ -71,6 +75,7 @@ class AesBenchmark {
   uint32_t expanded_key_[kExpandedKeyLengthInWords];
 
   void LoadPlaintext();
+  void GeneratePlaintext();  // HPC-Performance-AI: data/gen_input.py's content model, in memory
   void LoadKey();
 
   void InitiateCiphertext(uint8_t **ciphertext);
@@ -152,6 +157,12 @@ class AesBenchmark {
 
   void SetKeyFileName(const std::string &file_name) {
     key_file_name_ = file_name;
+  }
+
+  // HPC-Performance-AI (Level 1 size tiers): the plaintext generated in memory, mib MiB from random.Random(seed)
+  void SetPlaintextGenerator(uint32_t mib, uint32_t seed) {
+    gen_mib_ = mib;
+    gen_seed_ = seed;
   }
 
   // HPC-Performance-AI: what the driver hands to the implementation (impl/impl.h Input / Output)

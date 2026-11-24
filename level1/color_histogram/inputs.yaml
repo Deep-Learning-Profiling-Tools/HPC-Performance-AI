@@ -5,7 +5,7 @@ schema: hpcperf-inputs-1
 benchmark: color_histogram
 level: 1
 selector: null
-default_input: x1048576
+default_input: x2097152
 entry:
   kind: binary
   path: build/color_histogram/cuda/color_histogram_cuda
@@ -54,62 +54,47 @@ check:
   covers: all
 coverage:
   status: MULTI_INPUT
-  reason: three points of the upstream -x size sweep
+  reason: three size tiers s / m / l (Level 1, 2026-11-24; tools/inputs/README.md "Size tiers")
+tiers:
+  basis: footprint
+  scaled:
+  - pixels
+  fixed: seed 1 (the registered pixel generator's seed); no repetition
+  note: footprint = 4 B x pixels + 1 KiB (pixels, histogram; plus 8 MiB of per-thread local memory, priv_hist, whatever
+    the size); pixels a multiple of the 8192 threads
 inputs:
-- id: x1048576
-  case: color-histogram
-  variant: default
-  source:
-    kind: derived
-    derivation: upstream generator (glibc rand_r % 256 per pixel) and upstream run line -x 1048576, with the seed
-      fixed to 1 (params.seed) instead of upstream's time(NULL), which drew another image every run;
-      HPCPERF_RANDOM_SEED=time restores the clock seed (not a registered input)
-    upstream:
-      repo: NUCAR-DEV/Hetero-Mark
-      version: aa685e02705f4be380cba215c6df10b42262a9cd
-      path: hist benchmark -x 1048576 (= ctest)
-  params:
-    pixels: 1048576
-    seed: 1
-  args:
-  - -x
-  - '1048576'
-  runtime_config:
-    gpus: 1
-  build_config: null
-  backends_validated:
-  - cuda
-- id: x4194304
+- id: x2097152
   case: color-histogram
   variant: size
+  tier: s
+  footprint_bytes: 8389632
   source:
     kind: derived
-    derivation: upstream generator (glibc rand_r % 256 per pixel) and upstream run line -x 4194304, with the seed
-      fixed to 1 (params.seed) instead of upstream's time(NULL), which drew another image every run;
-      HPCPERF_RANDOM_SEED=time restores the clock seed (not a registered input)
+    derivation: 'Level 1 size tier s: Hetero-Mark -x (pixels): 2097152 generated pixels (seed 1)'
     upstream:
       repo: NUCAR-DEV/Hetero-Mark
       version: aa685e02705f4be380cba215c6df10b42262a9cd
-      path: upstream sweep parameter -x, 4 M pixels
+      path: 'Hetero-Mark -x (pixels): 2097152 generated pixels (seed 1)'
   params:
-    pixels: 4194304
+    pixels: 2097152
     seed: 1
   args:
   - -x
-  - '4194304'
+  - '2097152'
   runtime_config:
     gpus: 1
   build_config: null
-  backends_validated:
-  - cuda
+  backends_validated: []
 - id: x16777216
   case: color-histogram
   variant: size
+  tier: m
+  footprint_bytes: 67109888
   source:
     kind: derived
-    derivation: upstream generator (glibc rand_r % 256 per pixel) and upstream run line -x 16777216, with the seed
-      fixed to 1 (params.seed) instead of upstream's time(NULL), which drew another image every run;
-      HPCPERF_RANDOM_SEED=time restores the clock seed (not a registered input)
+    derivation: upstream generator (glibc rand_r % 256 per pixel) and upstream run line -x 16777216, with the seed fixed
+      to 1 (params.seed) instead of upstream's time(NULL), which drew another image every run; HPCPERF_RANDOM_SEED=time
+      restores the clock seed (not a registered input)
     upstream:
       repo: NUCAR-DEV/Hetero-Mark
       version: aa685e02705f4be380cba215c6df10b42262a9cd
@@ -125,3 +110,25 @@ inputs:
   build_config: null
   backends_validated:
   - cuda
+- id: x50331648
+  case: color-histogram
+  variant: size
+  tier: l
+  footprint_bytes: 201327616
+  source:
+    kind: derived
+    derivation: 'Level 1 size tier l: Hetero-Mark -x (pixels): 50331648 generated pixels (seed 1)'
+    upstream:
+      repo: NUCAR-DEV/Hetero-Mark
+      version: aa685e02705f4be380cba215c6df10b42262a9cd
+      path: 'Hetero-Mark -x (pixels): 50331648 generated pixels (seed 1)'
+  params:
+    pixels: 50331648
+    seed: 1
+  args:
+  - -x
+  - '50331648'
+  runtime_config:
+    gpus: 1
+  build_config: null
+  backends_validated: []

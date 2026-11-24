@@ -58,11 +58,20 @@ check:
   covers: all
 coverage:
   status: MULTI_INPUT
-  reason: upstream default size plus larger sizes through the port's size argument (upstream --size)
+  reason: three size tiers s / m / l (Level 1, 2026-11-24; tools/inputs/README.md "Size tiers")
+tiers:
+  basis: footprint
+  scaled:
+  - size
+  fixed: reps 2000 = the Jacobi iterations (each repetition sweeps A -> B -> A from the previous state -- cuda/impl/default.cu:59;
+    upstream default)
+  note: footprint = 2 x 8 B x size^2 (A, B)
 inputs:
 - id: size1002
   case: jacobi-2d
   variant: default
+  tier: s
+  footprint_bytes: 16064064
   source:
     kind: upstream-parameterized
     upstream:
@@ -78,43 +87,45 @@ inputs:
   build_config: null
   backends_validated:
   - cuda
-- id: size2004
+- id: size2048
   case: jacobi-2d
   variant: size
+  tier: m
+  footprint_bytes: 67108864
   source:
     kind: upstream-parameterized
     upstream:
       repo: LLNL/RAJAPerf
       version: b0f1cd36afd7c2ac57fcb1dc676012be28fb1327
-      path: 'upstream --size mechanism: problem size 2004 (grid edge N); reps unchanged'
+      path: 'upstream --size mechanism (setSize): problem size 2048; reps 2000'
   params:
-    size: 2004
+    size: 2048
     reps: 2000
   args:
-  - '2004'
+  - '2048'
   - '2000'
   runtime_config:
     gpus: 1
   build_config: null
-  backends_validated:
-  - cuda
-- id: size4008
+  backends_validated: []
+- id: size3548
   case: jacobi-2d
   variant: size
+  tier: l
+  footprint_bytes: 201412864
   source:
     kind: upstream-parameterized
     upstream:
       repo: LLNL/RAJAPerf
       version: b0f1cd36afd7c2ac57fcb1dc676012be28fb1327
-      path: 'upstream --size mechanism: problem size 4008 (grid edge N); reps unchanged'
+      path: 'upstream --size mechanism (setSize): problem size 3548; reps 2000'
   params:
-    size: 4008
+    size: 3548
     reps: 2000
   args:
-  - '4008'
+  - '3548'
   - '2000'
   runtime_config:
     gpus: 1
   build_config: null
-  backends_validated:
-  - cuda
+  backends_validated: []

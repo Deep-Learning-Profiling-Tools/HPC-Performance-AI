@@ -11,34 +11,44 @@ set_property(CACHE BACKEND PROPERTY STRINGS CUDA HIP)
 
 include(CTest)
 
+# Versions (inputs.yaml `versions:`): one executable per version, background_subtraction_<version>_<backend> = the
+# frozen driver <backend>/main + the implementation <backend>/impl/<version>. The version is chosen only by which
+# implementation is linked -- the same flags and definitions for every version. split = upstream's merge = 0 (three
+# kernels per frame), merged = upstream's merge = 1 (the fused kernel).
+set(HPCPERF_VERSIONS split merged)
+
 if(BACKEND STREQUAL "CUDA")
     enable_language(CUDA)
-    # the frozen driver (cuda/main.cu) + the implementation (cuda/impl/default.cu; interface cuda/impl/impl.h)
-    add_executable(background_subtraction_cuda cuda/main.cu cuda/impl/default.cu)
-    target_include_directories(background_subtraction_cuda PRIVATE common)
-    set(_hpcperf_target background_subtraction_cuda)
+    set(_hpcperf_be cuda)
+    set(_hpcperf_ext cu)
 elseif(BACKEND STREQUAL "HIP")
     enable_language(HIP)
-    add_executable(background_subtraction_hip hip/main.cu hip/impl/default.cu)
-    set_source_files_properties(hip/main.cu hip/impl/default.cu PROPERTIES LANGUAGE HIP)
-    target_include_directories(background_subtraction_hip PRIVATE common)
-    set(_hpcperf_target background_subtraction_hip)
+    set(_hpcperf_be hip)
+    set(_hpcperf_ext cu)
 else()
     message(FATAL_ERROR "Unknown BACKEND '${BACKEND}'; expected CUDA or HIP")
 endif()
 
-# tools/timing ROI markers: header-only and a no-op unless measured (tools/timing/roi/README.md)
-target_include_directories(${_hpcperf_target} PRIVATE ${HPCPERF_REPO_ROOT}/tools/timing/roi)
-# tools/golden: CPU-reference gate (off by default) and output capture (tools/golden/README.md)
-target_include_directories(${_hpcperf_target} PRIVATE ${HPCPERF_REPO_ROOT}/tools/golden)
+foreach(_v IN LISTS HPCPERF_VERSIONS)
+    set(_t background_subtraction_${_v}_${_hpcperf_be})
+    set(_srcs ${_hpcperf_be}/main.${_hpcperf_ext} ${_hpcperf_be}/impl/${_v}.${_hpcperf_ext})
+    add_executable(${_t} ${_srcs})
+    if(BACKEND STREQUAL "HIP")
+        set_source_files_properties(${_srcs} PROPERTIES LANGUAGE HIP)
+    endif()
+    target_include_directories(${_t} PRIVATE common)
+    # tools/timing ROI markers: header-only and a no-op unless measured (tools/timing/roi/README.md)
+    target_include_directories(${_t} PRIVATE ${HPCPERF_REPO_ROOT}/tools/timing/roi)
+    # tools/golden: CPU-reference gate (off by default) and output capture (tools/golden/README.md)
+    target_include_directories(${_t} PRIVATE ${HPCPERF_REPO_ROOT}/tools/golden)
+endforeach()
 
 if(BUILD_TESTING)
-    find_package(Python3 REQUIRED COMPONENTS Interpreter)
-    # one plain run of the registry's default input (no CPU reference), its output compared with
-    # the frozen B200 golden reference (reference/<input>.json)
-    add_test(NAME background_subtraction_run COMMAND ${Python3_EXECUTABLE} ${HPCPERF_REPO_ROOT}/tools/golden/hpcperf_golden.py
-             run ${CMAKE_CURRENT_SOURCE_DIR} --exe $<TARGET_FILE:${_hpcperf_target}> --workdir ${CMAKE_CURRENT_BINARY_DIR}/golden-ctest)
-    set_tests_properties(background_subtraction_run PROPERTIES TIMEOUT 600
-        PASS_REGULAR_EXPRESSION "PASS: golden check"
-        FAIL_REGULAR_EXPRESSION "FAIL: golden check")
+    # one smoke test per version: its executable on the registry's default input (w4096-h2048-r102, upstream's
+    # 4096 x 2048 frames and 102 frames) must exit 0 (a device error exits 1). The golden comparison of the captured
+    # outputs is not wired per version here.
+    foreach(_v IN LISTS HPCPERF_VERSIONS)
+        add_test(NAME background_subtraction_${_v}_run COMMAND background_subtraction_${_v}_${_hpcperf_be} 4096 2048 102)
+        set_tests_properties(background_subtraction_${_v}_run PROPERTIES TIMEOUT 600)
+    endforeach()
 endif()

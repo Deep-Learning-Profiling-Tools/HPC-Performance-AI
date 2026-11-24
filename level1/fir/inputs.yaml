@@ -57,16 +57,50 @@ check:
   covers: all
 coverage:
   status: MULTI_INPUT
-  reason: three points of the upstream -y size sweep
+  reason: three size tiers s / m / l (Level 1, 2026-11-24; tools/inputs/README.md "Size tiers")
+tiers:
+  basis: work
+  scaled:
+  - blocks
+  fixed: 'block_size 4096 (-x: the data per block, i.e. the device buffers) and seed 1; no repetition'
+  note: 'the blocks are streamed through device buffers of one block each, so the device footprint does not grow with the
+    input: basis work, blocks x8 per tier around the registered 1024'
 inputs:
+- id: y128-x4096
+  case: fir-filter
+  variant: size
+  tier: s
+  footprint_bytes: 32896
+  source:
+    kind: derived
+    derivation: 'Level 1 size tier s: Hetero-Mark -y (blocks) at -x 4096: 128 blocks'
+    upstream:
+      repo: NUCAR-DEV/Hetero-Mark
+      version: aa685e02705f4be380cba215c6df10b42262a9cd
+      path: 'Hetero-Mark -y (blocks) at -x 4096: 128 blocks'
+  params:
+    blocks: 128
+    block_size: 4096
+    seed: 1
+  args:
+  - -y
+  - '128'
+  - -x
+  - '4096'
+  runtime_config:
+    gpus: 1
+  build_config: null
+  backends_validated: []
 - id: y1024-x4096
   case: fir-filter
   variant: default
+  tier: m
+  footprint_bytes: 32896
   source:
     kind: derived
-    derivation: upstream generator (glibc rand_r over the input, then the 16 coefficients, each / RAND_MAX) and
-      upstream run line -y 1024 -x 4096, with the seed fixed to 1 (params.seed) instead of upstream's time(NULL),
-      which drew another input every run; HPCPERF_RANDOM_SEED=time restores the clock seed (not a registered input)
+    derivation: upstream generator (glibc rand_r over the input, then the 16 coefficients, each / RAND_MAX) and upstream
+      run line -y 1024 -x 4096, with the seed fixed to 1 (params.seed) instead of upstream's time(NULL), which drew another
+      input every run; HPCPERF_RANDOM_SEED=time restores the clock seed (not a registered input)
     upstream:
       repo: NUCAR-DEV/Hetero-Mark
       version: aa685e02705f4be380cba215c6df10b42262a9cd
@@ -85,55 +119,28 @@ inputs:
   build_config: null
   backends_validated:
   - cuda
-- id: y4096-x4096
+- id: y8192-x4096
   case: fir-filter
   variant: size
+  tier: l
+  footprint_bytes: 32896
   source:
     kind: derived
-    derivation: upstream generator (glibc rand_r over the input, then the 16 coefficients, each / RAND_MAX) and
-      upstream run line -y 4096 -x 4096, with the seed fixed to 1 (params.seed) instead of upstream's time(NULL),
-      which drew another input every run; HPCPERF_RANDOM_SEED=time restores the clock seed (not a registered input)
+    derivation: 'Level 1 size tier l: Hetero-Mark -y (blocks) at -x 4096: 8192 blocks'
     upstream:
       repo: NUCAR-DEV/Hetero-Mark
       version: aa685e02705f4be380cba215c6df10b42262a9cd
-      path: upstream sweep parameter -y (number of blocks) 4096
+      path: 'Hetero-Mark -y (blocks) at -x 4096: 8192 blocks'
   params:
-    blocks: 4096
+    blocks: 8192
     block_size: 4096
     seed: 1
   args:
   - -y
-  - '4096'
+  - '8192'
   - -x
   - '4096'
   runtime_config:
     gpus: 1
   build_config: null
-  backends_validated:
-  - cuda
-- id: y16384-x4096
-  case: fir-filter
-  variant: size
-  source:
-    kind: derived
-    derivation: upstream generator (glibc rand_r over the input, then the 16 coefficients, each / RAND_MAX) and
-      upstream run line -y 16384 -x 4096, with the seed fixed to 1 (params.seed) instead of upstream's time(NULL),
-      which drew another input every run; HPCPERF_RANDOM_SEED=time restores the clock seed (not a registered input)
-    upstream:
-      repo: NUCAR-DEV/Hetero-Mark
-      version: aa685e02705f4be380cba215c6df10b42262a9cd
-      path: -y 16384
-  params:
-    blocks: 16384
-    block_size: 4096
-    seed: 1
-  args:
-  - -y
-  - '16384'
-  - -x
-  - '4096'
-  runtime_config:
-    gpus: 1
-  build_config: null
-  backends_validated:
-  - cuda
+  backends_validated: []

@@ -3,13 +3,16 @@
 // interface hip/impl/impl.h; one per filter radius 3, 6, 9) as one region of interest; then the device-error check,
 // the golden capture of the three filtered images, the optional CPU reference and the prints. Upstream generated the
 // image after the device allocation (input provision that the ROI had to exclude) and timed each radius with its own
-// chrono timer; here the image exists before the ROI and the ROI is the only measured time.
+// chrono timer; here the image exists before the ROI and the ROI is the only measured time. An optional sixth argument
+// <radius> (3, 6 or 9; 2026-11-24, the filter radius as a problem parameter of the size tiers) filters with that radius
+// only; without it all three, in upstream's order.
 #include "hpcperf_roi.h"
 #include "hpcperf_golden.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <math.h>
+#include <limits.h>
 #include <hip/hip_runtime.h>
 #include "reference.h"
 #include "impl/impl.h"
@@ -40,9 +43,9 @@ static void hpcperf_check_device(const char *where) {
 //
 int main(int argc, char *argv[]) {
 
-  if (argc != 6) {
-    printf("Usage: %s <image width> <image height> <intensity> <spatial> <repeat>\n",
-            argv[0]);
+  if (argc != 6 && argc != 7) {
+    printf("Usage: %s <image width> <image height> <intensity> <spatial> <repeat>"
+           " [<radius: 3, 6 or 9; default all three>]\n", argv[0]);
     return 1;
   }
 
@@ -65,11 +68,28 @@ int main(int argc, char *argv[]) {
 
   int repeat = atoi(argv[5]);
 
+  // [HPC-Performance-AI] the filter radius is a problem parameter (size tiers, 2026-11-24): a sixth argument 3, 6 or 9
+  // filters with that radius only (its impl_run call, its golden capture, its CPU reference); without it all three, as
+  // upstream. Another radius and an image whose pixel count the int image code cannot hold are refused (exit 2).
+  const int radius = (argc == 7) ? atoi(argv[6]) : 0;
+  if (argc == 7 && radius != 3 && radius != 6 && radius != 9) {
+    fprintf(stderr, "error: radius %s refused: expected 3, 6 or 9\n", argv[6]);
+    exit(2);
+  }
+  if (w < 1 || h < 1 || (long long) w * h > INT_MAX) {
+    fprintf(stderr, "error: image %s x %s refused: need width >= 1, height >= 1 and width * height <= %d\n",
+            argv[1], argv[2], INT_MAX);
+    exit(2);
+  }
+  const bool run_r3 = radius == 0 || radius == 3;
+  const bool run_r6 = radius == 0 || radius == 6;
+  const bool run_r9 = radius == 0 || radius == 9;
+
   float *h_src = (float*) malloc (img_size * sizeof(float));
-  // device results, one per radius
-  float *h_dst_r3 = (float*) malloc (img_size * sizeof(float));
-  float *h_dst_r6 = (float*) malloc (img_size * sizeof(float));
-  float *h_dst_r9 = (float*) malloc (img_size * sizeof(float));
+  // device results, one per selected radius
+  float *h_dst_r3 = run_r3 ? (float*) malloc (img_size * sizeof(float)) : NULL;
+  float *h_dst_r6 = run_r6 ? (float*) malloc (img_size * sizeof(float)) : NULL;
+  float *h_dst_r9 = run_r9 ? (float*) malloc (img_size * sizeof(float)) : NULL;
   // host results
   float *r_dst = (float*) malloc (img_size * sizeof(float));
 
@@ -80,29 +100,30 @@ int main(int argc, char *argv[]) {
 
   // tools/golden: the result buffers are poisoned (all-ones bytes, NaN) before the ROI, so an implementation that does
   // not write one fails the check instead of passing on stale memory
-  memset(h_dst_r3, 0xFF, img_size * sizeof(float));
-  memset(h_dst_r6, 0xFF, img_size * sizeof(float));
-  memset(h_dst_r9, 0xFF, img_size * sizeof(float));
+  if (run_r3) memset(h_dst_r3, 0xFF, img_size * sizeof(float));
+  if (run_r6) memset(h_dst_r6, 0xFF, img_size * sizeof(float));
+  if (run_r9) memset(h_dst_r9, 0xFF, img_size * sizeof(float));
   Input in = {h_src, w, h, a_square, variance_I, variance_spatial, repeat};
   Output out_r3 = {h_dst_r3};
   Output out_r6 = {h_dst_r6};
   Output out_r9 = {h_dst_r9};
 
   hipFree(0);  // tools/timing: device context before the ROI, input-independent
-  HPCPERF_ROI_BEGIN_SYNC();  // tools/timing ROI (Level 1 rule): one entry, the three radii of the implementation
-  impl_run(in, 3, out_r3);
-  impl_run(in, 6, out_r6);
-  impl_run(in, 9, out_r9);
-  HPCPERF_ROI_END_SYNC();  // tools/timing ROI: the three filtered images are in host memory
-  hpcperf_check_device("the three filters");  // [HPC-Performance-AI fix] a failed run must not exit 0
+  HPCPERF_ROI_BEGIN_SYNC();  // tools/timing ROI (Level 1 rule): one entry, the selected radii (default: all three)
+  if (run_r3) impl_run(in, 3, out_r3);
+  if (run_r6) impl_run(in, 6, out_r6);
+  if (run_r9) impl_run(in, 9, out_r9);
+  HPCPERF_ROI_END_SYNC();  // tools/timing ROI: the selected filtered images are in host memory
+  hpcperf_check_device("the filters");  // [HPC-Performance-AI fix] a failed run must not exit 0
   impl_release();
 
+  if (run_r3)
   hpcperf_golden_output("dst.r3", h_dst_r3, img_size, "f32");   // tools/golden: the checked output of the 3x3 filter
 
   // verify (HPCPERF_CPU_REFERENCE=1 only, golden make; default: the captured outputs against the
   // frozen golden reference, tools/golden)
   bool ok = true;
-  if (!hpcperf_skip_verify()) {
+  if (run_r3 && !hpcperf_skip_verify()) {
   reference<3>(h_src, r_dst, w, h, a_square, variance_I, variance_spatial);
   hpcperf_golden_output("dst.r3.cpu", r_dst, img_size, "f32");   // the CPU reference (golden make only)
   for (int i = 0; i < w*h; i++) {
@@ -113,9 +134,10 @@ int main(int argc, char *argv[]) {
   }
   }
 
+  if (run_r6)
   hpcperf_golden_output("dst.r6", h_dst_r6, img_size, "f32");   // tools/golden: the checked output of the 6x6 filter
 
-  if (!hpcperf_skip_verify()) {
+  if (run_r6 && !hpcperf_skip_verify()) {
   reference<6>(h_src, r_dst, w, h, a_square, variance_I, variance_spatial);
   hpcperf_golden_output("dst.r6.cpu", r_dst, img_size, "f32");   // the CPU reference (golden make only)
   for (int i = 0; i < w*h; i++) {
@@ -126,9 +148,10 @@ int main(int argc, char *argv[]) {
   }
   }
 
+  if (run_r9)
   hpcperf_golden_output("dst.r9", h_dst_r9, img_size, "f32");   // tools/golden: the checked output of the 9x9 filter
 
-  if (!hpcperf_skip_verify()) {
+  if (run_r9 && !hpcperf_skip_verify()) {
   reference<9>(h_src, r_dst, w, h, a_square, variance_I, variance_spatial);
   hpcperf_golden_output("dst.r9.cpu", r_dst, img_size, "f32");   // the CPU reference (golden make only)
   for (int i = 0; i < w*h; i++) {

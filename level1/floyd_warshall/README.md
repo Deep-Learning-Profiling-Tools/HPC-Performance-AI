@@ -74,3 +74,18 @@ ctest --test-dir build/floyd_warshall/cuda --output-on-failure
 
 CUDA: 238 (4 source files, cuda/ + common/: driver `main.cu` 59, `common/rp_common.hpp` 120, `impl/impl.h` 15, `impl/default.cu` 44; non-blank non-comment lines, recounted 2026-11-24 after the driver / implementation split -- method in level1/README.md)
 HIP: 238 (4 source files, hip/ + common/; same split)
+
+## Size tiers (Level 1, 2026-11-24)
+
+The registered performance inputs are three size tiers s / m / l of the task (device footprint targets 8 / 64 / 192 MiB; rule and schema: [tools/inputs/README.md](../../tools/inputs/README.md) "Size tiers"). They replaced the earlier performance inputs on 2026-11-24.
+
+- basis: footprint; scaled: size
+- fixed: reps 1 (pure repetition: every repetition runs the size launches from the same pin into pout -- cuda/impl/default.cu:50-51)
+- footprint: footprint = 2 x 8 B x size^2 (pin, pout)
+- default input: `size1000-r1`
+
+| id | tier | params | footprint (MiB) |
+|---|---|---|--:|
+| `size1000-r1` | s | size 1000, reps 1 | 15.3 |
+| `size2048-r1` | m | size 2048, reps 1 | 64.0 |
+| `size3544-r1` | l | size 3544, reps 1 | 191.6 |

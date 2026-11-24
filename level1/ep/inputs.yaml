@@ -33,39 +33,26 @@ baseline:
       rule: absent
 coverage:
   status: MULTI_INPUT
-  reason: >-
-    classes A, B and C are materialized (B in the default build directory, A and C through
-    tools/inputs/npb_materialize_class.sh with the class headers under inputs/); the class is a
-    compile-time upstream problem size
-  upstream_inputs_not_added:
-  - CLASS=S and W (upstream's tiny sanity classes, below the timer resolution)
-  - CLASS=D and E (upstream's large classes, not attempted within the single-GPU budget)
+  reason: 'three size tiers s / m / l (Level 1, 2026-11-24)'
+tiers:
+  basis: work
+  scaled: [class]
+  fixed: 'none outside the class: the class sets only M (2^M gaussian pairs from 2^(M+1) uniform numbers; upstream
+    sys/setparams write_ep_info); MK = 16 (2^MK pairs per thread, cuda/impl/default.cu:77) and RECOMPUTATION = 128
+    (cuda/impl/default.cu:84,212) are upstream implementation constants; no repetition, no iterations'
+  note: 'compute-only: footprint = ceil(2^(M-16) / 32) x (NQ + 2) x 8 bytes, the per-block counts q and sums sx, sy
+    (cuda/impl/default.cu:316-328; EP_THREADS_PER_BLOCK 32, NQ 10): 12 KiB to 192 KiB, it does not set the tier. Work
+    tiers from the official classes: m = B (M 30, upstream''s default class, the main build build/ep/cuda), s = A
+    (M 28) and l = C (M 32), its neighbours -- x4 work per tier, the official class step; D (M 36) is 16x C'
 inputs:
-- id: class-b
-  case: npb-ep
-  variant: default
-  source:
-    kind: upstream-parameterized
-    upstream:
-      repo: GMAP/NPB-GPU
-      version: 3f12d84920ee315ab00ef283717c1e74b68f4d00
-      path: NPB Embarrassingly Parallel CLASS=B (npbparams.hpp pre-generated with upstream sys/setparams; = ctest)
-  params:
-    class: B
-  args: []
-  runtime_config:
-    gpus: 1
-  build_config:
-    CLASS: B
-    npbparams: level1/ep/cuda npbparams.hpp for B
-  backends_validated:
-  - cuda
-  input_form: compile-time
 - id: class-a
   case: npb-ep
   variant: build-config
+  tier: s
+  footprint_bytes: 12288
   source:
     kind: upstream-parameterized
+    derivation: 'Level 1 work tier s (2^28 gaussian pairs, the class below upstream''s default B; device footprint 12288 B): NPB class A of upstream sys/setparams'
     upstream:
       repo: GMAP/NPB-GPU
       version: 3f12d84920ee315ab00ef283717c1e74b68f4d00
@@ -86,11 +73,37 @@ inputs:
   notes: materialized as a separate build directory (the vendored sources with the class-A header); the
     class verification constants inside the port check the result
   input_form: compile-time
+- id: class-b
+  case: npb-ep
+  variant: default
+  tier: m
+  footprint_bytes: 49152
+  source:
+    kind: upstream-parameterized
+    derivation: 'Level 1 work tier m (2^30 gaussian pairs, upstream''s default class; device footprint 49152 B): NPB class B of upstream sys/setparams'
+    upstream:
+      repo: GMAP/NPB-GPU
+      version: 3f12d84920ee315ab00ef283717c1e74b68f4d00
+      path: NPB Embarrassingly Parallel CLASS=B (npbparams.hpp pre-generated with upstream sys/setparams; = ctest)
+  params:
+    class: B
+  args: []
+  runtime_config:
+    gpus: 1
+  build_config:
+    CLASS: B
+    npbparams: level1/ep/cuda npbparams.hpp for B
+  backends_validated:
+  - cuda
+  input_form: compile-time
 - id: class-c
   case: npb-ep
   variant: build-config
+  tier: l
+  footprint_bytes: 196608
   source:
     kind: upstream-parameterized
+    derivation: 'Level 1 work tier l (2^32 gaussian pairs, the class above upstream''s default B; device footprint 196608 B): NPB class C of upstream sys/setparams'
     upstream:
       repo: GMAP/NPB-GPU
       version: 3f12d84920ee315ab00ef283717c1e74b68f4d00

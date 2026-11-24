@@ -2,7 +2,8 @@
 // configuration between the driver's ROI markers (cuda/main.cu): the two device buffers (upstream's allocation check:
 // on a failure nothing more is done and false is returned), the upload of the input, the `repeat` launches of the
 // NHWC kernel (shared-memory size 32, 128 or 512 by C) and the copy-back of its output, the `repeat` launches of the
-// NCHW kernel (grid (S, N, C), or (N, S, C) for N > 65536) and the copy-back of its output, the device frees.
+// NCHW kernel (grid (S, N, C), or (N, S, C) for N > 65536) and the copy-back of its output, the device frees; a layout
+// the driver did not select (in.run_nhwc / in.run_nchw, 2026-11-24) is skipped -- its launches and its copy-back.
 // Blocks of 256 threads (upstream's only launch configuration). Upstream's chrono timer per layout (and the
 // cudaDeviceSynchronize that only served it) is gone (the driver's ROI is the measured time); the input generation
 // moved to the driver, before the ROI. Kernels and the order of the device calls are upstream's.
@@ -117,11 +118,15 @@ bool impl_run(const Input &in, Output &out)
 
   cudaMemcpy(d_X, in.X, data_size_bytes, cudaMemcpyHostToDevice);
 
+  if (in.run_nhwc) {
   ChannelShuffleNHWC (d_X, in.N, in.C, in.G, in.numel, d_Y, in.repeat);
   cudaMemcpy(out.Y_nhwc, d_Y, data_size_bytes, cudaMemcpyDeviceToHost);
+  }
 
+  if (in.run_nchw) {
   ChannelShuffleNCHW (d_X, in.N, in.C, in.G, in.numel, d_Y, in.repeat);
   cudaMemcpy(out.Y_nchw, d_Y, data_size_bytes, cudaMemcpyDeviceToHost);
+  }
 
   cudaFree(d_X);
   cudaFree(d_Y);

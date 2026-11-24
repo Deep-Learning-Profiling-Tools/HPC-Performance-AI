@@ -17,6 +17,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <cerrno>
 #include <hip/hip_runtime.h>
 #include "impl/impl.h"
 
@@ -32,14 +33,15 @@ static bool hpcperf_skip_verify() {
 
 
 /* CPU implementation */
-void CPU(int * data, int * distance) {
+// [HPC-Performance-AI, size tiers 2026-11-24] the instance count is a parameter (upstream: the constant INSTANCES)
+void CPU(int * data, int * distance, const int instances) {
   /* compare all pairs of instances, accessing the attributes in
      row-major order */
 #pragma omp parallel for collapse(2)
-  for (int i = 0; i < INSTANCES; i++) {
-    for (int j = 0; j < INSTANCES; j++) {
+  for (int i = 0; i < instances; i++) {
+    for (int j = 0; j < instances; j++) {
       for (int k = 0; k < ATTRIBUTES; k++) {
-        distance[i + INSTANCES * j] +=
+        distance[i + instances * j] +=
           (data[i * ATTRIBUTES + k] != data[j * ATTRIBUTES + k]);
       }
     }
@@ -57,14 +59,31 @@ static void hpcperf_check_device(const char *where) {
   }
 }
 
+// [HPC-Performance-AI, size tiers 2026-11-24] a strictly parsed integer argument in [lo, hi]; anything else is refused
+// with a message and exit 2 (never clamped)
+static int hpcperf_parse_int(const char *s, const char *what, long lo, long hi) {
+  char *end = nullptr;
+  errno = 0;
+  const long v = strtol(s, &end, 10);
+  if (errno != 0 || end == s || *end != '\0' || v < lo || v > hi) {
+    fprintf(stderr, "error: %s '%s' refused: must be an integer in [%ld, %ld]\n", what, s, lo, hi);
+    exit(2);
+  }
+  return (int)v;
+}
+
 int main(int argc, char **argv) {
 
-  if (argc != 2) {
-    printf("Usage: %s <iterations>\n", argv[0]);
+  if (argc != 2 && argc != 3) {
+    printf("Usage: %s <iterations> [<instances>]\n", argv[0]);
     return 1;
   }
 
-  const int iterations = atoi(argv[1]);
+  // [HPC-Performance-AI, size tiers 2026-11-24] iterations >= 1 (0 left the poisoned matrix as the result) and the
+  // optional instance count, upstream's compile-time INSTANCES (224) when absent: at most 46340, since the kernels
+  // index the instances x instances matrix with int (46340^2 <= INT_MAX; the grid is instances x instances blocks)
+  const int iterations = hpcperf_parse_int(argv[1], "iterations", 1, 2147483647L);
+  const int instances = (argc == 3) ? hpcperf_parse_int(argv[2], "instances", 1, 46340) : INSTANCES;
 
   /* host data */
   int *data;
@@ -79,23 +98,23 @@ int main(int argc, char **argv) {
   srand(2);
 
   /* allocate host memory */
-  data = (int *)malloc(INSTANCES * ATTRIBUTES * sizeof(int));
-  data_char = (char *)malloc(INSTANCES * ATTRIBUTES * sizeof(char));
-  cpu_distance = (int *)malloc(INSTANCES * INSTANCES * sizeof(int));
-  gpu_distance = (int *)malloc(INSTANCES * INSTANCES * sizeof(int));
+  data = (int *)malloc((size_t)instances * ATTRIBUTES * sizeof(int));
+  data_char = (char *)malloc((size_t)instances * ATTRIBUTES * sizeof(char));
+  cpu_distance = (int *)malloc((size_t)instances * instances * sizeof(int));
+  gpu_distance = (int *)malloc((size_t)instances * instances * sizeof(int));
 
   /* randomly initialize host data */
 #pragma omp parallel for collapse(2)
   for (int i = 0; i < ATTRIBUTES; i++) {
-    for (int j = 0; j < INSTANCES; j++) {
+    for (int j = 0; j < instances; j++) {
       data[i + ATTRIBUTES * j] = data_char[i + ATTRIBUTES * j] = random() % 3;
     }
   }
 
   // tools/golden: the output buffer is poisoned (all-ones bytes, -1 in every int) before the ROI, so an
   // implementation that does not write it fails the check instead of passing on stale memory
-  memset(gpu_distance, 0xFF, INSTANCES * INSTANCES * sizeof(int));
-  Input in = {data_char, iterations};
+  memset(gpu_distance, 0xFF, (size_t)instances * instances * sizeof(int));
+  Input in = {data_char, instances, iterations};
   Output out = {gpu_distance};
 
   hipFree(0);  // tools/timing: device context before the ROI, input-independent
@@ -107,16 +126,16 @@ int main(int argc, char **argv) {
 
   char hpcperf_name[64];  // tools/golden: the checked output of this version (distance.k1 / .k2 / .k3)
   snprintf(hpcperf_name, sizeof(hpcperf_name), "distance.%s", impl_version);
-  hpcperf_golden_output(hpcperf_name, gpu_distance, INSTANCES * INSTANCES, "i32");
+  hpcperf_golden_output(hpcperf_name, gpu_distance, (size_t)instances * instances, "i32");
 
-  printf("%s: %d x %d distance matrix, %d iterations\n", impl_version, INSTANCES, INSTANCES, iterations);
+  printf("%s: %d x %d distance matrix, %d iterations\n", impl_version, instances, instances, iterations);
   if (hpcperf_skip_verify()) {
     printf("SKIP_VERIFY\n");
   } else {
     /* CPU reference (HPCPERF_CPU_REFERENCE=1 only: golden make) */
-    bzero(cpu_distance,INSTANCES*INSTANCES*sizeof(int));
-    CPU(data, cpu_distance);
-    status = memcmp(cpu_distance, gpu_distance, INSTANCES * INSTANCES * sizeof(int));
+    bzero(cpu_distance,(size_t)instances*instances*sizeof(int));
+    CPU(data, cpu_distance, instances);
+    status = memcmp(cpu_distance, gpu_distance, (size_t)instances * instances * sizeof(int));
     printf("%s\n", status ? "FAIL" : "PASS");
   }
 

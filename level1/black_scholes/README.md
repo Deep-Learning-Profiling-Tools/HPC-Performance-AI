@@ -74,3 +74,18 @@ ctest --test-dir build/black_scholes/cuda --output-on-failure   # golden run of 
 
 CUDA: 314 (6 source files, cuda/ + common/: driver `main.cc` 47, `common/bs_benchmark.cc` 102, `common/bs_benchmark.h` 40, `common/hpcperf_measure.h` 8, `impl/impl.h` 15, `impl/default.cu` 102; non-blank non-comment lines, recounted 2026-11-24 after the driver / implementation split -- method in level1/README.md; before it 731 in 21 files)
 HIP: 314 (6 source files, hip/ + common/; same split, `impl/default.cpp` 102; before it 730 in 21 files)
+
+## Size tiers (Level 1, 2026-11-24)
+
+The registered performance inputs are three size tiers s / m / l of the task (device footprint targets 8 / 64 / 192 MiB; rule and schema: [tools/inputs/README.md](../../tools/inputs/README.md) "Size tiers"). They replaced the earlier performance inputs on 2026-11-24.
+
+- basis: footprint; scaled: options
+- fixed: none (no repetition; the option count is the only size)
+- footprint: footprint = 12 B x options (rand_array, call_price, put_price floats); the three inputs registered in 2026-10 fall into s / m / l and are kept unchanged
+- default input: `x1048576`
+
+| id | tier | params | footprint (MiB) |
+|---|---|---|--:|
+| `x1048576` | s | options 1048576 | 12.0 |
+| `x4194304` | m | options 4194304 | 48.0 |
+| `x16777216` | l | options 16777216 | 192.0 |

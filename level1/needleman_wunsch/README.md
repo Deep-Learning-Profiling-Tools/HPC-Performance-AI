@@ -68,3 +68,18 @@ python3 tools/golden/hpcperf_golden.py run level1/needleman_wunsch [<input_id>] 
 
 CUDA: 365 (5 source files, cuda/ + common/: driver `needle.cu` 90, `impl/impl.h` 17, `impl/default.cu` 132, `impl/needle.h` 9, `impl/needle_kernel.cu` 117; non-blank non-comment lines, recounted 2026-11-24 after the driver / implementation split -- method in level1/README.md)
 HIP: - (pending)
+
+## Size tiers (Level 1, 2026-11-24)
+
+The registered performance inputs are three size tiers s / m / l of the task (device footprint targets 8 / 64 / 192 MiB; rule and schema: [tools/inputs/README.md](../../tools/inputs/README.md) "Size tiers"). They replaced the earlier performance inputs on 2026-11-24.
+
+- basis: footprint; scaled: max_rows
+- fixed: penalty 10 (upstream default)
+- footprint: footprint = 2 x 4 B x (n + 1)^2 (reference, matrix); n a multiple of the 16-wide block
+- default input: `n2896-p10`
+
+| id | tier | params | footprint (MiB) |
+|---|---|---|--:|
+| `n1024-p10` | s | max_rows 1024, penalty 10 | 8.0 |
+| `n2896-p10` | m | max_rows 2896, penalty 10 | 64.0 |
+| `n5008-p10` | l | max_rows 5008, penalty 10 | 191.4 |

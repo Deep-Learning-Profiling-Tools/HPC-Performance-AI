@@ -74,3 +74,18 @@ ctest --test-dir build/del_dot_vec_2d/cuda --output-on-failure
 
 CUDA: 405 (4 source files, cuda/ + common/: driver `main.cu` 167, `common/rp_common.hpp` 120, `impl/impl.h` 23, `impl/default.cu` 95; non-blank non-comment lines, recounted 2026-11-24 after the driver / implementation split -- method in level1/README.md)
 HIP: 405 (4 source files, hip/ + common/; same split)
+
+## Size tiers (Level 1, 2026-11-24)
+
+The registered performance inputs are three size tiers s / m / l of the task (device footprint targets 8 / 64 / 192 MiB; rule and schema: [tools/inputs/README.md](../../tools/inputs/README.md) "Size tiers"). They replaced the earlier performance inputs on 2026-11-24.
+
+- basis: footprint; scaled: size
+- fixed: reps 1 (pure repetition: every evaluation recomputes div at the real zones from the same x, y, xdot, ydot -- cuda/impl/impl.h `reps`, cuda/impl/default.cu:101)
+- footprint: footprint = 5 x 8 B x nodes + 8 B x real zones (x, y, xdot, ydot, div; mesh from upstream setSize)
+- default input: `size1400000-r1`
+
+| id | tier | params | footprint (MiB) |
+|---|---|---|--:|
+| `size170000-r1` | s | size 170000, reps 1 | 7.9 |
+| `size1400000-r1` | m | size 1400000, reps 1 | 64.4 |
+| `size4200000-r1` | l | size 4200000, reps 1 | 192.8 |

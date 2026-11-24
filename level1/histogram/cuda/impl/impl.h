@@ -3,9 +3,10 @@
 // implementation is linked (versions: inputs.yaml).
 //
 // The task of one run (upstream's TestGenres): the 256-bin histograms of one image in three pixel genres -- uchar1
-// (1 channel), uchar4 and float4 (the first 3 of 4 channels active) -- each computed timing_iterations times. The
-// driver generates the image and its two conversions in host memory, creates the device context, and then times the
-// three calls impl_run(uchar1), impl_run(uchar4), impl_run(float4) as one region of interest (tools/timing/roi/
+// (1 channel), uchar4 and float4 (the first 3 of 4 channels active) -- each computed timing_iterations times; with
+// the driver's --genre (the size tiers' problem parameter, 2026-11-24) only that genre. The driver generates the image
+// and the conversions in host memory, creates the device context, and then times the calls impl_run(uchar1),
+// impl_run(uchar4), impl_run(float4) of the selected genres as one region of interest (tools/timing/roi/
 // README.md, Level 1 rule); the golden capture, the optional check against the CPU histograms and the prints come
 // afterwards. An implementation does the whole task of a genre in a call: device allocation, the upload of the
 // image, every one of the timing_iterations histogram computations and the copy of the histogram into out.hist.
@@ -31,12 +32,13 @@ struct Output {
   unsigned int *hist;        // channels x HPCPERF_NUM_BINS counts, channel-major, host memory
 };
 
-// the task for one genre, from in (host memory) to out (host memory); the driver calls the three in this order,
-// inside one ROI
+// the task for one genre, from in (host memory) to out (host memory); the driver calls the selected ones (all three
+// by default) in this order, inside one ROI
 void impl_run(const Input<uchar1> &in, Output &out);
 void impl_run(const Input<uchar4> &in, Output &out);
 void impl_run(const Input<float4> &in, Output &out);
-// frees what the three impl_run calls left allocated; called after the ROI and its device-error check
+// frees what the impl_run calls left allocated (a genre not run left nothing); called after the ROI and its
+// device-error check
 void impl_release();
 // the version id (smem, gmem): the driver captures the histograms as hist.<uchar1|uchar4|float4>.<impl_version>
 extern const char impl_version[];

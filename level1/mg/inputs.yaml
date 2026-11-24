@@ -33,19 +33,82 @@ baseline:
       rule: absent
 coverage:
   status: MULTI_INPUT
-  reason: >-
-    classes A, B, C and D are materialized (B in the default build directory, A, C and D through
-    tools/inputs/npb_materialize_class.sh with the class headers under inputs/); the class is a
-    compile-time upstream problem size
-  upstream_inputs_not_added:
-  - CLASS=S and W (upstream's tiny sanity classes, below the timer resolution)
-  - "CLASS=E (upstream's largest class; its array sizes exceed the port's 32-bit int indexing)"
+  reason: 'three size tiers s / m / l (Level 1, 2026-11-24)'
+tiers:
+  basis: class
+  scaled: [class]
+  fixed: 'none outside the class: the grid NX = NY = NZ, the number of levels LT and the V-cycle count NIT_DEFAULT (the
+    V-cycles are the task, cuda/main.cu:171, cuda/impl/default.cu:290) are the NPB class (upstream sys/setparams
+    write_mg_info); the smoother coefficients follow the class (s(a) for S, W, A, s(b) from B on, cuda/main.cu:218-230);
+    no repetition'
+  note: 'footprint = 8 (2 NR + NV) + 64 + 16 NY NZ bytes: u and r in the multilevel layout (NR), v at the finest level
+    (NV = (NX+2)^3), a and c, and the transient per-block sums and maxima of the norm (cuda/impl/impl.h:20-22,
+    cuda/impl/default.cu:574-575,1025-1040). Official classes by footprint: S 1.0, W 55.6, A = B 432.7, C 3412.8 MiB;
+    s = S, m = W, l = B: A has the same grid and footprint (nit 4, s(a) smoother), the tie goes to upstream''s default
+    class B (the main build build/mg/cuda). E (2048^3) exceeds the port''s 32-bit int indexing'
 inputs:
+- id: class-s
+  case: npb-mg
+  variant: build-config
+  tier: s
+  footprint_bytes: 1074560
+  source:
+    kind: upstream-parameterized
+    derivation: 'Level 1 class tier s (device footprint 1.0 MiB, the official class closest to 8 MiB): NPB class S of upstream sys/setparams (nit 4, part of the class)'
+    upstream:
+      repo: GMAP/NPB-GPU
+      version: 3f12d84920ee315ab00ef283717c1e74b68f4d00
+      path: "NPB class S (upstream problem class; npbparams.hpp regenerated from the sys/setparams class table -> inputs/npbparams.S.hpp)"
+  params:
+    class: S
+  args: []
+  runtime_config:
+    gpus: 1
+  build_config:
+    CLASS: S
+    npbparams: level1/mg/inputs/npbparams.S.hpp
+    build_dir: build/mg/cuda-classS
+    materialize: tools/inputs/npb_materialize_class.sh mg S
+  binary: build/mg/cuda-classS/mg_cuda
+  backends_validated: []
+  notes: materialized as a separate build directory (the vendored sources with the class-S header); the
+    class verification constants inside the port check the result
+  input_form: compile-time
+- id: class-w
+  case: npb-mg
+  variant: build-config
+  tier: m
+  footprint_bytes: 58333824
+  source:
+    kind: upstream-parameterized
+    derivation: 'Level 1 class tier m (device footprint 55.6 MiB, the official class closest to 64 MiB (within the m range)): NPB class W of upstream sys/setparams (nit 4, part of the class)'
+    upstream:
+      repo: GMAP/NPB-GPU
+      version: 3f12d84920ee315ab00ef283717c1e74b68f4d00
+      path: "NPB class W (upstream problem class; npbparams.hpp regenerated from the sys/setparams class table -> inputs/npbparams.W.hpp)"
+  params:
+    class: W
+  args: []
+  runtime_config:
+    gpus: 1
+  build_config:
+    CLASS: W
+    npbparams: level1/mg/inputs/npbparams.W.hpp
+    build_dir: build/mg/cuda-classW
+    materialize: tools/inputs/npb_materialize_class.sh mg W
+  binary: build/mg/cuda-classW/mg_cuda
+  backends_validated: []
+  notes: materialized as a separate build directory (the vendored sources with the class-W header); the
+    class verification constants inside the port check the result
+  input_form: compile-time
 - id: class-b
   case: npb-mg
   variant: default
+  tier: l
+  footprint_bytes: 453708544
   source:
     kind: upstream-parameterized
+    derivation: 'Level 1 class tier l (device footprint 432.7 MiB, the official class closest to 192 MiB (tied with A: upstream''s default)): NPB class B of upstream sys/setparams (nit 20, part of the class)'
     upstream:
       repo: GMAP/NPB-GPU
       version: 3f12d84920ee315ab00ef283717c1e74b68f4d00
@@ -60,80 +123,4 @@ inputs:
     npbparams: level1/mg/cuda npbparams.hpp for B
   backends_validated:
   - cuda
-  input_form: compile-time
-- id: class-a
-  case: npb-mg
-  variant: build-config
-  source:
-    kind: upstream-parameterized
-    upstream:
-      repo: GMAP/NPB-GPU
-      version: 3f12d84920ee315ab00ef283717c1e74b68f4d00
-      path: "NPB class A (upstream problem class; npbparams.hpp regenerated from the sys/setparams class table -> inputs/npbparams.A.hpp)"
-  params:
-    class: A
-  args: []
-  runtime_config:
-    gpus: 1
-  build_config:
-    CLASS: A
-    npbparams: level1/mg/inputs/npbparams.A.hpp
-    build_dir: build/mg/cuda-classA
-    materialize: tools/inputs/npb_materialize_class.sh mg A
-  binary: build/mg/cuda-classA/mg_cuda
-  backends_validated:
-  - cuda
-  notes: materialized as a separate build directory (the vendored sources with the class-A header); the
-    class verification constants inside the port check the result
-  input_form: compile-time
-- id: class-c
-  case: npb-mg
-  variant: build-config
-  source:
-    kind: upstream-parameterized
-    upstream:
-      repo: GMAP/NPB-GPU
-      version: 3f12d84920ee315ab00ef283717c1e74b68f4d00
-      path: "NPB class C (upstream problem class; npbparams.hpp regenerated from the sys/setparams class table -> inputs/npbparams.C.hpp)"
-  params:
-    class: C
-  args: []
-  runtime_config:
-    gpus: 1
-  build_config:
-    CLASS: C
-    npbparams: level1/mg/inputs/npbparams.C.hpp
-    build_dir: build/mg/cuda-classC
-    materialize: tools/inputs/npb_materialize_class.sh mg C
-  binary: build/mg/cuda-classC/mg_cuda
-  backends_validated:
-  - cuda
-  notes: materialized as a separate build directory (the vendored sources with the class-C header); the
-    class verification constants inside the port check the result
-  input_form: compile-time
-- id: class-d
-  case: npb-mg
-  variant: build-config
-  source:
-    kind: upstream-parameterized
-    upstream:
-      repo: GMAP/NPB-GPU
-      version: 3f12d84920ee315ab00ef283717c1e74b68f4d00
-      path: "NPB class D (upstream problem class; npbparams.hpp regenerated from the sys/setparams class table -> inputs/npbparams.D.hpp)"
-  params:
-    class: D
-  args: []
-  runtime_config:
-    gpus: 1
-  build_config:
-    CLASS: D
-    npbparams: level1/mg/inputs/npbparams.D.hpp
-    build_dir: build/mg/cuda-classD
-    materialize: tools/inputs/npb_materialize_class.sh mg D
-  binary: build/mg/cuda-classD/mg_cuda
-  backends_validated:
-  - cuda
-  notes: 'materialized as a separate build directory (the vendored sources with the class-D header); the class
-    verification constants inside the port check the result; about 28 GB of host and of device memory (u, v, r at 1026^3 doubles), 1-2 min of host set-up;
-    added 2026-11-03 for performance modeling (longer kernels than class C)'
   input_form: compile-time

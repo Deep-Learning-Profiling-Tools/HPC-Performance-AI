@@ -4,7 +4,7 @@ schema: hpcperf-inputs-1
 benchmark: atomic_reduction
 level: 1
 selector: null
-default_input: default
+default_input: n52428800-r1
 entry:
   kind: binary
   path: build/atomic_reduction/cuda/atomic_reduction_{version}_cuda
@@ -74,26 +74,57 @@ check:
     (upstream compares each with the host checksum by ==); the host checksum is no longer compared by default'
   covers: all
 coverage:
-  status: SINGLE_INPUT
-  reason: 'upstream''s run line passes no arguments (array length 52428800, N = 100); reduction.cu also accepts
-    <arrayLength> <N> (both together; the length must be a multiple of 16 in [16384, 2145386480]), but only the
-    default is registered'
+  status: MULTI_INPUT
+  reason: 'three size tiers s / m / l (Level 1, 2026-11-24)'
+tiers:
+  basis: footprint
+  scaled: [array_size]
+  fixed: 'repeat 1 (pure repetition: each of the N passes clears the sum and reduces the same unchanged array again,
+    cuda/impl/v1.cu:61-64, the same loop in v2/v4/v8/v16.cu; the result is the last pass''s)'
+  note: 'footprint = 4 x array_size (the int array) + 4 (the int sum) bytes (cuda/impl/v1.cu:55-56, the same two
+    allocations in every version). array_size: a power of two at the s and m targets (8 and 64 MiB), each a multiple of
+    16 as the driver requires (cuda/main.cu:83-88); l is upstream''s default array, 52428800 ints = 200 MiB (anchor,
+    within the l range). The array is upstream''s input (rand() % 2 per element, cuda/main.cu:94-98).'
 inputs:
-- id: default
+- id: n2097152-r1
   case: atomic-reduction
-  variant: default
+  variant: size
+  tier: s
+  footprint_bytes: 8388612
   source:
-    kind: upstream-parameterized
-    upstream:
-      repo: ORNL/HeCBench
-      version: 23714d9980070bc5543e99c11fd93ee6f79c6947
-      path: 'src/atomic-reduction-cuda Makefile run: ./main (= ctest)'
-  params:
-    array_size: compile-time constant
-    repeat: 100
-  args: []
-  runtime_config:
-    gpus: 1
+    kind: derived
+    derivation: 'Level 1 size tier s (device footprint ~8 MiB): an array of 2097152 ints through upstream''s <arrayLength> <N> arguments; repeat 1 (pure repetition)'
+    upstream: {repo: ORNL/HeCBench, version: 23714d9980070bc5543e99c11fd93ee6f79c6947, path: 'src/atomicReduction-cuda: ./main [<arrayLength> <N>] (default 52428800 ints, N = 100)'}
+  params: {array_size: 2097152, repeat: 1}
+  args: ['2097152', '1']
+  runtime_config: {gpus: 1}
   build_config: null
-  backends_validated:
-  - cuda
+  backends_validated: []
+- id: n16777216-r1
+  case: atomic-reduction
+  variant: size
+  tier: m
+  footprint_bytes: 67108868
+  source:
+    kind: derived
+    derivation: 'Level 1 size tier m (device footprint ~64 MiB): an array of 16777216 ints through upstream''s <arrayLength> <N> arguments; repeat 1 (pure repetition)'
+    upstream: {repo: ORNL/HeCBench, version: 23714d9980070bc5543e99c11fd93ee6f79c6947, path: 'src/atomicReduction-cuda: ./main [<arrayLength> <N>] (default 52428800 ints, N = 100)'}
+  params: {array_size: 16777216, repeat: 1}
+  args: ['16777216', '1']
+  runtime_config: {gpus: 1}
+  build_config: null
+  backends_validated: []
+- id: n52428800-r1
+  case: atomic-reduction
+  variant: size
+  tier: l
+  footprint_bytes: 209715204
+  source:
+    kind: derived
+    derivation: 'Level 1 size tier l (device footprint ~192 MiB): upstream''s default array of 52428800 ints (tier anchor) through upstream''s <arrayLength> <N> arguments; repeat 1 (pure repetition)'
+    upstream: {repo: ORNL/HeCBench, version: 23714d9980070bc5543e99c11fd93ee6f79c6947, path: 'src/atomicReduction-cuda: ./main [<arrayLength> <N>] (default 52428800 ints, N = 100)'}
+  params: {array_size: 52428800, repeat: 1}
+  args: ['52428800', '1']
+  runtime_config: {gpus: 1}
+  build_config: null
+  backends_validated: []

@@ -76,3 +76,18 @@ ctest --test-dir build/mat_mat_shared/cuda --output-on-failure
 
 CUDA: 332 (4 source files, cuda/ + common/: driver `main.cu` 124, `common/rp_common.hpp` 120, `impl/impl.h` 16, `impl/default.cu` 72; non-blank non-comment lines, recounted 2026-11-24 after the driver / implementation split -- method in level1/README.md)
 HIP: 332 (4 source files, hip/ + common/; same split)
+
+## Size tiers (Level 1, 2026-11-24)
+
+The registered performance inputs are three size tiers s / m / l of the task (device footprint targets 8 / 64 / 192 MiB; rule and schema: [tools/inputs/README.md](../../tools/inputs/README.md) "Size tiers"). They replaced the earlier performance inputs on 2026-11-24; correctness-probe inputs are unchanged.
+
+- basis: footprint; scaled: size
+- fixed: reps 1 (pure repetition: each repetition recomputes C = A B from the same A, B -- cuda/impl/default.cu:84)
+- footprint: footprint = 3 x 8 B x size^2 (A, B, C); size a multiple of the 16-wide tile
+- default input: `size1680-r1`
+
+| id | tier | params | footprint (MiB) |
+|---|---|---|--:|
+| `size592-r1` | s | size 592, reps 1 | 8.0 |
+| `size1680-r1` | m | size 1680, reps 1 | 64.6 |
+| `size2896-r1` | l | size 2896, reps 1 | 192.0 |

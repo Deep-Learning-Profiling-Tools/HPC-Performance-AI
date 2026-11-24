@@ -1,17 +1,24 @@
 /* Generated for the inputs registry (tools/inputs/npb_materialize_class.sh): the vendored CLASS=B
-   npbparams.hpp with the class-C values of upstream sys/setparams (NPB 3.4 table); all other
+   npbparams.hpp with the class-W values of upstream sys/setparams (GMAP/NPB-GPU 3f12d849,
+   CUDA/sys/setparams.cpp write_mg_info; = the NPB 3.4 class table); all other
    defines (thread-block sizes, build stamps) are the vendored ones. */
-/* CLASS = C */
+/* CLASS = W */
 					/*
 					  c  This file is generated automatically by the setparams utility.
 					  c  It sets the number of processors and the class_npb of the NPB
 					  c  in this directory. Do not modify it by hand.
 					 */
-#define NA     150000
-#define NONZER 15
-#define NITER  75
-#define SHIFT  110.0
-#define RCOND  1.0e-1
+#define NX_DEFAULT    128
+#define NY_DEFAULT    128
+#define NZ_DEFAULT    128
+#define NIT_DEFAULT   4
+#define LM            7
+#define LT_DEFAULT    7
+#define DEBUG_DEFAULT 0
+#define NDIM1         7
+#define NDIM2         7
+#define NDIM3         7
+#define ONE           1
 #define	CONVERTDOUBLE	FALSE
 #define COMPILETIME "31 Aug 2026"
 #define NPBVERSION "4.1"

@@ -42,8 +42,9 @@ foreach(_v IN LISTS HPCPERF_VERSIONS)
 endforeach()
 
 if(BUILD_TESTING)
-    # one smoke test per version: its executable on the registry's default input (w1920-h1080) must exit 0 (a
-    # device error exits 1). The golden comparison of the captured outputs is not wired per version here.
+    # one smoke test per version: its executable on upstream's run line (--i=100, random 1920x1080 image, all three
+    # genres) must exit 0 (a device error exits 1). The golden comparison of the captured outputs is not wired per
+    # version here.
     foreach(_v IN LISTS HPCPERF_VERSIONS)
         add_test(NAME histogram_${_v}_run COMMAND histogram_${_v}_${_hpcperf_be} --i=100)
         set_tests_properties(histogram_${_v}_run PROPERTIES TIMEOUT 600)

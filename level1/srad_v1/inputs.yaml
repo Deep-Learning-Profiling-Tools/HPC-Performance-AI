@@ -32,11 +32,22 @@ baseline:
       rule: absent
 coverage:
   status: MULTI_INPUT
-  reason: the upstream image at three iteration counts, and tiled to 6144^2 and 8192^2 by the program's own resize
+  reason: three size tiers s / m / l (Level 1, 2026-11-24; tools/inputs/README.md "Size tiers")
+tiers:
+  basis: footprint
+  scaled:
+  - rows
+  - cols
+  fixed: iterations 100 (the diffusion steps, upstream default), lambda 0.5, the image data/image.pgm (resized to rows x
+    cols by upstream's resize)
+  note: footprint ~ 32 B x rows x cols (image, 4 derivatives, c, 2 reduction buffers) + index tables; upstream's 502:458
+    aspect
 inputs:
 - id: iter100
   case: srad-v1-image
   variant: default
+  tier: s
+  footprint_bytes: 7364992
   source:
     kind: upstream-file
     upstream:
@@ -54,118 +65,71 @@ inputs:
   - '502'
   - '458'
   - level1/srad_v1/data/image.pgm
+  files:
+  - data/image.pgm
   runtime_config:
     gpus: 1
   build_config: null
+  input_form: file
   backends_validated:
   - cuda
-  files:
-  - data/image.pgm
-  input_form: file
-- id: iter500
-  case: srad-v1-image
-  variant: steps
-  source:
-    kind: derived
-    derivation: 500 SRAD iterations on the upstream image
-  params:
-    iterations: 500
-    lambda: 0.5
-    rows: 502
-    cols: 458
-  args:
-  - '500'
-  - '0.5'
-  - '502'
-  - '458'
-  - level1/srad_v1/data/image.pgm
-  runtime_config:
-    gpus: 1
-  build_config: null
-  backends_validated:
-  - cuda
-  files:
-  - data/image.pgm
-  input_form: file
-- id: iter2000
-  case: srad-v1-image
-  variant: steps
-  source:
-    kind: derived
-    derivation: 2000 iterations
-  params:
-    iterations: 2000
-    lambda: 0.5
-    rows: 502
-    cols: 458
-  args:
-  - '2000'
-  - '0.5'
-  - '502'
-  - '458'
-  - level1/srad_v1/data/image.pgm
-  runtime_config:
-    gpus: 1
-  build_config: null
-  backends_validated:
-  - cuda
-  files:
-  - data/image.pgm
-  input_form: file
-- id: img6144sq-iter100
+- id: img1516x1384-iter100
   case: srad-v1-image
   variant: size
+  tier: m
+  footprint_bytes: 67163808
   source:
     kind: derived
-    derivation: 'the upstream image (data/image.pgm, 502 x 458) tiled periodically to 6144 x 6144 by the program''s own
-      resize (cuda/resize.c) through the rows / cols arguments; 100 iterations and lambda 0.5 as upstream'
+    derivation: 'Level 1 size tier m: upstream rows / cols arguments (the image resized to 1516 x 1384)'
+    upstream:
+      repo: HPC-FAIR/rodinia_3.1
+      version: 366b283456506ef2fe2c2b7dc5e83e941ffc5524
+      path: upstream rows / cols arguments (the image resized to 1516 x 1384)
   params:
     iterations: 100
     lambda: 0.5
-    rows: 6144
-    cols: 6144
+    rows: 1516
+    cols: 1384
   args:
   - '100'
   - '0.5'
-  - '6144'
-  - '6144'
+  - '1516'
+  - '1384'
   - level1/srad_v1/data/image.pgm
+  files: &id001
+  - data/image.pgm
   runtime_config:
     gpus: 1
   build_config: null
-  backends_validated:
-  - cuda
-  files:
-  - data/image.pgm
-  input_form: file
-  notes: 'selected 2026-11-03 for performance modeling: kernels dominate the ROI on a B200 (trial run, tools/timing; the ROI of that time, extract to compress, before the Level 1 rule): 95.2 % of the ROI in kernels, 155 us per kernel (502 x 458: 27 %, 3.6 us)'
-- id: img8192sq-iter100
+  backends_validated: []
+- id: img2626x2396-iter100
   case: srad-v1-image
   variant: size
+  tier: l
+  footprint_bytes: 201380848
   source:
     kind: derived
-    derivation: 'the upstream image (data/image.pgm, 502 x 458) tiled periodically to 8192 x 8192 by the program''s own
-      resize (cuda/resize.c) through the rows / cols arguments; 100 iterations and lambda 0.5 as upstream'
+    derivation: 'Level 1 size tier l: upstream rows / cols arguments (the image resized to 2626 x 2396)'
+    upstream:
+      repo: HPC-FAIR/rodinia_3.1
+      version: 366b283456506ef2fe2c2b7dc5e83e941ffc5524
+      path: upstream rows / cols arguments (the image resized to 2626 x 2396)
   params:
     iterations: 100
     lambda: 0.5
-    rows: 8192
-    cols: 8192
+    rows: 2626
+    cols: 2396
   args:
   - '100'
   - '0.5'
-  - '8192'
-  - '8192'
+  - '2626'
+  - '2396'
   - level1/srad_v1/data/image.pgm
+  files: *id001
   runtime_config:
     gpus: 1
   build_config: null
-  backends_validated:
-  - cuda
-  files:
-  - data/image.pgm
-  input_form: file
-  notes: 'selected 2026-11-03 for performance modeling: kernels dominate the ROI on a B200 (trial run, tools/timing; the ROI of that time, extract to compress, before the Level 1 rule): 97.2 % of the ROI in kernels, 274 us per kernel (502 x 458: 27 %, 3.6 us)'
+  backends_validated: []
 - id: probe-edges-n20
   purpose: correctness-probe
   probe_basis: >-

@@ -287,6 +287,109 @@ def _check_versions(doc, errs):
             errs.append(f"{where}.summary must be one line")
 
 
+# ----------------------------------------------------------------------------- size tiers
+# Level 1 size tiers (2026-11-24, tools/inputs/README.md "Size tiers"): every benchmark registers three tiers s, m, l of
+# one task per tier group (one combination of the benchmark's problem parameters -- data type, radius, layout;
+# implementation variants are versions, not groups), chosen by the device footprint (s ~8 MiB, m ~64 MiB, l ~192 MiB).
+# The benchmark-level `tiers:` block states the basis, the parameters that scale and the ones held fixed; each tier input
+# carries `tier`, `footprint_bytes` and, with groups, `tier_group`. Further performance inputs may be registered next to
+# the tiers (no tier fields); correctness-probe inputs are never tiers.
+TIER_BASES = ("footprint", "work", "class")
+TIER_KEYS = ("basis", "scaled", "fixed", "groups", "note")
+TIER_INPUT_KEYS = ("tier", "tier_group", "footprint_bytes")
+TIERS = ("s", "m", "l")
+TIER_GROUP_RX = re.compile(r"[a-z0-9][a-z0-9._-]*")
+
+
+def _is_int(x) -> bool:
+    return isinstance(x, int) and not isinstance(x, bool)
+
+
+def _check_tiers(doc, errs):
+    """The `tiers:` block (optional in the schema; every committed Level 1 benchmark has one -- tests group 23b) and
+    the tier fields of the inputs: basis footprint | work | class; scaled = the non-empty list of params that change
+    with the tier; fixed = what is held constant and why (one text); groups = the tier_group values, when the benchmark
+    has problem parameters. A tier input (one with any tier field) has tier s | m | l, footprint_bytes a positive
+    integer, its tier_group one of the groups (absent without groups) and every scaled parameter in its params; each
+    group has exactly one input per tier; within a group every parameter outside `scaled` has one value; with basis
+    footprint the footprint grows strictly s < m < l; the default input is a tier."""
+    inputs = [i for i in doc.get("inputs") or [] if isinstance(i, dict) and i.get("id")]
+    for i in inputs:
+        if is_probe(i) and any(k in i for k in TIER_INPUT_KEYS):
+            errs.append(f"input '{i['id']}': a correctness-probe input is not a size tier (no {', '.join(TIER_INPUT_KEYS)})")
+    tiered = [i for i in inputs if not is_probe(i) and any(k in i for k in TIER_INPUT_KEYS)]
+    tb = doc.get("tiers")
+    if "tiers" not in doc:
+        for i in tiered:
+            errs.append(f"input '{i['id']}' carries tier fields but the benchmark has no `tiers:` block")
+        return
+    if not isinstance(tb, dict):
+        errs.append("tiers must be a mapping {basis, scaled, fixed, groups, note}"); return
+    for key in sorted(set(tb) - set(TIER_KEYS)):
+        errs.append(f"tiers: unknown key '{key}' (a tiers block has {', '.join(TIER_KEYS)})")
+    basis = tb.get("basis")
+    if basis not in TIER_BASES:
+        errs.append(f"tiers.basis must be one of {TIER_BASES} (got {basis!r})")
+    scaled = tb.get("scaled")
+    if not isinstance(scaled, list) or not scaled or not all(isinstance(s, str) and s.strip() for s in scaled) \
+            or len(set(scaled)) != len(scaled):
+        errs.append("tiers.scaled must be a non-empty list of distinct parameter names (the params that change with the tier)")
+        scaled = []
+    if not isinstance(tb.get("fixed"), str) or not tb["fixed"].strip():
+        errs.append("tiers.fixed must state what is held constant across the tiers and why (one text; 'none' if nothing)")
+    if "note" in tb and (not isinstance(tb["note"], str) or not tb["note"].strip()):
+        errs.append("tiers.note must be a text")
+    groups = tb.get("groups")
+    if "groups" in tb:
+        if not isinstance(groups, list) or not groups or not all(isinstance(g, str) and TIER_GROUP_RX.fullmatch(g) for g in groups) \
+                or len(set(groups)) != len(groups):
+            errs.append("tiers.groups must be a non-empty list of distinct ids [a-z0-9][a-z0-9._-]* (omit it without problem parameters)")
+            groups = None
+    for i in tiered:
+        where = f"input '{i['id']}'"
+        if i.get("tier") not in TIERS:
+            errs.append(f"{where}: tier must be one of s, m, l (got {i.get('tier')!r})")
+        fb = i.get("footprint_bytes")
+        if not _is_int(fb) or fb <= 0:
+            errs.append(f"{where}: footprint_bytes must be a positive integer (the device bytes of the task at this input)")
+        g = i.get("tier_group")
+        if groups:
+            if g not in groups:
+                errs.append(f"{where}: tier_group {g!r} is not one of tiers.groups {groups}")
+        elif "tier_group" in i:
+            errs.append(f"{where}: tier_group without tiers.groups")
+        params = i.get("params") if isinstance(i.get("params"), dict) else {}
+        for s in scaled:
+            if s not in params:
+                errs.append(f"{where}: scaled parameter '{s}' missing from params")
+    for g in (groups or [None]):
+        members = [i for i in tiered if i.get("tier_group") == g]
+        name = f"tier group '{g}'" if g is not None else "the tiers"
+        got = sorted((i.get("tier") for i in members if i.get("tier") in TIERS), key=TIERS.index)
+        if got != list(TIERS):
+            errs.append(f"{name}: tiers {got}, expected exactly one input per tier s, m, l")
+        keys = set().union(*[set((i.get("params") or {}) if isinstance(i.get("params"), dict) else {}) for i in members]) - set(scaled)
+        for k in sorted(keys):
+            vals = {json.dumps((i.get("params") or {}).get(k, "<absent>"), sort_keys=True) for i in members}
+            if len(vals) > 1:
+                errs.append(f"{name}: parameter '{k}' is not scaled but differs between tiers ({', '.join(sorted(vals))})")
+        if basis == "footprint":
+            ordered = sorted((i for i in members if i.get("tier") in TIERS and _is_int(i.get("footprint_bytes"))),
+                             key=lambda i: TIERS.index(i["tier"]))
+            for a, b in zip(ordered, ordered[1:]):
+                if b["footprint_bytes"] <= a["footprint_bytes"]:
+                    errs.append(f"{name}: footprint_bytes must grow with the tier ({a['tier']} {a['footprint_bytes']} "
+                                f">= {b['tier']} {b['footprint_bytes']})")
+    dflt = next((i for i in inputs if i["id"] == doc.get("default_input")), None)
+    if dflt is not None and not is_probe(dflt) and dflt.get("tier") not in TIERS:
+        errs.append(f"default_input '{dflt['id']}' is not a tier")
+
+
+def tier_of(inp) -> dict:
+    """{tier, tier_group, footprint_bytes} of an input (None values for an input that is not a tier)."""
+    return {k: (inp or {}).get(k) for k in TIER_INPUT_KEYS}
+
+
 def _check_app_timer(t, where, errs):
     """`app_timer:` -- the headline timer tools/timing reads (Level 3, tools/timing/apptimers.py)."""
     at = t.get("app_timer")
@@ -381,6 +484,7 @@ def validate(doc: dict) -> list:
         errs.append(f"{roi_where[0]}.kind roi is the Level 1 ROI log of a binary entry (level {doc['level']}, entry "
                     f"{e.get('kind') if isinstance(e, dict) else e!r})")
     _check_versions(doc, errs)
+    _check_tiers(doc, errs)
 
     def check_quantities(qs, where):
         for q in qs:
@@ -1072,6 +1176,8 @@ def registry_identity(doc: dict, inp: dict, version=None) -> dict:
         "complete": materialized and workload_complete(wl) and all(v is not None for v in arg_files.values())
                     and all(v is not None for v in build_files.values()),
     }
+    if "tier" in inp:      # a Level 1 size tier: its label, next to (never inside) the workload identity
+        out["tier"] = tier_of(inp)
     if version is not None:
         impl = get_version(doc, version)["impl"]
         out["version"] = version

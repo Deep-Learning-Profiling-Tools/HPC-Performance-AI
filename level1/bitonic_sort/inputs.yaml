@@ -4,7 +4,7 @@ schema: hpcperf-inputs-1
 benchmark: bitonic_sort
 level: 1
 selector: null
-default_input: exp25
+default_input: exp24
 entry:
   kind: binary
   path: build/bitonic_sort/cuda/bitonic_sort_cuda
@@ -49,32 +49,20 @@ check:
   covers: all
 coverage:
   status: MULTI_INPUT
-  reason: upstream run line plus two other array sizes via the exponent parameter
+  reason: three size tiers s / m / l (Level 1, 2026-11-24; tools/inputs/README.md "Size tiers")
+tiers:
+  basis: footprint
+  scaled:
+  - exponent
+  - elements
+  fixed: the seed 2 (second argument, registered as k)
+  note: footprint = 4 B x 2^exponent
 inputs:
-- id: exp25
-  case: bitonic-sort
-  variant: default
-  source:
-    kind: upstream-parameterized
-    upstream:
-      repo: ORNL/HeCBench
-      version: 23714d9980070bc5543e99c11fd93ee6f79c6947
-      path: 'src/bitonic-sort-cuda Makefile run: ./main 25 2 (= ctest)'
-  params:
-    exponent: 25
-    elements: 33554432
-    k: 2
-  args:
-  - '25'
-  - '2'
-  runtime_config:
-    gpus: 1
-  build_config: null
-  backends_validated:
-  - cuda
 - id: exp22
   case: bitonic-sort
   variant: size
+  tier: s
+  footprint_bytes: 16777216
   source:
     kind: derived
     derivation: exponent 22 (4 M elements)
@@ -90,21 +78,47 @@ inputs:
   build_config: null
   backends_validated:
   - cuda
-- id: exp27
+- id: exp24
   case: bitonic-sort
   variant: size
+  tier: m
+  footprint_bytes: 67108864
   source:
-    kind: derived
-    derivation: exponent 27 (134 M elements)
+    kind: upstream-parameterized
+    upstream:
+      repo: ORNL/HeCBench
+      version: 23714d9980070bc5543e99c11fd93ee6f79c6947
+      path: 'upstream exponent argument: 2^24 keys'
   params:
-    exponent: 27
-    elements: 134217728
+    exponent: 24
+    elements: 16777216
     k: 2
   args:
-  - '27'
+  - '24'
   - '2'
   runtime_config:
     gpus: 1
   build_config: null
-  backends_validated:
-  - cuda
+  backends_validated: []
+- id: exp26
+  case: bitonic-sort
+  variant: size
+  tier: l
+  footprint_bytes: 268435456
+  source:
+    kind: upstream-parameterized
+    upstream:
+      repo: ORNL/HeCBench
+      version: 23714d9980070bc5543e99c11fd93ee6f79c6947
+      path: 'upstream exponent argument: 2^26 keys'
+  params:
+    exponent: 26
+    elements: 67108864
+    k: 2
+  args:
+  - '26'
+  - '2'
+  runtime_config:
+    gpus: 1
+  build_config: null
+  backends_validated: []

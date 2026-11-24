@@ -4,7 +4,7 @@ schema: hpcperf-inputs-1
 benchmark: fdtd_2d
 level: 1
 selector: null
-default_input: size1000
+default_input: size1672
 entry:
   kind: binary
   path: build/fdtd_2d/cuda/fdtd_2d_cuda
@@ -65,63 +65,75 @@ check:
   covers: all
 coverage:
   status: MULTI_INPUT
-  reason: upstream default size plus larger sizes through the port's size argument (upstream --size)
+  reason: three size tiers s / m / l (Level 1, 2026-11-24; tools/inputs/README.md "Size tiers")
+tiers:
+  basis: footprint
+  scaled:
+  - size
+  fixed: reps 320 = the time steps (each step advances t and updates ey, ex, hz from the previous step's fields -- cuda/impl/default.cu:91-97;
+    upstream default)
+  note: footprint = 3 x 8 B x size^2 (hz, ex, ey) + 8 B x tsteps (fict)
 inputs:
-- id: size1000
-  case: fdtd-2d
-  variant: default
-  source:
-    kind: upstream-parameterized
-    upstream:
-      repo: LLNL/RAJAPerf
-      version: b0f1cd36afd7c2ac57fcb1dc676012be28fb1327
-      path: upstream default problem size 1000 (grid edge nx=ny), 320 reps (= ctest, no arguments)
-  params:
-    size: 1000
-    reps: 320
-  args: []
-  runtime_config:
-    gpus: 1
-  build_config: null
-  backends_validated:
-  - cuda
-- id: size2000
+- id: size592
   case: fdtd-2d
   variant: size
+  tier: s
+  footprint_bytes: 8411456
   source:
     kind: upstream-parameterized
     upstream:
       repo: LLNL/RAJAPerf
       version: b0f1cd36afd7c2ac57fcb1dc676012be28fb1327
-      path: 'upstream --size mechanism: problem size 2000 (grid edge nx=ny); reps unchanged'
+      path: 'upstream --size mechanism (setSize): problem size 592; reps 320'
   params:
-    size: 2000
+    size: 592
     reps: 320
   args:
-  - '2000'
+  - '592'
   - '320'
   runtime_config:
     gpus: 1
   build_config: null
-  backends_validated:
-  - cuda
-- id: size4000
+  backends_validated: []
+- id: size1672
   case: fdtd-2d
   variant: size
+  tier: m
+  footprint_bytes: 67094336
   source:
     kind: upstream-parameterized
     upstream:
       repo: LLNL/RAJAPerf
       version: b0f1cd36afd7c2ac57fcb1dc676012be28fb1327
-      path: 'upstream --size mechanism: problem size 4000 (grid edge nx=ny); reps unchanged'
+      path: 'upstream --size mechanism (setSize): problem size 1672; reps 320'
   params:
-    size: 4000
+    size: 1672
     reps: 320
   args:
-  - '4000'
+  - '1672'
   - '320'
   runtime_config:
     gpus: 1
   build_config: null
-  backends_validated:
-  - cuda
+  backends_validated: []
+- id: size2896
+  case: fdtd-2d
+  variant: size
+  tier: l
+  footprint_bytes: 201283904
+  source:
+    kind: upstream-parameterized
+    upstream:
+      repo: LLNL/RAJAPerf
+      version: b0f1cd36afd7c2ac57fcb1dc676012be28fb1327
+      path: 'upstream --size mechanism (setSize): problem size 2896; reps 320'
+  params:
+    size: 2896
+    reps: 320
+  args:
+  - '2896'
+  - '320'
+  runtime_config:
+    gpus: 1
+  build_config: null
+  backends_validated: []

@@ -57,13 +57,26 @@ ROI holds -- allocation, uploads, the kernels with all repetitions, copy-back, h
 -- with one fixed launch configuration (upstream's first), no prints and no upstream timers. The ROI
 has no excludes. A benchmark with several implementations of the same task (all_pairs_distance k1-k3,
 binary_search bs1-bs4, atomic_reduction v1-v16, block_scan raking / raking_memoize / warp_scans,
-histogram smem / gmem) builds one executable per version, `<benchmark>_<version>_cuda`, registered in
+histogram smem / gmem, background_subtraction split / merged) builds one executable per version, `<benchmark>_<version>_cuda`, registered in
 its `inputs.yaml` `versions` block (`entry.path` with a `{version}` placeholder); every run is one
 version, and tools/timing measures one case per input and version (`<input>@<version>`). A single
 implementation keeps `<benchmark>_cuda` (`cuda/impl/default.cu`). The block-size / items-per-thread
 sweeps of atomic_reduction and block_scan are gone: each version runs upstream's first configuration
 (block 128; 1024 threads x 1 item), the rest is the optimizer's to tune. The device code of every
 kernel is unchanged (SASS identical to the pre-split build).
+
+**Size tiers (since 2026-11-24).** The registered performance inputs of every benchmark are three
+size tiers s / m / l of its task, chosen by the device footprint the implementation allocates (targets
+8 / 64 / 192 MiB: well inside, about half of and just beyond the B200's 126.5 MiB L2), per tier group
+where a benchmark has problem parameters (histogram's data type, bilateral_filter's radius,
+channel_shuffle's layout); every version runs every tier. A pure repetition (a pass that recomputes the
+same result from the same input) is 1, accumulating repetitions (daxpy, ltimes, adam) and the task's
+own time steps keep upstream's values; NPB uses its official classes. Sizes, problem parameters and the
+generators of large inputs (aes, pagerank, bfs, hotspot, hotspot_3d, nearest_neighbor) are driver
+arguments; the no-argument behaviour is upstream's. The tiers are a platform-independent definition
+(`inputs.yaml` `tiers:` block; rule: [tools/inputs/README.md](../tools/inputs/README.md) "Size tiers",
+each benchmark's README "Size tiers"); they replaced the earlier inputs, and the correctness-probe
+inputs are unchanged. New tiers have no golden reference yet.
 
 **Build flags (since 2026-11-24): one uniform set for every benchmark**, defined once in
 [hpcperf_level1_flags.cmake](hpcperf_level1_flags.cmake) and included by every benchmark's
@@ -139,19 +152,19 @@ of tools/golden/hpcperf_golden.h returns 0 when it is set), which is off by defa
 | Benchmark | Source suite | Brief summary | CUDA | HIP | CUDA LOC | HIP LOC | Status |
 |-----------|--------------|---------------|------|-----|----------|---------|--------|
 | adam | HeCBench | Updates model parameters using Adam optimization. | working | untested | 229 | 229 | Working |
-| all_pairs_distance | HeCBench | Computes pairwise distances between point sets. | working | untested | 264 | 264 | Working |
-| ao_bench | HeCBench | Renders ambient occlusion through ray sampling. | working | untested | 358 | 358 | Working |
-| atomic_reduction | HeCBench | Reduces values using GPU atomic operations. | working | untested | 250 | 250 | Working |
-| background_subtraction | HeCBench | Extracts foreground objects from a background model. | working | untested | 226 | 226 | Working |
+| all_pairs_distance | HeCBench | Computes pairwise distances between point sets. | working | untested | 277 | 277 | Working |
+| ao_bench | HeCBench | Renders ambient occlusion through ray sampling. | working | untested | 379 | 379 | Working |
+| atomic_reduction | HeCBench | Reduces values using GPU atomic operations. | working | untested | 258 | 258 | Working |
+| background_subtraction | HeCBench | Extracts foreground objects from a background model. | working | untested | 281 | 281 | Working |
 | bezier_surface | HeCBench | Evaluates points on a Bézier surface. | working | untested | 318 | 318 | Working |
-| bilateral_filter | HeCBench | Performs edge-preserving image smoothing. | working | untested | 234 | 234 | Working |
+| bilateral_filter | HeCBench | Performs edge-preserving image smoothing. | working | untested | 251 | 251 | Working |
 | binary_search | HeCBench | Searches sorted arrays in parallel. | working | untested | 328 | 328 | Working |
 | bitonic_sort | HeCBench | Sorts values using a bitonic sorting network. | working | untested | 152 | 152 | Working |
 | block_scan | HeCBench | Computes block-level parallel prefix sums. | working | untested | 326 | 326 | Working |
 | burgers_equation | HeCBench | Advances a finite-difference Burgers equation solver. | working | untested | 311 | 311 | Working |
 | burrows_wheeler_transform | HeCBench | Applies the Burrows-Wheeler data transformation. | working | untested | 177 | 177 | Working |
-| channel_shuffle | HeCBench | Rearranges channels in tensor data. | working | untested | 297 | 297 | Working |
-| histogram | HeCBench | Counts input values into histogram bins. | working | untested | 1229 | 1229 | Working |
+| channel_shuffle | HeCBench | Rearranges channels in tensor data. | working | untested | 325 | 325 | Working |
+| histogram | HeCBench | Counts input values into histogram bins. | working | untested | 1250 | 1250 | Working |
 | murmurhash3 | HeCBench | Computes MurmurHash3 hashes for independent keys. | working | untested | 308 | 308 | Working |
 | nbody | HeCBench | Simulates pairwise interactions among particles. | working | untested | 397 | 397 | Working |
 | daxpy | RAJAPerf | Performs the vector update y = αx + y. | working | untested | 232 | 232 | Working |
@@ -168,18 +181,18 @@ of tools/golden/hpcperf_golden.h returns 0 when it is set), which is off by defa
 | ep | NPB-GPU | Generates Gaussian random pairs independently. | working | untested | 793 | 1082 | Working |
 | ft | NPB-GPU | Performs a three-dimensional fast Fourier transform. | working | untested | 1663 | 1961 | Working |
 | mg | NPB-GPU | Performs multigrid smoothing and grid transfers. | working | untested | 1816 | 2095 | Working |
-| aes | Hetero-Mark | Encrypts data blocks using AES-256. | working | untested | 599 | 602 | Working |
+| aes | Hetero-Mark | Encrypts data blocks using AES-256. | working | untested | 724 | 727 | Working |
 | black_scholes | Hetero-Mark | Prices European options using Black-Scholes. | working | untested | 314 | 314 | Working |
 | color_histogram | Hetero-Mark | Builds a histogram of image color values. | working | untested | 215 | 218 | Working |
 | fir | Hetero-Mark | Applies a finite impulse response filter. | working | untested | 288 | 284 | Working |
-| pagerank | Hetero-Mark | Iteratively computes PageRank scores on a graph. | working | untested | 295 | 297 | Working |
+| pagerank | Hetero-Mark | Iteratively computes PageRank scores on a graph. | working | untested | 464 | 466 | Working |
 | backprop | Rodinia | Trains a neural network using backpropagation. | working | pending | 753 | - | Working |
-| bfs | Rodinia | Traverses graph levels using breadth-first search. | working | pending | 229 | - | Working |
+| bfs | Rodinia | Traverses graph levels using breadth-first search. | working | pending | 370 | - | Working |
 | gaussian_elimination | Rodinia | Solves linear systems using Gaussian elimination. | working | pending | 344 | - | Working |
-| hotspot | Rodinia | Simulates two-dimensional chip heat diffusion. | working | pending | 286 | - | Working |
-| hotspot_3d | Rodinia | Simulates three-dimensional chip heat diffusion. | working | pending | 282 | - | Working |
+| hotspot | Rodinia | Simulates two-dimensional chip heat diffusion. | working | pending | 343 | - | Working |
+| hotspot_3d | Rodinia | Simulates three-dimensional chip heat diffusion. | working | pending | 344 | - | Working |
 | lud | Rodinia | Performs LU decomposition of a dense matrix. | working | pending | 502 | - | Working |
-| nearest_neighbor | Rodinia | Finds nearest points based on spatial distance. | working | pending | 377 | - | Working |
+| nearest_neighbor | Rodinia | Finds nearest points based on spatial distance. | working | pending | 481 | - | Working |
 | needleman_wunsch | Rodinia | Performs global sequence alignment with dynamic programming. | working | pending | 365 | - | Working |
 | pathfinder | Rodinia | Finds minimum-cost paths through a grid. | working | pending | 212 | - | Working |
 | srad_v1 | Rodinia | Applies speckle-reducing anisotropic diffusion. | working | pending | 630 | - | Working |

@@ -63,9 +63,19 @@ int main(int argc, char** argv)
   int arrayLength = 52428800;
   int N = 100;
 
+  // [HPC-Performance-AI, size tiers 2026-11-24] the two arguments come together or not at all (upstream silently
+  // ignored any other argument count) and N >= 1 (N = 0 left the poisoned sum as the result): refused with exit 2
+  if (argc != 1 && argc != 3) {
+    fprintf(stderr, "Usage: %s [<arrayLength> <N>]\n", argv[0]);
+    exit(2);
+  }
   if (argc == 3) {
     arrayLength=atoi(argv[1]);
     N=atoi(argv[2]);
+  }
+  if (N < 1) {
+    fprintf(stderr, "error: N (repetitions) %d must be at least 1\n", N);
+    exit(2);
   }
   // [HPC-Performance-AI fix] refuse sizes the kernels cannot handle instead of computing a wrong sum: _v2.._v16 read
   // 2..16 consecutive elements per step without a tail guard (arrayLength % 16 != 0 reads past the array), _v16 runs

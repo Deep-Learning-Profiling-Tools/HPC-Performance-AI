@@ -94,3 +94,18 @@ ctest --test-dir build/nbody/cuda --output-on-failure
 
 CUDA: 397 (9 source files, cuda/ + common/: driver `main.cu` 31, `GSimulation.cu` 99, `GSimulation.hpp` 42, `Particle.hpp` 13, `type.hpp` 1, `common/GSimulationCapture.hpp` 18, `common/GSimulationReference.hpp` 85 (289 in all), `impl/impl.h` 16, `impl/default.cu` 92; non-blank non-comment lines, recounted 2026-11-24 after the driver / implementation split -- method in level1/README.md)
 HIP: 397 (9 source files, hip/ + common/; same split)
+
+## Size tiers (Level 1, 2026-11-24)
+
+The registered performance inputs are three size tiers s / m / l of the task (device footprint targets 8 / 64 / 192 MiB; rule and schema: [tools/inputs/README.md](../../tools/inputs/README.md) "Size tiers"). They replaced the earlier performance inputs on 2026-11-24.
+
+- basis: work; scaled: particles
+- fixed: steps 10 (the time steps, upstream default)
+- footprint: n^2 work per step on 44 B per particle: a footprint ladder would exceed the ROI cap already at m (~1.5 M particles), so basis work: particles x2.83 (work x8) per tier around the upstream 16000
+- default input: `n16000-s10`
+
+| id | tier | params | footprint (MiB) |
+|---|---|---|--:|
+| `n5632-s10` | s | particles 5632, steps 10 | 0.2 |
+| `n16000-s10` | m | particles 16000, steps 10 | 0.7 |
+| `n45056-s10` | l | particles 45056, steps 10 | 1.9 |

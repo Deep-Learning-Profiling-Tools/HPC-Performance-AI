@@ -4,7 +4,7 @@ schema: hpcperf-inputs-1
 benchmark: del_dot_vec_2d
 level: 1
 selector: null
-default_input: size1000000
+default_input: size1400000-r1
 entry:
   kind: binary
   path: build/del_dot_vec_2d/cuda/del_dot_vec_2d_cuda
@@ -51,63 +51,78 @@ check:
   covers: all
 coverage:
   status: MULTI_INPUT
-  reason: upstream default size plus larger sizes through the port's size argument (upstream --size)
+  reason: three size tiers s / m / l (Level 1, 2026-11-24; tools/inputs/README.md "Size tiers")
+tiers:
+  basis: footprint
+  scaled:
+  - size
+  fixed: 'reps 1 (pure repetition: every evaluation recomputes div at the real zones from the same x, y, xdot, ydot -- cuda/impl/impl.h
+    `reps`, cuda/impl/default.cu:101)'
+  note: footprint = 5 x 8 B x nodes + 8 B x real zones (x, y, xdot, ydot, div; mesh from upstream setSize)
 inputs:
-- id: size1000000
-  case: del-dot-vec-2d
-  variant: default
-  source:
-    kind: upstream-parameterized
-    upstream:
-      repo: LLNL/RAJAPerf
-      version: b0f1cd36afd7c2ac57fcb1dc676012be28fb1327
-      path: upstream default problem size 1000000 (target zones), 100 reps (= ctest, no arguments)
-  params:
-    size: 1000000
-    reps: 100
-  args: []
-  runtime_config:
-    gpus: 1
-  build_config: null
-  backends_validated:
-  - cuda
-- id: size4000000
+- id: size170000-r1
   case: del-dot-vec-2d
   variant: size
+  tier: s
+  footprint_bytes: 8280192
   source:
-    kind: upstream-parameterized
+    kind: derived
+    derivation: 'Level 1 size tier s: upstream --size mechanism (setSize): problem size 170000; reps 1 (one pass)'
     upstream:
       repo: LLNL/RAJAPerf
       version: b0f1cd36afd7c2ac57fcb1dc676012be28fb1327
-      path: 'upstream --size mechanism: problem size 4000000 (target zones); reps unchanged'
+      path: 'upstream --size mechanism (setSize): problem size 170000; reps 1 (one pass)'
   params:
-    size: 4000000
-    reps: 100
+    size: 170000
+    reps: 1
   args:
-  - '4000000'
-  - '100'
+  - '170000'
+  - '1'
   runtime_config:
     gpus: 1
   build_config: null
-  backends_validated:
-  - cuda
-- id: size16000000
+  backends_validated: []
+- id: size1400000-r1
   case: del-dot-vec-2d
   variant: size
+  tier: m
+  footprint_bytes: 67554672
   source:
-    kind: upstream-parameterized
+    kind: derived
+    derivation: 'Level 1 size tier m: upstream --size mechanism (setSize): problem size 1400000; reps 1 (one pass)'
     upstream:
       repo: LLNL/RAJAPerf
       version: b0f1cd36afd7c2ac57fcb1dc676012be28fb1327
-      path: 'upstream --size mechanism: problem size 16000000 (target zones); reps unchanged'
+      path: 'upstream --size mechanism (setSize): problem size 1400000; reps 1 (one pass)'
   params:
-    size: 16000000
-    reps: 100
+    size: 1400000
+    reps: 1
   args:
-  - '16000000'
-  - '100'
+  - '1400000'
+  - '1'
   runtime_config:
     gpus: 1
   build_config: null
-  backends_validated:
-  - cuda
+  backends_validated: []
+- id: size4200000-r1
+  case: del-dot-vec-2d
+  variant: size
+  tier: l
+  footprint_bytes: 202179568
+  source:
+    kind: derived
+    derivation: 'Level 1 size tier l: upstream --size mechanism (setSize): problem size 4200000; reps 1 (one pass)'
+    upstream:
+      repo: LLNL/RAJAPerf
+      version: b0f1cd36afd7c2ac57fcb1dc676012be28fb1327
+      path: 'upstream --size mechanism (setSize): problem size 4200000; reps 1 (one pass)'
+  params:
+    size: 4200000
+    reps: 1
+  args:
+  - '4200000'
+  - '1'
+  runtime_config:
+    gpus: 1
+  build_config: null
+  backends_validated: []

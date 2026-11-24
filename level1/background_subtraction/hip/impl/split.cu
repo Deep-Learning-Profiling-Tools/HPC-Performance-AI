@@ -1,12 +1,13 @@
-// background_subtraction, implementation default (the only one; HeCBench background-subtract-hip). The whole task
-// between the driver's ROI markers (hip/main.cu): the six device allocations, the uploads of the initial background
-// and threshold, the frame loop -- per frame the upload into the oldest of the three device frame buffers and their
-// rotation; from frame 2 on either the fused kernel merge (in.merged = 1) or findMovingPixels + updateBackground +
-// updateThreshold (in.merged = 0), blocks of 256 threads (upstream's only launch configuration) -- and the copy-back
-// of Tn and Bn. Upstream's chrono timer around each frame's kernels (and the hipDeviceSynchronize that only served
-// it) and its "Average kernel execution time" print are gone (the driver's ROI is the measured time); the generation
-// of the initial background/threshold and of the frames moved to the driver, before the ROI. Kernels and the order of
-// the device calls are upstream's.
+// background_subtraction, implementation `split` (HeCBench background-subtract-hip, upstream's path for merge = 0;
+// until 2026-11-24 the merged = 0 branch of hip/impl/default.cu). The whole task between the driver's ROI markers
+// (hip/main.cu): the six device allocations, the uploads of the initial background and threshold, the frame loop --
+// per frame the upload into the oldest of the three device frame buffers and their rotation; from frame 2 on the three
+// kernels findMovingPixels (the moving-pixel map d_Mp) + updateBackground + updateThreshold, blocks of 256 threads
+// (upstream's only launch configuration) -- and the copy-back of Tn and Bn. Upstream's chrono timer around each
+// frame's kernels (and the hipDeviceSynchronize that only served it) and its "Average kernel execution time" print are
+// gone (the driver's ROI is the measured time); the generation of the initial background/threshold and of the frames
+// moved to the driver, before the ROI. Kernels and the order of the device calls are upstream's; the fused kernel
+// merge is the version `merged` (hip/impl/merged.cu).
 #include "impl.h"
 #include <hip/hip_runtime.h>
 
@@ -57,28 +58,7 @@ __global__ void updateThreshold(
   }
 }
 
-//
-// merge three kernels into a single kernel
-//
-__global__ void merge(
-  const size_t imgSize,
-  const unsigned char *__restrict__ Img,
-  const unsigned char *__restrict__ Img1,
-  const unsigned char *__restrict__ Img2,
-        unsigned char *__restrict__ Tn,
-        unsigned char *__restrict__ Bn)
-{
-  size_t i = blockDim.x * blockIdx.x + threadIdx.x;
-  if (i >= imgSize) return;
-  if ( abs(Img[i] - Img1[i]) <= Tn[i] && abs(Img[i] - Img2[i]) <= Tn[i] ) {
-    // update background
-    Bn[i] = 0.92 * Bn[i] + 0.08 * Img[i];
-
-    // update threshold
-    float th = 0.92 * Tn[i] + 0.24 * (Img[i] - Bn[i]);
-    Tn[i] = fmaxf(th, 20.f);
-  }
-}
+extern const char impl_version[] = "split";
 
 static unsigned char *d_Img, *d_Img1, *d_Img2;
 static unsigned char *d_Bn, *d_Mp, *d_Tn;
@@ -115,14 +95,9 @@ void impl_run(const Input &in, Output &out)
     d_Img = t;
 
     if (i >= 2) {
-      if (in.merged) {
-        merge <<< grids, blocks >>> ( imgSize, d_Img, d_Img1, d_Img2, d_Tn, d_Bn );
-      }
-      else {
-        findMovingPixels <<< grids, blocks >>> ( imgSize, d_Img, d_Img1, d_Img2, d_Tn, d_Mp );
-        updateBackground <<< grids, blocks >>> ( imgSize, d_Img, d_Mp, d_Bn );
-        updateThreshold <<< grids, blocks >>> ( imgSize, d_Img, d_Mp, d_Bn, d_Tn );
-      }
+      findMovingPixels <<< grids, blocks >>> ( imgSize, d_Img, d_Img1, d_Img2, d_Tn, d_Mp );
+      updateBackground <<< grids, blocks >>> ( imgSize, d_Img, d_Mp, d_Bn );
+      updateThreshold <<< grids, blocks >>> ( imgSize, d_Img, d_Mp, d_Bn, d_Tn );
     }
   }
 

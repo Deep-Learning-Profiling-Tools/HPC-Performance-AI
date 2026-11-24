@@ -163,3 +163,18 @@ differ between implementations (condition number 4.7e5 / 2.3e6).
 
 CUDA: 502 (5 source files, cuda/ + common/: driver `lud.cu` 118, `common/common.c` 176, `common/common.h` 44, `impl/impl.h` 12, `impl/default.cu` 152; non-blank non-comment lines, recounted 2026-11-24 after the driver / implementation split -- method in level1/README.md)
 HIP: - (pending)
+
+## Size tiers (Level 1, 2026-11-24)
+
+The registered performance inputs are three size tiers s / m / l of the task (device footprint targets 8 / 64 / 192 MiB; rule and schema: [tools/inputs/README.md](../../tools/inputs/README.md) "Size tiers"). They replaced the earlier performance inputs on 2026-11-24.
+
+- basis: footprint; scaled: n
+- fixed: none (-v requests the CPU verification, which runs only with HPCPERF_CPU_REFERENCE=1)
+- footprint: footprint = 4 B x n^2 (d_m)
+- default input: `s2048`
+
+| id | tier | params | footprint (MiB) |
+|---|---|---|--:|
+| `s2048` | s | n 2048 | 16.0 |
+| `s4096` | m | n 4096 | 64.0 |
+| `s8192` | l | n 8192 | 256.0 |

@@ -79,3 +79,18 @@ ctest --test-dir build/burgers_equation/cuda --output-on-failure
 
 CUDA: 311 (3 source files, cuda/ + common/: driver `main.cu` 170, `impl/impl.h` 22, `impl/default.cu` 119; non-blank non-comment lines, recounted 2026-11-24 after the driver / implementation split -- method in level1/README.md)
 HIP: 311 (3 source files, hip/ + common/; same split)
+
+## Size tiers (Level 1, 2026-11-24)
+
+The registered performance inputs are three size tiers s / m / l of the task (device footprint targets 8 / 64 / 192 MiB; rule and schema: [tools/inputs/README.md](../../tools/inputs/README.md) "Size tiers"). They replaced the earlier performance inputs on 2026-11-24; correctness-probe inputs are unchanged.
+
+- basis: footprint; scaled: dim_x, dim_y
+- fixed: steps 100 (the time steps, upstream default)
+- footprint: footprint = 4 x 8 B x X x Y (u, v, u_new, v_new) at upstream's 8200:8100 aspect
+- default input: `x2526-y2494-t100`
+
+| id | tier | params | footprint (MiB) |
+|---|---|---|--:|
+| `x516-y510-t100` | s | dim_x 516, dim_y 510, steps 100 | 8.0 |
+| `x1460-y1442-t100` | m | dim_x 1460, dim_y 1442, steps 100 | 64.2 |
+| `x2526-y2494-t100` | l | dim_x 2526, dim_y 2494, steps 100 | 192.3 |

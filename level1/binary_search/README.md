@@ -90,3 +90,18 @@ ctest --test-dir build/binary_search/cuda --output-on-failure   # each version o
 
 CUDA: 328 (6 source files, cuda/ + common/: driver `main.cu` 108, `impl/impl.h` 21, `impl/bs1.cu` 47, `impl/bs2.cu` 48, `impl/bs3.cu` 49, `impl/bs4.cu` 55; non-blank non-comment lines, recounted 2026-11-24 after the driver / implementation split -- method in level1/README.md; one executable compiles the driver, `impl.h` and one version: 176 to 184)
 HIP: 328 (6 source files, hip/ + common/; same split)
+
+## Size tiers (Level 1, 2026-11-24)
+
+The registered performance inputs are three size tiers s / m / l of the task (device footprint targets 8 / 64 / 192 MiB; rule and schema: [tools/inputs/README.md](../../tools/inputs/README.md) "Size tiers"). They replaced the earlier performance inputs on 2026-11-24.
+
+- basis: footprint; scaled: elements
+- fixed: repeat 1 (pure repetition: every launch searches the same queries in the same array)
+- footprint: footprint = 4 B x elements + 12 B x queries (2 x elements); powers of two as upstream
+- default input: `n8388608-r1`; versions: bs1, bs2, bs3, bs4 (each runs every tier)
+
+| id | tier | params | footprint (MiB) |
+|---|---|---|--:|
+| `n262144-r1` | s | elements 262144, repeat 1 | 7.0 |
+| `n2097152-r1` | m | elements 2097152, repeat 1 | 56.0 |
+| `n8388608-r1` | l | elements 8388608, repeat 1 | 224.0 |

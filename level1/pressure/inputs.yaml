@@ -4,7 +4,7 @@ schema: hpcperf-inputs-1
 benchmark: pressure
 level: 1
 selector: null
-default_input: size1000000
+default_input: size1700000-r1
 entry:
   kind: binary
   path: build/pressure/cuda/pressure_cuda
@@ -58,66 +58,80 @@ check:
   covers: all
 coverage:
   status: MULTI_INPUT
-  reason: upstream default size plus larger sizes through the port's size argument (upstream --size)
+  reason: three size tiers s / m / l (Level 1, 2026-11-24; tools/inputs/README.md "Size tiers")
+tiers:
+  basis: footprint
+  scaled:
+  - size
+  fixed: 'reps 1 (pure repetition: p_new is recomputed from the same compression, bvc, e_old, vnewc -- cuda/impl/default.cu:68)'
+  note: footprint = 5 arrays x 8 B x size
 inputs:
-- id: size1000000
-  case: pressure-eos
-  variant: default
-  source:
-    kind: upstream-parameterized
-    upstream:
-      repo: LLNL/RAJAPerf
-      version: b0f1cd36afd7c2ac57fcb1dc676012be28fb1327
-      path: upstream default problem size 1000000 (elements), 700 reps (= ctest, no arguments)
-  params:
-    size: 1000000
-    reps: 700
-  args: []
-  runtime_config:
-    gpus: 1
-  build_config: null
-  backends_validated:
-  - cuda
-- id: size4000000
+- id: size210000-r1
   case: pressure-eos
   variant: size
+  tier: s
+  footprint_bytes: 8400000
   source:
-    kind: upstream-parameterized
+    kind: derived
+    derivation: 'Level 1 size tier s: upstream --size mechanism (setSize): problem size 210000; reps 1 (one pass)'
     upstream:
       repo: LLNL/RAJAPerf
       version: b0f1cd36afd7c2ac57fcb1dc676012be28fb1327
-      path: 'upstream --size mechanism: problem size 4000000 (elements); reps unchanged'
+      path: 'upstream --size mechanism (setSize): problem size 210000; reps 1 (one pass)'
   params:
-    size: 4000000
-    reps: 700
+    size: 210000
+    reps: 1
   args:
-  - '4000000'
-  - '700'
+  - '210000'
+  - '1'
   runtime_config:
     gpus: 1
   build_config: null
-  backends_validated:
-  - cuda
-- id: size16000000
+  backends_validated: []
+- id: size1700000-r1
   case: pressure-eos
   variant: size
+  tier: m
+  footprint_bytes: 68000000
   source:
-    kind: upstream-parameterized
+    kind: derived
+    derivation: 'Level 1 size tier m: upstream --size mechanism (setSize): problem size 1700000; reps 1 (one pass)'
     upstream:
       repo: LLNL/RAJAPerf
       version: b0f1cd36afd7c2ac57fcb1dc676012be28fb1327
-      path: 'upstream --size mechanism: problem size 16000000 (elements); reps unchanged'
+      path: 'upstream --size mechanism (setSize): problem size 1700000; reps 1 (one pass)'
   params:
-    size: 16000000
-    reps: 700
+    size: 1700000
+    reps: 1
   args:
-  - '16000000'
-  - '700'
+  - '1700000'
+  - '1'
   runtime_config:
     gpus: 1
   build_config: null
-  backends_validated:
-  - cuda
+  backends_validated: []
+- id: size5000000-r1
+  case: pressure-eos
+  variant: size
+  tier: l
+  footprint_bytes: 200000000
+  source:
+    kind: derived
+    derivation: 'Level 1 size tier l: upstream --size mechanism (setSize): problem size 5000000; reps 1 (one pass)'
+    upstream:
+      repo: LLNL/RAJAPerf
+      version: b0f1cd36afd7c2ac57fcb1dc676012be28fb1327
+      path: 'upstream --size mechanism (setSize): problem size 5000000; reps 1 (one pass)'
+  params:
+    size: 5000000
+    reps: 1
+  args:
+  - '5000000'
+  - '1'
+  runtime_config:
+    gpus: 1
+  build_config: null
+  backends_validated: []
 - id: probe-randvalue
   purpose: correctness-probe
   probe_basis: >-

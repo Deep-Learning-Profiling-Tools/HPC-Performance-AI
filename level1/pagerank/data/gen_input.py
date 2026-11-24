@@ -14,10 +14,12 @@ format read by PrBenchmark::LoadInputFile:
 Correctness semantics are unchanged: the GPU PageRank result is verified
 against the upstream CPU reference on the same matrix.
 
-Usage: gen_input.py <output_dir>   (writes 16384.data, 4096.data, 1024.data, 1048576.data)
+Usage: gen_input.py <output_dir>   (writes 16384.data, 4096.data, 1024.data)
 
-1048576.data (registered input nodes1048576-m1000, 2026-11-03: long enough kernels for performance
-modeling) is ~318 MB and takes ~25 s to write; it is generated with the others at configure time.
+The larger graphs of the size tiers (2026-11-24) are not files: the driver generates them in memory with this
+algorithm (--gen <nodes> [seed], common/pr_benchmark.cc GenerateInput; bitwise the same arrays as a file written here
+for the same n and seed). The 1048576.data file of the former input nodes1048576-m1000 (~318 MB, ~25 s) is no longer
+written.
 """
 import random, sys, os
 
@@ -52,9 +54,8 @@ def generate(n, seed, name):
         f.write(" ".join(map(str, cols)) + "\n")
         f.write(" ".join(f"{v:.9g}" for v in vals) + "\n")
 
-generate(16384, 20260831, "16384.data")       # the ctest default (unchanged: same seed, same algorithm)
-# Registered-input sizes (inputs.yaml): smaller points of the upstream N.data sweep, own seeds
+generate(16384, 20260831, "16384.data")       # the correctness probe nodes16384-m5 (unchanged: same seed, same algorithm)
+# smaller points of the upstream N.data sweep, own seeds (registered inputs until the size tiers, 2026-11-24)
 generate(4096, 20260831 + 4096, "4096.data")
 generate(1024, 20260831 + 1024, "1024.data")
-generate(1048576, 20260831 + 1048576, "1048576.data")   # nodes1048576-m1000 (performance-modeling size)
 print("pagerank input generated in", out_dir)

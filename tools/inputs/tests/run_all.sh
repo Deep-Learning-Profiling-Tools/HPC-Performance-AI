@@ -343,13 +343,13 @@ python3 -c "import json,sys; d=json.load(open(sys.argv[1])); assert d['timing_ov
 out="$(bash -c 'source "$1/tools/inputs/hpcperf_input_selector.sh"; HPCPERF_REMHOS_INPUT=cube-remap-rs1; hpcperf_apply_input "$1/level2/remhos" HPCPERF_REMHOS_INPUT || exit 9; source "$1/tools/inputs/hpcperf_input_selector.sh"; printf "%s " "${HPCPERF_INPUT_ARGS[@]}"' _ "$R" 2>/dev/null)"
 [ "$out" = "-rs 1 -dt 0.02 " ] && ok "selector helper: re-sourcing after hpcperf_apply_input keeps HPCPERF_INPUT_ARGS (remhos cube-remap-rs1: '$out')" || bad "selector helper re-source dropped the arguments: '$out'"
 # ---- 8o. identity: the registry-side identity tools/timing stores with every ROI measurement of an input
-python3 "$TOOL" identity "$R/level1/cg" class-c > "$TMP/id_c.json" 2>/dev/null; rc=$?
-python3 - "$TMP/id_c.json" <<'PY' && [ $rc -eq 0 ] && ok "identity: NPB class-c -> its own binary, build_config, class header sha256, registry sha/git blob, complete" || bad "identity class-c (rc=$rc)"
+python3 "$TOOL" identity "$R/level1/cg" class-w > "$TMP/id_c.json" 2>/dev/null; rc=$?
+python3 - "$TMP/id_c.json" <<'PY' && [ $rc -eq 0 ] && ok "identity: NPB class-w -> its own binary, build_config, class header sha256, registry sha/git blob, complete" || bad "identity class-w (rc=$rc)"
 import json, sys; d = json.load(open(sys.argv[1]))
-assert d["schema"] == "hpcperf-workload-identity-1" and d["input_id"] == "class-c" and d["benchmark"] == "cg"
-assert d["binary"] == "build/cg/cuda-classC/cg_cuda" and d["build_config"]["CLASS"] == "C"
-assert d["build_files_sha256"]["level1/cg/inputs/npbparams.C.hpp"] and d["registry"]["sha256"] and d["registry"]["git_blob"]
-assert d["workload"]["params"]["_build_config"]["CLASS"] == "C" and d["complete"] is True
+assert d["schema"] == "hpcperf-workload-identity-1" and d["input_id"] == "class-w" and d["benchmark"] == "cg"
+assert d["binary"] == "build/cg/cuda-classW/cg_cuda" and d["build_config"]["CLASS"] == "W"
+assert d["build_files_sha256"]["level1/cg/inputs/npbparams.W.hpp"] and d["registry"]["sha256"] and d["registry"]["git_blob"]
+assert d["workload"]["params"]["_build_config"]["CLASS"] == "W" and d["complete"] is True
 PY
 python3 "$TOOL" identity "$R/level2/sw4lite" pointsource-h0.02 > "$TMP/id_s.json" 2>/dev/null; rc=$?
 python3 -c "import json,sys; d=json.load(open(sys.argv[1])); assert d['selector']=='HPCPERF_SW4LITE_INPUT_ID' and d['workload']['files_sha256']['inputs/pointsource-h0p02.in'] and d['complete']" "$TMP/id_s.json" && [ $rc -eq 0 ] \
@@ -959,15 +959,15 @@ assert r["verdict_counts"] == {"PASS": 1, "INCOMPLETE": 2, "FAIL": 1}
 PY
 unset FAKE_SHARED
 # real registries: the wired checks render, the closed-form and channel_shuffle rules behave
-python3 "$TOOL" check "$R/level1/bfs" graph4096 --out "$TMP/ck_bfs" --dry-run > "$TMP/ck_bfs.json" 2>/dev/null; rc=$?
+python3 "$TOOL" check "$R/level1/bfs" graphgen196608-s1 --out "$TMP/ck_bfs" --dry-run > "$TMP/ck_bfs.json" 2>/dev/null; rc=$?
 python3 - "$TMP/ck_bfs.json" "$R" <<'PY' && ok "bfs: check renders the golden check (post_run, capture dir in run_env, {input_id} expanded, covers all) -- no verify.py CPU recomputation" || bad "bfs check render rc=$rc $(cat "$TMP/ck_bfs.json")"
 import json, sys; d = json.load(open(sys.argv[1])); R = sys.argv[2]
 assert d["kind"] == "post_run" and d["command"][:3] == ["python3", f"{R}/tools/golden/hpcperf_golden.py", "check"], d["command"]
-assert d["command"][3] == f"{R}/level1/bfs" and d["command"][4] == "graph4096", d["command"]
+assert d["command"][3] == f"{R}/level1/bfs" and d["command"][4] == "graphgen196608-s1", d["command"]
 assert d["run_env"]["HPCPERF_GOLDEN_DUMP"].endswith("/golden-capture") and not any("verify.py" in c for c in d["command"]), d
 PY
-python3 "$TOOL" check "$R/level1/hotspot" g512-p2-t200 --out "$TMP/ck_hs" --dry-run > "$TMP/ck_hs.json" 2>/dev/null
-python3 -c "import json,sys; d=json.load(open(sys.argv[1])); assert d['kind']=='post_run' and d['command'][2]=='check' and d['command'][4]=='g512-p2-t200', d['command']" "$TMP/ck_hs.json" && ok "hotspot: check renders the golden check of the input" || bad "hotspot check render: $(cat "$TMP/ck_hs.json")"
+python3 "$TOOL" check "$R/level1/hotspot" g1024-p2-t2-ex2 --out "$TMP/ck_hs" --dry-run > "$TMP/ck_hs.json" 2>/dev/null
+python3 -c "import json,sys; d=json.load(open(sys.argv[1])); assert d['kind']=='post_run' and d['command'][2]=='check' and d['command'][4]=='g1024-p2-t2-ex2', d['command']" "$TMP/ck_hs.json" && ok "hotspot: check renders the golden check of the input" || bad "hotspot check render: $(cat "$TMP/ck_hs.json")"
 python3 "$TOOL" check "$R/level2/examinimd" snap-ta06a --out "$TMP/x" --dry-run > "$TMP/snap.json" 2>"$TMP/e"; rc=$?
 [ $rc -eq 0 ] && python3 -c "import json,sys; d=json.load(open(sys.argv[1])); assert d['command'][1].endswith('validate_snap.py') and d['command'][-1]=='100', d['command']" "$TMP/snap.json" \
     && ok "examinimd: the SNAP input's per-input check overrides the LJ check with validate_snap.py (initial state, completeness)" || bad "examinimd snap rc=$rc $(head -c 300 "$TMP/e")"
@@ -995,7 +995,7 @@ printf '(N=1 C=32 W=224 H=224)\n' > "$TMP/cs_skip.log"
 # outputs and fails; the one-time CPU validation of make recognises the aborted sweep by its own line
 python3 - "$R" <<'PY' && ok "channel_shuffle: golden check of all 24 outputs (hash mode, exact); make's CPU validation fails on a mismatch or an aborted sweep" || bad "channel_shuffle golden rules"
 import re, sys; sys.path.insert(0, sys.argv[1] + "/tools/inputs"); import hpcperf_inputs as hi
-doc = hi.load(sys.argv[1] + "/level1/channel_shuffle"); inp = hi.get_input(doc, "g2-w255-h255")
+doc = hi.load(sys.argv[1] + "/level1/channel_shuffle"); inp = hi.get_input(doc, "nhwc-n1-c32-g2-w224-h224-rep1")
 ck = hi.check_of(doc, inp); g = doc["golden"]
 assert ck["kind"] == "post_run" and "hpcperf_golden.py" in ck["command"][1] and ck["run_env"]["HPCPERF_GOLDEN_MODE"] == "hash", ck
 assert g["mode"] == "hash" and g["outputs"][0]["count"] == 24 and g["outputs"][0]["rule"]["metric"] == "exact", g
@@ -1149,7 +1149,7 @@ python3 "$R/level1/ao_bench/check_ppm.py" "$P2/ao.ppm" --reference "$P2/ref_miss
     && [ $rc3 -eq 1 ] && grep -q "no reference image hash" "$P2/ao3.out" \
     && ok "aobench check_ppm.py: byte-identical PASS; a different image FAIL; no captured reference FAIL (never PASS by default)" \
     || bad "check_ppm.py rc=$rc1/$rc2/$rc3"
-python3 "$TOOL" check "$R/level1/ao_bench" iter100 --out "$P2/ao_dry" --dry-run 2>/dev/null | python3 -c "
+python3 "$TOOL" check "$R/level1/ao_bench" w1664-h1664-iter1 --out "$P2/ao_dry" --dry-run 2>/dev/null | python3 -c "
 import json, sys; d = json.load(sys.stdin)
 assert d['outputs'][0]['glob'].endswith('/ao_dry/run/ao.ppm') and d['command'][-1].endswith('level1/ao_bench/reference/iter100.sha256'), d
 " && ok "aobench check: ao.ppm of the run directory is captured and compared with the repository reference (dry run)" || bad "aobench check dry-run"
@@ -1773,6 +1773,80 @@ python3 "$TOOL" validate "$VR/level1/vb" >/dev/null 2>&1; rv=$?
 python3 "$TOOL" check "$VR/level1/vb" a --out "$TMP/vchk" --dry-run >/dev/null 2>"$TMP/e"; rc=$?
 [ $rv = 0 ] && [ $rc = 2 ] && grep -q 'has versions (k1, k2): `check` runs no version-specific executable' "$TMP/e" && [ ! -e "$TMP/vchk" ] \
     && ok "check: refused (exit 2) for a benchmark with versions -- its check block still validates; nothing run" || bad "check versioned: validate=$rv rc=$rc $(cat "$TMP/e")"
+
+# ---- 23. Level 1 size tiers (`tiers:` block, tier s|m|l / tier_group / footprint_bytes; 2026-11-24) ----
+# A fake Level 1 benchmark `tb` with two tier groups (f32, f64) of three tiers each, one correctness probe and one
+# further performance input that is not a tier.
+TB="$TMP/tiers"; mkdir -p "$TB/level1/tb" "$TB/build/tb/cuda"; : > "$TB/hpcperf_env.sh"
+printf '#!/bin/sh\necho PASS\n' > "$TB/build/tb/cuda/tb_cuda"; chmod +x "$TB/build/tb/cuda/tb_cuda"
+python3 - "$TB/level1/tb/inputs.yaml" <<'PY2'
+import sys
+L = ["schema: hpcperf-inputs-1", "benchmark: tb", "level: 1", "selector: null", "default_input: f32-m",
+     "entry: {kind: binary, path: build/tb/cuda/tb_cuda}", "timing: {scope: 'the ROI markers', kind: roi}",
+     "baseline:", "  quantities:", "    - {name: pass_marker, regex: '^PASS$', compare: {rule: present}}",
+     "tiers:", "  basis: footprint", "  scaled: [n]", "  fixed: 'reps 1 (pure repetition)'", "  groups: [f32, f64]",
+     "  note: 'footprint = 2 x n x sizeof(type)'", "inputs:"]
+for g, w in (("f32", 4), ("f64", 8)):
+    for k, t in enumerate(("s", "m", "l")):
+        n = 1 << (20 + 3 * k)
+        L.append(f"  - {{id: {g}-{t}, case: c, variant: size, tier: {t}, tier_group: {g}, footprint_bytes: {2 * n * w}, "
+                 f"source: {{kind: custom, derivation: test}}, params: {{n: {n}, type: {g}, reps: 1}}, args: ['{n}', '{g}'], backends_validated: []}}")
+L.append("  - {id: extra, case: c, variant: size, source: {kind: custom, derivation: test}, params: {n: 5, type: f32, reps: 9}, "
+         "args: ['5', 'f32'], backends_validated: []}")
+L.append("  - {id: probe, case: c, variant: parameter, purpose: correctness-probe, probe_basis: 'detects a constant output', "
+         "source: {kind: custom, derivation: test}, params: {n: 7, type: f32, reps: 1}, args: ['7', 'f32'], backends_validated: []}")
+open(sys.argv[1], "w").write("\n".join(L) + "\n")
+PY2
+out="$(python3 "$TOOL" validate "$TB/level1/tb" 2>&1 | noise)"; rc=$?
+[ $rc -eq 0 ] && grep -q ': OK (8 inputs)' <<<"$out" && ok "tiers: two groups x s/m/l, a further non-tier performance input and a probe validate" || bad "tiers valid: rc=$rc $out"
+tbad() {   # tbad <label> <expected message> ; sed program on stdin applied to the valid tiered inputs.yaml
+    local d="$TMP/tbad_$1"; mkdir -p "$d/level1/tb"; : > "$d/hpcperf_env.sh"
+    sed -f /dev/stdin "$TB/level1/tb/inputs.yaml" > "$d/level1/tb/inputs.yaml"
+    local o; o="$(python3 "$TOOL" validate "$d/level1/tb" 2>&1 | noise)"
+    { [ "${PIPESTATUS[0]}" != 0 ] || ! grep -q ': OK' <<<"$o"; } && grep -qF -- "$2" <<<"$o" && return 0
+    echo "$1: $o"; return 1
+}
+tb_fail=""
+tbad basis   "tiers.basis must be one of"                   <<<'s/^  basis: footprint/  basis: size/' || tb_fail="$tb_fail basis"
+tbad scaled  "tiers.scaled must be a non-empty list"        <<<'s/^  scaled: \[n\]/  scaled: []/' || tb_fail="$tb_fail scaled"
+tbad fixed   "tiers.fixed must state what is held constant" <<<'/^  fixed:/d' || tb_fail="$tb_fail fixed"
+tbad tkey    "tiers: unknown key 'sizes'"                   <<<'s/^  note:/  sizes: x\n  note:/' || tb_fail="$tb_fail key"
+tbad groups  "tiers.groups must be a non-empty list of distinct ids" <<<'s/^  groups: \[f32, f64\]/  groups: [f32, f32]/' || tb_fail="$tb_fail groups"
+tbad tierxl  "tier must be one of s, m, l (got 'xl')"       <<<'s/id: f32-l, case: c, variant: size, tier: l,/id: f32-l, case: c, variant: size, tier: xl,/' || tb_fail="$tb_fail tierxl"
+tbad tierint "tier must be one of s, m, l (got 3)"          <<<'s/id: f32-l, case: c, variant: size, tier: l,/id: f32-l, case: c, variant: size, tier: 3,/' || tb_fail="$tb_fail tierint"
+tbad twice   "tier group 'f32': tiers ['s', 'm', 'm'], expected exactly one input per tier s, m, l" <<<'s/id: f32-l, case: c, variant: size, tier: l,/id: f32-l, case: c, variant: size, tier: m,/' || tb_fail="$tb_fail twice"
+tbad missing "tier group 'f64': tiers ['s', 'l'], expected exactly one input per tier s, m, l" <<<'/id: f64-m,/d' || tb_fail="$tb_fail missing"
+tbad nofp    "footprint_bytes must be a positive integer"   <<<'s/\(id: f64-m, .*\)footprint_bytes: [0-9]*/\1footprint_bytes: 0/' || tb_fail="$tb_fail nofp"
+tbad order   "footprint_bytes must grow with the tier"      <<<'s/\(id: f64-l, .*\)footprint_bytes: [0-9]*/\1footprint_bytes: 1/' || tb_fail="$tb_fail order"
+tbad group   "tier_group 'f16' is not one of tiers.groups"  <<<'s/tier: s, tier_group: f64,/tier: s, tier_group: f16,/' || tb_fail="$tb_fail group"
+tbad nogroups "tier_group without tiers.groups"             <<<'/^  groups:/d' || tb_fail="$tb_fail nogroups"
+tbad scaledp "scaled parameter 'n' missing from params"     <<<'s/\(id: f32-m, .*\)params: {n: [0-9]*, /\1params: {/' || tb_fail="$tb_fail scaledp"
+tbad fixedp  "parameter 'reps' is not scaled but differs between tiers" <<<'s/\(id: f32-l, .*\)reps: 1}/\1reps: 100}/' || tb_fail="$tb_fail fixedp"
+tbad probe   "a correctness-probe input is not a size tier" <<<'s/purpose: correctness-probe,/purpose: correctness-probe, tier: s,/' || tb_fail="$tb_fail probe"
+tbad noblock "carries tier fields but the benchmark has no \`tiers:\` block" <<<'/^tiers:/,/^  note:/d' || tb_fail="$tb_fail noblock"
+tbad dflt    "default_input 'extra' is not a tier"          <<<'s/^default_input: f32-m/default_input: extra/' || tb_fail="$tb_fail default"
+[ -z "$tb_fail" ] && ok "tiers: basis, scaled, fixed, unknown keys, groups, a tier outside s/m/l (name or number), one input per tier and group, a missing tier, footprint value and order, unknown group, group without groups, scaled param, a fixed param that differs, a tiered probe, tier fields without a block and an untiered default are refused" || bad "tiers schema:$tb_fail"
+python3 "$TOOL" identity "$TB/level1/tb" f64-m > "$TMP/idt.json" 2>/dev/null; rc=$?
+python3 - "$TMP/idt.json" <<'PY2' && [ $rc = 0 ] && ok "identity: a tier carries {tier, tier_group, footprint_bytes} next to, not inside, the workload identity" || bad "identity tier: rc=$rc"
+import json, sys; d = json.load(open(sys.argv[1]))
+assert d["tier"] == {"tier": "m", "tier_group": "f64", "footprint_bytes": 2 * (1 << 23) * 8}, d.get("tier")
+assert "tier" not in d["workload"] and "tier" not in d["workload"]["params"], d["workload"]
+PY2
+# 23b. every committed Level 1 benchmark registers the three size tiers (a tiers block; validate OK)
+python3 - "$R" <<'PY2' && ok "every committed Level 1 benchmark registers size tiers s / m / l (a tiers block; validate OK)" || bad "Level 1 tiers coverage"
+import glob, os, subprocess, sys, yaml
+R = sys.argv[1]; bad = []
+for f in sorted(glob.glob(os.path.join(R, "level1/*/inputs.yaml"))):
+    d = yaml.safe_load(open(f)); b = os.path.basename(os.path.dirname(f))
+    if not isinstance(d.get("tiers"), dict):
+        bad.append(f"{b}: no tiers block"); continue
+    r = subprocess.run([sys.executable, os.path.join(R, "tools/inputs/hpcperf_inputs.py"), "validate", os.path.dirname(f)],
+                       capture_output=True, text=True)
+    if r.returncode != 0:
+        bad.append(f"{b}: validate rc {r.returncode}: {(r.stdout + r.stderr).strip()[-300:]}")
+if bad:
+    print("\n".join(bad)); sys.exit(1)
+PY2
 
 echo; echo "inputs tests: $pass passed, $failn failed, $skip skipped"
 [ $failn -eq 0 ]

@@ -135,20 +135,21 @@ if g.check():
     bad.append("drift: " + "; ".join(g.check()))
 print("ALLOK" if not bad else "\n".join(bad))
 PY
-pycheck "1r2: registry Level 1: a compile-time input runs its OWN binary (NPB class A/C), generated data per input id" <<'PY'
+pycheck "1r2: registry Level 1: a compile-time input runs its OWN binary (the NPB class tiers), generated data per input id" <<'PY'
 import os, sys, shlex
 sys.path.insert(0, os.environ["TOOLS"])
 import cases
 rows, _ = cases.level1_registry_rows("CUDA")
 by = {(r["app"], r["case"]): r for r in rows}
 bad = []
-for b in ("cg", "ep", "ft", "mg"):
-    for cls, d in (("class-a", "cuda-classA"), ("class-c", "cuda-classC"), ("class-b", "cuda")):
+NPB = {"cg": ("w", "a", "b"), "ep": ("a", "b", "c"), "ft": ("s", "w", "a"), "mg": ("s", "w", "b")}   # the s / m / l classes
+for b, classes in NPB.items():
+    for c in classes:
+        cls, d = f"class-{c}", ("cuda" if c == "b" else f"cuda-class{c.upper()}")
         exe = shlex.split(by[(b, cls)]["argv"])[0]
         if not exe.endswith(f"/build/{b}/{d}/{b}_cuda"):
             bad.append(f"{b}/{cls} runs {exe}")
-for app, iid, data in (("aes", "plaintext-4mib", "input_4MB.hex"), ("aes", "plaintext-16mib", "input_16MB.hex"),
-                       ("pagerank", "nodes4096", "4096.data"), ("pagerank", "nodes1024", "1024.data")):
+for app, iid, data in (("aes", "plaintext-8mib", "key.hex"), ("aes", "plaintext-192mib", "key.hex")):
     argv = shlex.split(by[(app, iid)]["argv"])
     if not any(a.endswith(data) and os.path.isabs(a) for a in argv):
         bad.append(f"{app}/{iid}: {data} not passed as an absolute path: {argv}")
@@ -212,16 +213,16 @@ os.makedirs(tmp, exist_ok=True)
 for f in os.listdir(cases.CASES):
     shutil.copy(os.path.join(cases.CASES, f), tmp)
 p = os.path.join(tmp, "level1_registry.tsv")
-text = open(p).read().replace("build/cg/cuda-classC/cg_cuda", "build/cg/cuda/cg_cuda", 1)
+text = open(p).read().replace("build/cg/cuda-classW/cg_cuda", "build/cg/cuda/cg_cuda", 1)
 open(p, "w").write(text)
 cases.CASES = tmp
 problems = g.check()
 print("ALLOK" if any("level1_registry.tsv" in m for m in problems) else f"not detected: {problems}")
 PY
-out="$(bash "$TOOLS/measure_level1.sh" --registry --dry-run --no-profile cg/class-a cg/class-c 2>&1 || true)"
-if printf '%s\n' "$out" | /usr/bin/grep -q 'build/cg/cuda-classA/cg_cuda' && printf '%s\n' "$out" | /usr/bin/grep -q 'build/cg/cuda-classC/cg_cuda' \
+out="$(bash "$TOOLS/measure_level1.sh" --registry --dry-run --no-profile cg/class-a cg/class-w 2>&1 || true)"
+if printf '%s\n' "$out" | /usr/bin/grep -q 'build/cg/cuda-classA/cg_cuda' && printf '%s\n' "$out" | /usr/bin/grep -q 'build/cg/cuda-classW/cg_cuda' \
    && printf '%s\n' "$out" | /usr/bin/grep -q 'input    class-a (registry level1/cg/inputs.yaml'; then
-    ok "1r5: registry dry run: class-a / class-c commands name their materialized binaries and the registry input"
+    ok "1r5: registry dry run: class-a / class-w commands name their materialized binaries and the registry input"
 else
     bad "1r5: registry dry run: $(printf '%s\n' "$out" | /usr/bin/grep -E 'command|input' | head -4 | tr '\n' ' ')"
 fi

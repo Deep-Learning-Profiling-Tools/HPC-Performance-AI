@@ -31,7 +31,9 @@
 // as one region of interest; then the device-error check, the golden capture, the optional check against the CPU
 // histograms and the prints. One executable per version (histogram_<version>_cuda): upstream ran both variants
 // (shared- and global-memory atomics) of every genre in one process, each with its own GPU event timer; here each
-// version is its own process and its ROI is the only measured time.
+// version is its own process and its ROI is the only measured time. `--genre=<uchar1|uchar4|float4>` (2026-11-24, the
+// pixel genre as a problem parameter of the size tiers) computes that one genre only; without it all three, in
+// upstream's order.
 #include "hpcperf_roi.h"
 #include "hpcperf_golden.h"
 #include <stdio.h>
@@ -41,6 +43,7 @@
 #include <cstdio>
 #include <cstring>
 #include <fstream>
+#include <climits>
 #include "test_util.h"
 #include "impl/impl.h"
 
@@ -451,6 +454,7 @@ int main(int argc, char **argv)
             "[--device=<device-id>] "
             "[--v] "
             "[--i=<timing iterations>] "
+            "[--genre=<uchar1|uchar4|float4> (default: all three)] "
             "\n\t"
                 "--file=<.tga filename> "
             "\n\t"
@@ -462,6 +466,7 @@ int main(int argc, char **argv)
     }
 
     std::string         filename;
+    std::string         genre;              // [HPC-Performance-AI] --genre: one pixel genre (default: all three)
     int                 timing_iterations   = 100;
     int                 entropy_reduction   = 0;
     int                 height              = 1080;
@@ -473,6 +478,25 @@ int main(int argc, char **argv)
     args.GetCmdLineArgument("height", height);
     args.GetCmdLineArgument("width", width);
     args.GetCmdLineArgument("entropy", entropy_reduction);
+    args.GetCmdLineArgument("genre", genre);
+
+    // [HPC-Performance-AI] the pixel genre is a problem parameter (size tiers, 2026-11-24): --genre=<uchar1|uchar4|float4>
+    // computes that genre only (its conversion, its impl_run, its report); without --genre all three, as upstream.
+    // An unknown genre and a generated image whose pixel count the int image code cannot hold are refused (exit 2).
+    const bool run_uchar1 = genre.empty() || genre == "uchar1";
+    const bool run_uchar4 = genre.empty() || genre == "uchar4";
+    const bool run_float4 = genre.empty() || genre == "float4";
+    if ((args.CheckCmdLineFlag("genre") && genre.empty()) || !(run_uchar1 || run_uchar4 || run_float4))
+    {
+        fprintf(stderr, "error: --genre=%s refused: expected uchar1, uchar4 or float4\n", genre.c_str());
+        exit(2);
+    }
+    if (filename.empty() && (width < 1 || height < 1 || (long long) width * height > INT_MAX))
+    {
+        fprintf(stderr, "error: image %d x %d refused: need width >= 1, height >= 1 and width * height <= %d\n",
+            width, height, INT_MAX);
+        exit(2);
+    }
 
     // Initialize device
     //args.DeviceInit();
@@ -487,7 +511,8 @@ int main(int argc, char **argv)
         exit(2);
     }
 
-    // Input provision: the image (generated or read), then its uchar1 and float4 conversions (upstream's TestGenres)
+    // Input provision: the image (generated or read), then its uchar1 and float4 conversions (upstream's TestGenres;
+    // with --genre only the one that genre needs)
     uchar4* uchar4_pixels = NULL;
     if (!filename.empty())
     {
@@ -504,9 +529,9 @@ int main(int argc, char **argv)
 
     int num_pixels = width * height;
 
-    uchar1*     uchar1_pixels   = (uchar1*) malloc(num_pixels * sizeof(uchar1));
+    uchar1*     uchar1_pixels   = run_uchar1 ? (uchar1*) malloc(num_pixels * sizeof(uchar1)) : NULL;
     // Convert to 1-channel (averaging first 3 channels)
-    for (int i = 0; i < num_pixels; ++i)
+    for (int i = 0; run_uchar1 && i < num_pixels; ++i)
     {
         uchar1_pixels[i].x = (unsigned char)
             (((unsigned int) uchar4_pixels[i].x +
@@ -514,9 +539,9 @@ int main(int argc, char **argv)
               (unsigned int) uchar4_pixels[i].z) / 3);
     }
 
-    float4*     float4_pixels   = (float4*) malloc(num_pixels * sizeof(float4));
+    float4*     float4_pixels   = run_float4 ? (float4*) malloc(num_pixels * sizeof(float4)) : NULL;
     // Convert to float4 with range [0.0, 1.0)
-    for (int i = 0; i < num_pixels; ++i)
+    for (int i = 0; run_float4 && i < num_pixels; ++i)
     {
         float4_pixels[i].x = float(uchar4_pixels[i].x) / 256;
         float4_pixels[i].y = float(uchar4_pixels[i].y) / 256;
@@ -540,20 +565,23 @@ int main(int argc, char **argv)
     Output out_float4 = {float4_hist};
 
     cudaFree(0);  // tools/timing: CUDA context (+ EAGER module load) before the ROI, input-independent
-    HPCPERF_ROI_BEGIN_SYNC();  // tools/timing ROI (Level 1 rule): one entry, the three genres of the linked implementation
-    impl_run(in_uchar1, out_uchar1);
-    impl_run(in_uchar4, out_uchar4);
-    impl_run(in_float4, out_float4);
-    HPCPERF_ROI_END_SYNC();  // tools/timing ROI: the three histograms are in host memory
+    HPCPERF_ROI_BEGIN_SYNC();  // tools/timing ROI (Level 1 rule): one entry, the selected genres (default: all three)
+    if (run_uchar1) impl_run(in_uchar1, out_uchar1);
+    if (run_uchar4) impl_run(in_uchar4, out_uchar4);
+    if (run_float4) impl_run(in_float4, out_float4);
+    HPCPERF_ROI_END_SYNC();  // tools/timing ROI: the selected histograms are in host memory
     hpcperf_check_device(impl_version);  // [HPC-Performance-AI fix] a failed run must not exit 0
     impl_release();
 
-    ReportGenre<HPCPERF_CHANNELS_UCHAR1, HPCPERF_NUM_BINS>("1 channel uchar1 tests (256-bin):\n\n", "uchar1",
-        uchar1_pixels, width, height, uchar1_hist);
-    ReportGenre<HPCPERF_CHANNELS_4, HPCPERF_NUM_BINS>("3/4 channel uchar4 tests (256-bin):\n\n", "uchar4",
-        uchar4_pixels, width, height, uchar4_hist);
-    ReportGenre<HPCPERF_CHANNELS_4, HPCPERF_NUM_BINS>("3/4 channel float4 tests (256-bin):\n\n", "float4",
-        float4_pixels, width, height, float4_hist);
+    if (run_uchar1)
+        ReportGenre<HPCPERF_CHANNELS_UCHAR1, HPCPERF_NUM_BINS>("1 channel uchar1 tests (256-bin):\n\n", "uchar1",
+            uchar1_pixels, width, height, uchar1_hist);
+    if (run_uchar4)
+        ReportGenre<HPCPERF_CHANNELS_4, HPCPERF_NUM_BINS>("3/4 channel uchar4 tests (256-bin):\n\n", "uchar4",
+            uchar4_pixels, width, height, uchar4_hist);
+    if (run_float4)
+        ReportGenre<HPCPERF_CHANNELS_4, HPCPERF_NUM_BINS>("3/4 channel float4 tests (256-bin):\n\n", "float4",
+            float4_pixels, width, height, float4_hist);
 
     free(uchar1_pixels);
     free(float4_pixels);

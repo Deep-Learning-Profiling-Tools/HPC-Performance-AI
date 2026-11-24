@@ -76,3 +76,18 @@ ctest --test-dir build/color_histogram/cuda --output-on-failure   # golden run o
 
 CUDA: 215 (6 source files, cuda/ + common/: driver `main.cc` 51, `common/hist_benchmark.cc` 40, `common/hist_benchmark.h` 23, `common/hpcperf_measure.h` 40, `impl/impl.h` 14, `impl/default.cu` 47; non-blank non-comment lines, recounted 2026-11-24 after the driver / implementation split -- method in level1/README.md; before it 612 in 21 files)
 HIP: 218 (6 source files, hip/ + common/; same split, `impl/default.hip` 50; before it 615 in 21 files)
+
+## Size tiers (Level 1, 2026-11-24)
+
+The registered performance inputs are three size tiers s / m / l of the task (device footprint targets 8 / 64 / 192 MiB; rule and schema: [tools/inputs/README.md](../../tools/inputs/README.md) "Size tiers"). They replaced the earlier performance inputs on 2026-11-24.
+
+- basis: footprint; scaled: pixels
+- fixed: seed 1 (the registered pixel generator's seed); no repetition
+- footprint: footprint = 4 B x pixels + 1 KiB (pixels, histogram; plus 8 MiB of per-thread local memory, priv_hist, whatever the size); pixels a multiple of the 8192 threads
+- default input: `x2097152`
+
+| id | tier | params | footprint (MiB) |
+|---|---|---|--:|
+| `x2097152` | s | pixels 2097152, seed 1 | 8.0 |
+| `x16777216` | m | pixels 16777216, seed 1 | 64.0 |
+| `x50331648` | l | pixels 50331648, seed 1 | 192.0 |

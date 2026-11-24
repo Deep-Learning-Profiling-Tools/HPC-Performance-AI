@@ -62,3 +62,18 @@ ctest --test-dir build/gaussian_elimination/cuda --output-on-failure
 
 CUDA: 344 (3 source files, cuda/ + common/: driver `gaussian.cu` 202, `impl/impl.h` 16, `impl/default.cu` 126; non-blank non-comment lines, recounted 2026-11-24 after the driver / implementation split -- method in level1/README.md)
 HIP: - (pending)
+
+## Size tiers (Level 1, 2026-11-24)
+
+The registered performance inputs are three size tiers s / m / l of the task (device footprint targets 8 / 64 / 192 MiB; rule and schema: [tools/inputs/README.md](../../tools/inputs/README.md) "Size tiers"). They replaced the earlier performance inputs on 2026-11-24.
+
+- basis: footprint; scaled: n
+- fixed: none
+- footprint: footprint = 2 x 4 B x n^2 + 4 B x n (m, a, b)
+- default input: `s1024`
+
+| id | tier | params | footprint (MiB) |
+|---|---|---|--:|
+| `s1024` | s | n 1024 | 8.0 |
+| `s2896` | m | n 2896 | 64.0 |
+| `s5024` | l | n 5024 | 192.6 |

@@ -4,13 +4,13 @@ schema: hpcperf-inputs-1
 benchmark: histogram
 level: 1
 selector: null
-default_input: w1920-h1080
+default_input: uchar1-w3584-h2016-i1
 entry:
   kind: binary
   path: build/histogram/cuda/histogram_{version}_cuda
 # one implementation per version (cuda/impl/<id>.cu), linked with the frozen driver cuda/main.cu into its own
-# executable (entry path, {version} = id); outputs = the golden output names the version captures (one run still
-# computes the three pixel genres)
+# executable (entry path, {version} = id); outputs = the golden output names the version captures (a run without
+# --genre computes the three pixel genres; a tier run, --genre=<g>, only hist.<g>.<version>)
 versions:
 - id: smem
   impl: cuda/impl/smem.cu
@@ -23,9 +23,10 @@ versions:
   summary: 'per-block histograms in global memory (atomicAdd), then summed per bin'
 timing:
   kind: roi
-  scope: 'the ROI log (tools/timing/roi): the one entry cuda/main.cu opens around the three impl_run calls (uchar1,
-    uchar4, float4), from the image and its conversions in host memory to the three histograms in host memory -- per
-    genre device allocation, the upload, the `iterations` histogram computations, the copy-back (Level 1 rule)'
+  scope: 'the ROI log (tools/timing/roi): the one entry cuda/main.cu opens around the impl_run calls of the selected
+    pixel genres (--genre=<g>: that one, as every tier; without it uchar1, uchar4, float4), from the image and its
+    conversion in host memory to the histograms in host memory -- per genre device allocation, the upload, the
+    `iterations` histogram computations, the copy-back (Level 1 rule)'
   reason: 'upstream''s per-variant GPU event timers (''Avg time'') were removed when the program was split into a
     frozen driver and one implementation per version (2026-11-24); the measured time is the ROI'
 baseline:
@@ -66,63 +67,157 @@ check:
   covers: all
 coverage:
   status: MULTI_INPUT
-  reason: ctest run line plus two larger random images through the program's own --width/--height
+  reason: 'three size tiers s / m / l (Level 1, 2026-11-24)'
+tiers:
+  basis: footprint
+  scaled: [width, height]
+  fixed: 'iterations 1 (pure repetition: each of the --i computations rebuilds the histogram from the same device image
+    -- the loop cuda/impl/smem.cu:218 / gmem.cu:206 relaunches the binning kernel, which zeroes its partial histogram
+    (smem.cu:104-105, gmem.cu:104-105), and the accumulation kernel, which overwrites every bin (smem.cu:154,
+    gmem.cu:142); upstream --i=100, cuda/main.cu:470); entropy 0 (upstream default, cuda/main.cu:471: uniformly random
+    pixels)'
+  groups: [uchar1, uchar4, float4]
+  note: 'tier_group = the pixel genre (driver option --genre=<g>, 2026-11-24; without it the three genres run in one
+    process, as upstream). footprint = width x height x sizeof(pixel) (uchar1 1 B, uchar4 4 B, float4 16 B; d_pixels,
+    smem.cu:211 / gmem.cu:199) + the histogram channels x 256 x 4 B (uchar1 1 channel, uchar4 / float4 3; smem.cu:216 /
+    gmem.cu:204) + the partial-histogram buffer 16 x 16 blocks x 1024 x 4 B = 1 MiB (allocated and freed in every
+    computation, smem.cu:182 / gmem.cu:170). Upstream''s 16:9 aspect: width 16 k x height 9 k, k a multiple of 8
+    nearest the tier target; uchar4 s is upstream''s own 1920x1080 (anchor, 8.9 MiB); default_input = uchar1 s, the
+    uchar1 tier closest to upstream''s 1920x1080 (3.0 MiB). Every pixel count stays far below INT_MAX (the image code
+    and the kernels index pixels as int)'
 inputs:
-- id: w1920-h1080
-  case: histogram-256bin
-  variant: default
-  source:
-    kind: upstream-parameterized
-    upstream:
-      repo: ORNL/HeCBench
-      version: 23714d9980070bc5543e99c11fd93ee6f79c6947
-      path: 'src/histogram-cuda (= ctest): ./main --i=100 (random 1920x1080 image)'
-  params:
-    width: 1920
-    height: 1080
-    iterations: 100
-  args:
-  - --i=100
-  runtime_config:
-    gpus: 1
-  build_config: null
-  backends_validated:
-  - cuda
-- id: w3840-h2160
+- id: uchar1-w3584-h2016-i1
   case: histogram-256bin
   variant: size
+  tier: s
+  tier_group: uchar1
+  footprint_bytes: 8274944
   source:
     kind: derived
-    derivation: --width/--height 3840x2160 (4x pixels)
-  params:
-    width: 3840
-    height: 2160
-    iterations: 100
-  args:
-  - --i=100
-  - --width=3840
-  - --height=2160
-  runtime_config:
-    gpus: 1
+    derivation: 'Level 1 size tier s of genre uchar1 (device footprint ~8 MiB): a random 3584x2016 image (upstream''s 16:9 aspect of 1920x1080) through upstream''s --width/--height; --genre=uchar1 (driver option: this genre only); --i=1 (pure repetition); entropy 0 (upstream default)'
+    upstream: {repo: ORNL/HeCBench, version: 23714d9980070bc5543e99c11fd93ee6f79c6947, path: 'src/histogram-cuda: ./main --i=100 (random 1920x1080 image, all three genres); --width/--height'}
+  params: {genre: uchar1, width: 3584, height: 2016, iterations: 1, entropy: 0}
+  args: ['--genre=uchar1', '--width=3584', '--height=2016', '--i=1', '--entropy=0']
+  runtime_config: {gpus: 1}
   build_config: null
-  backends_validated:
-  - cuda
-- id: w7680-h4320
+  backends_validated: []
+- id: uchar1-w10880-h6120-i1
   case: histogram-256bin
   variant: size
+  tier: m
+  tier_group: uchar1
+  footprint_bytes: 67635200
   source:
     kind: derived
-    derivation: --width/--height 7680x4320 (16x pixels)
-  params:
-    width: 7680
-    height: 4320
-    iterations: 100
-  args:
-  - --i=100
-  - --width=7680
-  - --height=4320
-  runtime_config:
-    gpus: 1
+    derivation: 'Level 1 size tier m of genre uchar1 (device footprint ~64 MiB): a random 10880x6120 image (upstream''s 16:9 aspect of 1920x1080) through upstream''s --width/--height; --genre=uchar1 (driver option: this genre only); --i=1 (pure repetition); entropy 0 (upstream default)'
+    upstream: {repo: ORNL/HeCBench, version: 23714d9980070bc5543e99c11fd93ee6f79c6947, path: 'src/histogram-cuda: ./main --i=100 (random 1920x1080 image, all three genres); --width/--height'}
+  params: {genre: uchar1, width: 10880, height: 6120, iterations: 1, entropy: 0}
+  args: ['--genre=uchar1', '--width=10880', '--height=6120', '--i=1', '--entropy=0']
+  runtime_config: {gpus: 1}
   build_config: null
-  backends_validated:
-  - cuda
+  backends_validated: []
+- id: uchar1-w18816-h10584-i1
+  case: histogram-256bin
+  variant: size
+  tier: l
+  tier_group: uchar1
+  footprint_bytes: 200198144
+  source:
+    kind: derived
+    derivation: 'Level 1 size tier l of genre uchar1 (device footprint ~192 MiB): a random 18816x10584 image (upstream''s 16:9 aspect of 1920x1080) through upstream''s --width/--height; --genre=uchar1 (driver option: this genre only); --i=1 (pure repetition); entropy 0 (upstream default)'
+    upstream: {repo: ORNL/HeCBench, version: 23714d9980070bc5543e99c11fd93ee6f79c6947, path: 'src/histogram-cuda: ./main --i=100 (random 1920x1080 image, all three genres); --width/--height'}
+  params: {genre: uchar1, width: 18816, height: 10584, iterations: 1, entropy: 0}
+  args: ['--genre=uchar1', '--width=18816', '--height=10584', '--i=1', '--entropy=0']
+  runtime_config: {gpus: 1}
+  build_config: null
+  backends_validated: []
+- id: uchar4-w1920-h1080-i1
+  case: histogram-256bin
+  variant: size
+  tier: s
+  tier_group: uchar4
+  footprint_bytes: 9346048
+  source:
+    kind: derived
+    derivation: 'Level 1 size tier s of genre uchar4 (device footprint ~8 MiB): upstream''s own random 1920x1080 image (tier anchor); --genre=uchar4 (driver option: this genre only); --i=1 (pure repetition); entropy 0 (upstream default)'
+    upstream: {repo: ORNL/HeCBench, version: 23714d9980070bc5543e99c11fd93ee6f79c6947, path: 'src/histogram-cuda: ./main --i=100 (random 1920x1080 image, all three genres); --width/--height'}
+  params: {genre: uchar4, width: 1920, height: 1080, iterations: 1, entropy: 0}
+  args: ['--genre=uchar4', '--width=1920', '--height=1080', '--i=1', '--entropy=0']
+  runtime_config: {gpus: 1}
+  build_config: null
+  backends_validated: []
+- id: uchar4-w5376-h3024-i1
+  case: histogram-256bin
+  variant: size
+  tier: m
+  tier_group: uchar4
+  footprint_bytes: 66079744
+  source:
+    kind: derived
+    derivation: 'Level 1 size tier m of genre uchar4 (device footprint ~64 MiB): a random 5376x3024 image (upstream''s 16:9 aspect of 1920x1080) through upstream''s --width/--height; --genre=uchar4 (driver option: this genre only); --i=1 (pure repetition); entropy 0 (upstream default)'
+    upstream: {repo: ORNL/HeCBench, version: 23714d9980070bc5543e99c11fd93ee6f79c6947, path: 'src/histogram-cuda: ./main --i=100 (random 1920x1080 image, all three genres); --width/--height'}
+  params: {genre: uchar4, width: 5376, height: 3024, iterations: 1, entropy: 0}
+  args: ['--genre=uchar4', '--width=5376', '--height=3024', '--i=1', '--entropy=0']
+  runtime_config: {gpus: 1}
+  build_config: null
+  backends_validated: []
+- id: uchar4-w9472-h5328-i1
+  case: histogram-256bin
+  variant: size
+  tier: l
+  tier_group: uchar4
+  footprint_bytes: 202918912
+  source:
+    kind: derived
+    derivation: 'Level 1 size tier l of genre uchar4 (device footprint ~192 MiB): a random 9472x5328 image (upstream''s 16:9 aspect of 1920x1080) through upstream''s --width/--height; --genre=uchar4 (driver option: this genre only); --i=1 (pure repetition); entropy 0 (upstream default)'
+    upstream: {repo: ORNL/HeCBench, version: 23714d9980070bc5543e99c11fd93ee6f79c6947, path: 'src/histogram-cuda: ./main --i=100 (random 1920x1080 image, all three genres); --width/--height'}
+  params: {genre: uchar4, width: 9472, height: 5328, iterations: 1, entropy: 0}
+  args: ['--genre=uchar4', '--width=9472', '--height=5328', '--i=1', '--entropy=0']
+  runtime_config: {gpus: 1}
+  build_config: null
+  backends_validated: []
+- id: float4-w896-h504-i1
+  case: histogram-256bin
+  variant: size
+  tier: s
+  tier_group: float4
+  footprint_bytes: 8276992
+  source:
+    kind: derived
+    derivation: 'Level 1 size tier s of genre float4 (device footprint ~8 MiB): a random 896x504 image (upstream''s 16:9 aspect of 1920x1080) through upstream''s --width/--height; --genre=float4 (driver option: this genre only); --i=1 (pure repetition); entropy 0 (upstream default)'
+    upstream: {repo: ORNL/HeCBench, version: 23714d9980070bc5543e99c11fd93ee6f79c6947, path: 'src/histogram-cuda: ./main --i=100 (random 1920x1080 image, all three genres); --width/--height'}
+  params: {genre: float4, width: 896, height: 504, iterations: 1, entropy: 0}
+  args: ['--genre=float4', '--width=896', '--height=504', '--i=1', '--entropy=0']
+  runtime_config: {gpus: 1}
+  build_config: null
+  backends_validated: []
+- id: float4-w2688-h1512-i1
+  case: histogram-256bin
+  variant: size
+  tier: m
+  tier_group: float4
+  footprint_bytes: 66079744
+  source:
+    kind: derived
+    derivation: 'Level 1 size tier m of genre float4 (device footprint ~64 MiB): a random 2688x1512 image (upstream''s 16:9 aspect of 1920x1080) through upstream''s --width/--height; --genre=float4 (driver option: this genre only); --i=1 (pure repetition); entropy 0 (upstream default)'
+    upstream: {repo: ORNL/HeCBench, version: 23714d9980070bc5543e99c11fd93ee6f79c6947, path: 'src/histogram-cuda: ./main --i=100 (random 1920x1080 image, all three genres); --width/--height'}
+  params: {genre: float4, width: 2688, height: 1512, iterations: 1, entropy: 0}
+  args: ['--genre=float4', '--width=2688', '--height=1512', '--i=1', '--entropy=0']
+  runtime_config: {gpus: 1}
+  build_config: null
+  backends_validated: []
+- id: float4-w4736-h2664-i1
+  case: histogram-256bin
+  variant: size
+  tier: l
+  tier_group: float4
+  footprint_bytes: 202918912
+  source:
+    kind: derived
+    derivation: 'Level 1 size tier l of genre float4 (device footprint ~192 MiB): a random 4736x2664 image (upstream''s 16:9 aspect of 1920x1080) through upstream''s --width/--height; --genre=float4 (driver option: this genre only); --i=1 (pure repetition); entropy 0 (upstream default)'
+    upstream: {repo: ORNL/HeCBench, version: 23714d9980070bc5543e99c11fd93ee6f79c6947, path: 'src/histogram-cuda: ./main --i=100 (random 1920x1080 image, all three genres); --width/--height'}
+  params: {genre: float4, width: 4736, height: 2664, iterations: 1, entropy: 0}
+  args: ['--genre=float4', '--width=4736', '--height=2664', '--i=1', '--entropy=0']
+  runtime_config: {gpus: 1}
+  build_config: null
+  backends_validated: []

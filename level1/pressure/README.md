@@ -89,3 +89,18 @@ The `eosvmax` test is decided by `probe-randvalue` (and `probe-cutoffs`), the `p
 
 CUDA: 301 (4 source files, cuda/ + common/: driver `main.cu` 95, `common/rp_common.hpp` 120, `impl/impl.h` 23, `impl/default.cu` 63; non-blank non-comment lines, recounted 2026-11-24 after the driver / implementation split -- method in level1/README.md)
 HIP: 301 (4 source files, hip/ + common/; same split)
+
+## Size tiers (Level 1, 2026-11-24)
+
+The registered performance inputs are three size tiers s / m / l of the task (device footprint targets 8 / 64 / 192 MiB; rule and schema: [tools/inputs/README.md](../../tools/inputs/README.md) "Size tiers"). They replaced the earlier performance inputs on 2026-11-24; correctness-probe inputs are unchanged.
+
+- basis: footprint; scaled: size
+- fixed: reps 1 (pure repetition: p_new is recomputed from the same compression, bvc, e_old, vnewc -- cuda/impl/default.cu:68)
+- footprint: footprint = 5 arrays x 8 B x size
+- default input: `size1700000-r1`
+
+| id | tier | params | footprint (MiB) |
+|---|---|---|--:|
+| `size210000-r1` | s | size 210000, reps 1 | 8.0 |
+| `size1700000-r1` | m | size 1700000, reps 1 | 64.8 |
+| `size5000000-r1` | l | size 5000000, reps 1 | 190.7 |

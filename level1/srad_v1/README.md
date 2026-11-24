@@ -92,3 +92,18 @@ python3 tools/golden/hpcperf_golden.py run level1/srad_v1 [<input_id>]   # the s
 
 CUDA: 630 (13 source files, cuda/ + common/: driver `main.cu` 76, `graphics.c` 74, `resize.c` 36, `define.c` 2, `impl/impl.h` 16, `impl/default.cu` 206, `impl/device.c` 29, kernels `impl/*_kernel.cu` 191; non-blank non-comment lines, recounted 2026-11-24 after the driver / implementation split -- method in level1/README.md)
 HIP: - (pending)
+
+## Size tiers (Level 1, 2026-11-24)
+
+The registered performance inputs are three size tiers s / m / l of the task (device footprint targets 8 / 64 / 192 MiB; rule and schema: [tools/inputs/README.md](../../tools/inputs/README.md) "Size tiers"). They replaced the earlier performance inputs on 2026-11-24; correctness-probe inputs are unchanged.
+
+- basis: footprint; scaled: rows, cols
+- fixed: iterations 100 (the diffusion steps, upstream default), lambda 0.5, the image data/image.pgm (resized to rows x cols by upstream's resize)
+- footprint: footprint ~ 32 B x rows x cols (image, 4 derivatives, c, 2 reduction buffers) + index tables; upstream's 502:458 aspect
+- default input: `iter100`
+
+| id | tier | params | footprint (MiB) |
+|---|---|---|--:|
+| `iter100` | s | iterations 100, lambda 0.5, rows 502, cols 458 | 7.0 |
+| `img1516x1384-iter100` | m | iterations 100, lambda 0.5, rows 1516, cols 1384 | 64.1 |
+| `img2626x2396-iter100` | l | iterations 100, lambda 0.5, rows 2626, cols 2396 | 192.1 |

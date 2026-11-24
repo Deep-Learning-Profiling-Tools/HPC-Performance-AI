@@ -4,16 +4,17 @@ schema: hpcperf-inputs-1
 benchmark: channel_shuffle
 level: 1
 selector: null
-default_input: g2-w224-h224
+default_input: nhwc-n1-c32-g2-w224-h224-rep1
 entry:
   kind: binary
   path: build/channel_shuffle/cuda/channel_shuffle_cuda
 timing:
   kind: roi
-  scope: 'the ROI log (tools/timing/roi): the one entry cuda/main.cu opens around the 12 impl_run calls (one per (N, C)
-    configuration, both layouts; cuda/impl/default.cu), from the generated inputs in host memory to the 24 outputs in
-    host memory -- per configuration device allocation, the upload, the `repeat` NHWC and NCHW launches, both
-    copy-backs and the device frees (Level 1 rule)'
+  scope: 'the ROI log (tools/timing/roi): the one entry cuda/main.cu opens around the impl_run calls (cuda/impl/
+    default.cu) -- with <layout> <N> <C>, as every tier, the one of that configuration in that layout; without them the
+    12 (N, C) configurations in both layouts -- from the generated inputs in host memory to the outputs in host memory:
+    per configuration device allocation, the upload, the `repeat` launches of each selected layout, its copy-back and
+    the device frees (Level 1 rule)'
   reason: 'upstream''s per-layout chrono timers (''Average time of channel shuffle (NHWC|NCHW)'', printed only after a
     passed CPU comparison, no total) were removed when the program was split into a frozen driver and an
     implementation (2026-11-24); the measured time is the ROI'
@@ -68,7 +69,7 @@ check:
   timeout: 7200
 coverage:
   status: MULTI_INPUT
-  reason: upstream run line plus the largest map the program can sweep completely and another group count
+  reason: 'three size tiers s / m / l (Level 1, 2026-11-24)'
   # The earlier derived input g2-w512-h512 (feature map 512x512) was deregistered on 2026-09-28: upstream's
   # main.cu computes `const int numel = N * C * W * H` ("assume no integer overflow", cuda/main.cu) and
   # the sweep N in {1,4,16,64} x C in {32,128,512} overflows at (N=16, C=512, 512x512); cudaMalloc fails, and
@@ -79,73 +80,111 @@ coverage:
   # 2026-09-28); the kernels take `int numel` and index in int, so a size_t change is not a pure
   # representation fix and was not applied. The sweep completes for W*H < 65536 (64 * 512 * W * H < 2^31):
   # g2-w255-h255 is the largest square map that runs the whole intended workload.
+  # The size tiers (2026-11-24) run ONE configuration (N 1, C 32) per process (driver arguments <layout> <N> <C>):
+  # their numel 32 * W * H (at most 25 233 408 for 888x888) is far from the int limit, so the overflow above concerns
+  # only the four-argument sweep form.
   upstream_inputs_not_added:
-  - 'feature maps of 256x256 and larger (the full N/C sweep overflows the int element count)'
+  - 'feature maps of 256x256 and larger for the full N/C sweep (the four-argument form overflows the int element count)'
+tiers:
+  basis: footprint
+  scaled: [width, height]
+  fixed: 'batch N 1, channels C 32 (upstream''s first sweep configuration, cuda/main.cu:93-94), group 2 (upstream run
+    line); repeat 1 (pure repetition: each of the `repeat` launches, cuda/impl/default.cu:66-73 NCHW and 90-100 NHWC,
+    recomputes d_Y from the unchanged d_X -- the kernels read X and write Y only, default.cu:31,44,50; upstream 100)'
+  groups: [nhwc, nchw]
+  note: 'tier_group = the memory layout (driver arguments <layout> <N> <C>, 2026-11-24: one configuration of upstream''s
+    sweep in one layout; without them the 12-configuration sweep in both layouts, as upstream, which needs ~34 GB of
+    host memory at 224x224). footprint = 2 x N x C x width x height x 4 B (d_X, d_Y: cuda/impl/default.cu:111-112), the
+    same for both layouts. Square maps, width a multiple of 8 nearest the tier target; s is upstream''s own 224x224
+    (anchor, 12.25 MiB); default_input = nhwc s. N x C x width x height stays far below INT_MAX (int numel)'
 inputs:
-- id: g2-w224-h224
-  case: channel-shuffle
-  variant: default
-  source:
-    kind: upstream-parameterized
-    upstream:
-      repo: ORNL/HeCBench
-      version: 23714d9980070bc5543e99c11fd93ee6f79c6947
-      path: 'src/channelShuffle-cuda Makefile run: ./main 2 224 224 100 (= ctest)'
-  params:
-    group: 2
-    width: 224
-    height: 224
-    repeat: 100
-  args:
-  - '2'
-  - '224'
-  - '224'
-  - '100'
-  runtime_config:
-    gpus: 1
-  build_config: null
-  backends_validated:
-  - cuda
-- id: g2-w255-h255
+- id: nhwc-n1-c32-g2-w224-h224-rep1
   case: channel-shuffle
   variant: size
+  tier: s
+  tier_group: nhwc
+  footprint_bytes: 12845056
   source:
     kind: derived
-    derivation: feature map 255x255 -- the largest square map for which the program's N x C sweep completes
-      (64 * 512 * 255 * 255 = 2 130 739 200 < 2^31; replaces the deregistered 512x512 input, see coverage)
-  params:
-    group: 2
-    width: 255
-    height: 255
-    repeat: 100
-  args:
-  - '2'
-  - '255'
-  - '255'
-  - '100'
-  runtime_config:
-    gpus: 1
+    derivation: 'Level 1 size tier s of layout nhwc (device footprint ~8 MiB): upstream''s own 224x224 feature map (tier anchor); the configuration N 1, C 32 (upstream''s first) in layout nhwc only (driver arguments <layout> <N> <C>); group 2 (upstream run line); repeat 1 (pure repetition)'
+    upstream: {repo: ORNL/HeCBench, version: 23714d9980070bc5543e99c11fd93ee6f79c6947, path: 'src/channelShuffle-cuda Makefile run: ./main 2 224 224 100 (12 (N, C) configurations, both layouts)'}
+  params: {layout: nhwc, batch: 1, channels: 32, group: 2, width: 224, height: 224, repeat: 1}
+  args: ['2', '224', '224', '1', 'nhwc', '1', '32']
+  runtime_config: {gpus: 1}
   build_config: null
-  backends_validated:
-  - cuda
-- id: g4-w224-h224
+  backends_validated: []
+- id: nhwc-n1-c32-g2-w512-h512-rep1
   case: channel-shuffle
-  variant: parameter
+  variant: size
+  tier: m
+  tier_group: nhwc
+  footprint_bytes: 67108864
   source:
     kind: derived
-    derivation: group size 4 on the default map
-  params:
-    group: 4
-    width: 224
-    height: 224
-    repeat: 100
-  args:
-  - '4'
-  - '224'
-  - '224'
-  - '100'
-  runtime_config:
-    gpus: 1
+    derivation: 'Level 1 size tier m of layout nhwc (device footprint ~64 MiB): a square 512x512 feature map through upstream''s positional width / height; the configuration N 1, C 32 (upstream''s first) in layout nhwc only (driver arguments <layout> <N> <C>); group 2 (upstream run line); repeat 1 (pure repetition)'
+    upstream: {repo: ORNL/HeCBench, version: 23714d9980070bc5543e99c11fd93ee6f79c6947, path: 'src/channelShuffle-cuda Makefile run: ./main 2 224 224 100 (12 (N, C) configurations, both layouts)'}
+  params: {layout: nhwc, batch: 1, channels: 32, group: 2, width: 512, height: 512, repeat: 1}
+  args: ['2', '512', '512', '1', 'nhwc', '1', '32']
+  runtime_config: {gpus: 1}
   build_config: null
-  backends_validated:
-  - cuda
+  backends_validated: []
+- id: nhwc-n1-c32-g2-w888-h888-rep1
+  case: channel-shuffle
+  variant: size
+  tier: l
+  tier_group: nhwc
+  footprint_bytes: 201867264
+  source:
+    kind: derived
+    derivation: 'Level 1 size tier l of layout nhwc (device footprint ~192 MiB): a square 888x888 feature map through upstream''s positional width / height; the configuration N 1, C 32 (upstream''s first) in layout nhwc only (driver arguments <layout> <N> <C>); group 2 (upstream run line); repeat 1 (pure repetition)'
+    upstream: {repo: ORNL/HeCBench, version: 23714d9980070bc5543e99c11fd93ee6f79c6947, path: 'src/channelShuffle-cuda Makefile run: ./main 2 224 224 100 (12 (N, C) configurations, both layouts)'}
+  params: {layout: nhwc, batch: 1, channels: 32, group: 2, width: 888, height: 888, repeat: 1}
+  args: ['2', '888', '888', '1', 'nhwc', '1', '32']
+  runtime_config: {gpus: 1}
+  build_config: null
+  backends_validated: []
+- id: nchw-n1-c32-g2-w224-h224-rep1
+  case: channel-shuffle
+  variant: size
+  tier: s
+  tier_group: nchw
+  footprint_bytes: 12845056
+  source:
+    kind: derived
+    derivation: 'Level 1 size tier s of layout nchw (device footprint ~8 MiB): upstream''s own 224x224 feature map (tier anchor); the configuration N 1, C 32 (upstream''s first) in layout nchw only (driver arguments <layout> <N> <C>); group 2 (upstream run line); repeat 1 (pure repetition)'
+    upstream: {repo: ORNL/HeCBench, version: 23714d9980070bc5543e99c11fd93ee6f79c6947, path: 'src/channelShuffle-cuda Makefile run: ./main 2 224 224 100 (12 (N, C) configurations, both layouts)'}
+  params: {layout: nchw, batch: 1, channels: 32, group: 2, width: 224, height: 224, repeat: 1}
+  args: ['2', '224', '224', '1', 'nchw', '1', '32']
+  runtime_config: {gpus: 1}
+  build_config: null
+  backends_validated: []
+- id: nchw-n1-c32-g2-w512-h512-rep1
+  case: channel-shuffle
+  variant: size
+  tier: m
+  tier_group: nchw
+  footprint_bytes: 67108864
+  source:
+    kind: derived
+    derivation: 'Level 1 size tier m of layout nchw (device footprint ~64 MiB): a square 512x512 feature map through upstream''s positional width / height; the configuration N 1, C 32 (upstream''s first) in layout nchw only (driver arguments <layout> <N> <C>); group 2 (upstream run line); repeat 1 (pure repetition)'
+    upstream: {repo: ORNL/HeCBench, version: 23714d9980070bc5543e99c11fd93ee6f79c6947, path: 'src/channelShuffle-cuda Makefile run: ./main 2 224 224 100 (12 (N, C) configurations, both layouts)'}
+  params: {layout: nchw, batch: 1, channels: 32, group: 2, width: 512, height: 512, repeat: 1}
+  args: ['2', '512', '512', '1', 'nchw', '1', '32']
+  runtime_config: {gpus: 1}
+  build_config: null
+  backends_validated: []
+- id: nchw-n1-c32-g2-w888-h888-rep1
+  case: channel-shuffle
+  variant: size
+  tier: l
+  tier_group: nchw
+  footprint_bytes: 201867264
+  source:
+    kind: derived
+    derivation: 'Level 1 size tier l of layout nchw (device footprint ~192 MiB): a square 888x888 feature map through upstream''s positional width / height; the configuration N 1, C 32 (upstream''s first) in layout nchw only (driver arguments <layout> <N> <C>); group 2 (upstream run line); repeat 1 (pure repetition)'
+    upstream: {repo: ORNL/HeCBench, version: 23714d9980070bc5543e99c11fd93ee6f79c6947, path: 'src/channelShuffle-cuda Makefile run: ./main 2 224 224 100 (12 (N, C) configurations, both layouts)'}
+  params: {layout: nchw, batch: 1, channels: 32, group: 2, width: 888, height: 888, repeat: 1}
+  args: ['2', '888', '888', '1', 'nchw', '1', '32']
+  runtime_config: {gpus: 1}
+  build_config: null
+  backends_validated: []

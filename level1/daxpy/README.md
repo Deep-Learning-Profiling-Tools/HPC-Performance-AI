@@ -74,3 +74,18 @@ ctest --test-dir build/daxpy/cuda --output-on-failure
 
 CUDA: 232 (4 source files, cuda/ + common/: driver `main.cu` 58, `common/rp_common.hpp` 120, `impl/impl.h` 16, `impl/default.cu` 38; non-blank non-comment lines, recounted 2026-11-24 after the driver / implementation split -- method in level1/README.md)
 HIP: 232 (4 source files, hip/ + common/; same split)
+
+## Size tiers (Level 1, 2026-11-24)
+
+The registered performance inputs are three size tiers s / m / l of the task (device footprint targets 8 / 64 / 192 MiB; rule and schema: [tools/inputs/README.md](../../tools/inputs/README.md) "Size tiers"). They replaced the earlier performance inputs on 2026-11-24.
+
+- basis: footprint; scaled: size
+- fixed: reps 500 (accumulating: every launch updates y += a * x in place, so each repetition reads the previous one's y -- cuda/impl/default.cu; owner decision 2026-11-24)
+- footprint: footprint = 16 B x size (x, y doubles); the three inputs registered in 2026-10 fall into s / m / l and are kept unchanged
+- default input: `size1000000`
+
+| id | tier | params | footprint (MiB) |
+|---|---|---|--:|
+| `size1000000` | s | size 1000000, reps 500 | 15.3 |
+| `size4000000` | m | size 4000000, reps 500 | 61.0 |
+| `size16000000` | l | size 16000000, reps 500 | 244.1 |

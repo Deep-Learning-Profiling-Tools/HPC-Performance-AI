@@ -211,6 +211,76 @@ input (`workload_identity`, `compare`, baselines are version-free); records carr
 * tools/timing measures one case per input and version, `<input_id>@<version>` (`tools/timing/README.md`, "Registered
   inputs"); two versions are never pooled.
 
+## Size tiers (`tiers:`, Level 1, 2026-11-24)
+
+Every Level 1 benchmark registers three size tiers s, m, l of its task -- they replaced the earlier hand-picked
+performance inputs on 2026-11-24 (owner decision: a regular set of small inputs for the performance-modelling data set;
+more inputs can be registered next to them at any time). Correctness-probe inputs are kept and are never tiers.
+
+**The tiers are a platform-independent definition**: the same inputs run on every platform, are never re-chosen or
+rescaled for one, and `inputs.yaml` carries no platform measurement (those live in tools/timing's records). The byte
+targets below were chosen around the B200's 126.5 MiB L2 (s well inside it, m about half of it, l just beyond it); on a
+platform with another cache size the same inputs stay, and inputs anchored to that platform can be registered next to
+them.
+
+**The rule.**
+* **Basis** (`tiers.basis`). `footprint` (the default): F = the device bytes the implementation allocates for the task
+  (every cudaMalloc'd input, output and work array; a formula of the params).
+
+  | tier | target | accepted F |
+  |---|--:|--:|
+  | s | 8 MiB | 4 - 16 MiB |
+  | m | 64 MiB | 48 - 80 MiB |
+  | l | 192 MiB | 160 - 256 MiB |
+
+  Sizes are rounded to the benchmark's constraints (powers of two, tile multiples, upstream aspect ratio). `work`: when
+  F does not grow with the problem (one tile scanned by every block, blocks streamed through one buffer, n^2 work on a
+  few bytes per element): the work parameter x8 per tier, m = the upstream default. `class`: NPB, the three official
+  classes closest to the targets.
+* **Tier groups.** Problem parameters that select a different computation rather than a size (histogram's data type,
+  bilateral_filter's radius, channel_shuffle's layout) are separate inputs: each combination is a group with its own s,
+  m, l. Implementation variants are versions, never groups: every version runs every tier.
+* **Caps** (checked once when the tiers were chosen, on the B200): ROI <= 10 s, whole run <= 300 s, element counts
+  within the implementation's index type. A tier a cap bounded says so in `tiers.note`.
+* **Fixed parameters** (`tiers.fixed`, one value in every tier of a group, with the reason and the code line): a pure
+  repetition (each pass recomputes the same result from the same input; it existed because the program timed itself)
+  is 1; an accumulating repetition (daxpy, ltimes, adam: each pass changes the state the next reads) and the task's own
+  time steps or iterations keep the upstream default; everything else is the upstream default.
+* **Earlier inputs.** An input registered before whose params and args fall inside a tier's range is kept unchanged as
+  that tier (its id, and its golden reference, stay); an earlier id is never reused for other params. `default_input` =
+  the tier (first group) whose footprint is closest to the upstream default problem's; with basis work, m.
+
+**The schema.**
+
+```yaml
+tiers:                       # benchmark level, right before inputs:
+  basis: footprint           # footprint | work | class
+  scaled: [size]             # the params that change with the tier (each in every tier's params)
+  fixed: 'reps 1 (pure repetition: ... cuda/impl/default.cu:101)'   # what is held constant and why
+  groups: [u8, u16, f32]     # only with problem parameters: the tier_group values
+  note: 'footprint = ...'    # optional: the footprint formula, rounding, a cap that bounded a tier
+inputs:
+  - id: size1400000-r1
+    tier: m                  # s | m | l
+    tier_group: u8           # with groups only
+    footprint_bytes: 67502080
+    params: {size: 1400000, reps: 1}   # every parameter of the run
+    ...
+```
+
+`validate` refuses: a basis outside the three, an empty or repeated `scaled`, a missing `fixed`, an unknown key, groups
+that are empty / repeated / not ids, a tier input whose `tier` is not s / m / l or whose `footprint_bytes` is not a
+positive integer, a group without exactly one input per tier, a `tier_group` that is not one of the groups (or present
+without groups), a scaled parameter missing from a tier's params, a parameter outside `scaled` whose value differs
+between the tiers of a group, with basis footprint a footprint that does not grow s < m < l, a tiered correctness probe,
+tier fields without a `tiers:` block and a default input that is not a tier. Performance inputs without tier fields may
+be registered next to the tiers. Every committed Level 1 benchmark has a `tiers:` block (tests group 23b). `identity`
+adds `tier: {tier, tier_group, footprint_bytes}` next to -- never inside -- the workload identity, so every tools/timing
+measurement of a tier names it.
+
+New tiers have no golden references (`backends_validated: []`): references for them are the correctness side's work;
+a kept earlier input keeps its reference.
+
 ## `timing.kind: roi` (Level 1, 2026-11-24)
 
 `timing: {kind: roi, scope: <text>}` makes the benchmark's ROI log the timer: the markers of

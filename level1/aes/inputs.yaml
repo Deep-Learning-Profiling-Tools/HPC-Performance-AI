@@ -4,7 +4,7 @@ schema: hpcperf-inputs-1
 benchmark: aes
 level: 1
 selector: null
-default_input: plaintext-1mib
+default_input: plaintext-8mib
 entry:
   kind: binary
   path: build/aes/cuda/aes_cuda
@@ -49,73 +49,67 @@ check:
     reference/<input_id>.json (upstream Verify is an exact byte compare against the CPU AES reference); no CPU
     reference is run'
   covers: all
-coverage:
-  status: MULTI_INPUT
-  reason: three points of the upstream size sweep from the repository's deterministic generator (the upstream data
-    server is offline)
+coverage: {status: MULTI_INPUT, reason: 'three size tiers s / m / l (Level 1, 2026-11-24)'}
+tiers:
+  basis: footprint
+  scaled: [plaintext_mib, gen_seed]
+  fixed: 'key_bytes 32 (AES-256, upstream''s only key length: kKeyLengthInBytes, common/aes_benchmark.h:56) from the
+    configure-time build/aes/cuda/data/key.hex (data/gen_input.py, the key of every earlier input); no repetition
+    parameter (the driver times one impl_run, cuda/main.cc:102; upstream''s warm-up Run() is gone); gen_seed follows
+    the plaintext size by data/gen_input.py''s rule 20260831 + MiB (cuda/main.cc:84), so it is not an independent choice'
+  note: 'footprint = text_length + the expanded key 240 B + the S-box 256 B (cuda/impl/default.cu:290-292); the plaintext
+    is generated in memory by the driver option --gen <MiB> [seed] (2026-11-24; data/gen_input.py''s content model,
+    byte-identical to its hex files for the same size and seed -- the file form -i stays). Powers of two: 8 MiB, 64 MiB,
+    and 3 x 64 MiB for l (no power of two lies in 160-256 MiB)'
 inputs:
-- id: plaintext-1mib
-  case: aes-256-ecb
-  variant: default
-  source:
-    kind: upstream-parameterized
-    upstream:
-      repo: NUCAR-DEV/Hetero-Mark
-      version: aa685e02705f4be380cba215c6df10b42262a9cd
-      path: aes benchmark, 1 MiB plaintext (point of the upstream 1KB..32MB sweep) generated at configure time by
-        data/gen_input.py (= ctest)
-  params:
-    plaintext_mib: 1
-    key_bytes: 32
-  args:
-  - -i
-  - build/aes/cuda/data/input_1MB.hex
-  - -k
-  - build/aes/cuda/data/key.hex
-  runtime_config:
-    gpus: 1
-  build_config: null
-  backends_validated:
-  - cuda
-  input_form: file
-- id: plaintext-4mib
+- id: plaintext-8mib
   case: aes-256-ecb
   variant: size
+  tier: s
+  footprint_bytes: 8389104
   source:
     kind: derived
-    derivation: 4 MiB plaintext from the repository's deterministic generator (own seed); a further point of the
-      upstream sweep
-  params:
-    plaintext_mib: 4
-    key_bytes: 32
-  args:
-  - -i
-  - build/aes/cuda/data/input_4MB.hex
-  - -k
-  - build/aes/cuda/data/key.hex
-  runtime_config:
-    gpus: 1
+    derivation: 'Level 1 size tier s (device footprint ~8 MiB): an 8 MiB plaintext generated in memory by the
+      driver option --gen 8 20260839 (data/gen_input.py''s content model: random.Random(20260839).randrange(256) per byte,
+      seed 20260831 + MiB as for its derived files) instead of a configure-time hex file; the key from key.hex'
+    upstream: {repo: NUCAR-DEV/Hetero-Mark, version: aa685e02705f4be380cba215c6df10b42262a9cd, path: 'src/aes: -i <plaintext hex file> -k <key hex file> (upstream sweep 1KB..32MB; the data server is offline, the plaintext follows data/gen_input.py)'}
+  params: {plaintext_mib: 8, key_bytes: 32, gen_seed: 20260839}
+  args: ['--gen', '8', '20260839', '-k', 'build/aes/cuda/data/key.hex']
+  runtime_config: {gpus: 1}
   build_config: null
-  backends_validated:
-  - cuda
+  backends_validated: []
   input_form: file
-- id: plaintext-16mib
+- id: plaintext-64mib
   case: aes-256-ecb
   variant: size
+  tier: m
+  footprint_bytes: 67109360
   source:
     kind: derived
-    derivation: 16 MiB plaintext, same generator
-  params:
-    plaintext_mib: 16
-    key_bytes: 32
-  args:
-  - -i
-  - build/aes/cuda/data/input_16MB.hex
-  - -k
-  - build/aes/cuda/data/key.hex
-  runtime_config:
-    gpus: 1
+    derivation: 'Level 1 size tier m (device footprint ~64 MiB): a 64 MiB plaintext generated in memory by the
+      driver option --gen 64 20260895 (data/gen_input.py''s content model: random.Random(20260895).randrange(256) per byte,
+      seed 20260831 + MiB as for its derived files) instead of a configure-time hex file; the key from key.hex'
+    upstream: {repo: NUCAR-DEV/Hetero-Mark, version: aa685e02705f4be380cba215c6df10b42262a9cd, path: 'src/aes: -i <plaintext hex file> -k <key hex file> (upstream sweep 1KB..32MB; the data server is offline, the plaintext follows data/gen_input.py)'}
+  params: {plaintext_mib: 64, key_bytes: 32, gen_seed: 20260895}
+  args: ['--gen', '64', '20260895', '-k', 'build/aes/cuda/data/key.hex']
+  runtime_config: {gpus: 1}
   build_config: null
-  backends_validated:
-  - cuda
+  backends_validated: []
+  input_form: file
+- id: plaintext-192mib
+  case: aes-256-ecb
+  variant: size
+  tier: l
+  footprint_bytes: 201327088
+  source:
+    kind: derived
+    derivation: 'Level 1 size tier l (device footprint ~192 MiB): a 192 MiB plaintext generated in memory by the
+      driver option --gen 192 20261023 (data/gen_input.py''s content model: random.Random(20261023).randrange(256) per byte,
+      seed 20260831 + MiB as for its derived files) instead of a configure-time hex file; the key from key.hex'
+    upstream: {repo: NUCAR-DEV/Hetero-Mark, version: aa685e02705f4be380cba215c6df10b42262a9cd, path: 'src/aes: -i <plaintext hex file> -k <key hex file> (upstream sweep 1KB..32MB; the data server is offline, the plaintext follows data/gen_input.py)'}
+  params: {plaintext_mib: 192, key_bytes: 32, gen_seed: 20261023}
+  args: ['--gen', '192', '20261023', '-k', 'build/aes/cuda/data/key.hex']
+  runtime_config: {gpus: 1}
+  build_config: null
+  backends_validated: []
   input_form: file

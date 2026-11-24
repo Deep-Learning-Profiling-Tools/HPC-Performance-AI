@@ -39,6 +39,9 @@
 
 #include "pr_benchmark.h"
 #include "hpcperf_golden.h"
+#include "hpcperf_pyrandom.h"  // HPC-Performance-AI (Level 1 size tiers): --gen
+#include <algorithm>
+#include <vector>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -47,7 +50,11 @@
 #include <iostream>  // std::cerr (upstream got it through benchmark.h -> cpu_gpu_activity_logger.h)
 
 void PrBenchmark::Initialize() {
-  LoadInputFile();
+  if (gen_nodes_ > 0) {
+    GenerateInput();  // HPC-Performance-AI (Level 1 size tiers): --gen, in memory instead of the -i file
+  } else {
+    LoadInputFile();
+  }
 
   // [HPC-Performance-AI fix] size guard, before the ROI: the backends launch num_nodes_ / 64 blocks of 64 threads
   // (truncating) and the kernel has no bound, one node per thread: a node count that is not a non-zero multiple of
@@ -94,6 +101,64 @@ void PrBenchmark::LoadInputFile() {
   values_ = new float[num_connections_];
   for (uint32_t i = 0; i < num_connections_; i++) {
     matrix_file >> values_[i];
+  }
+}
+
+// HPC-Performance-AI (Level 1 size tiers, 2026-11-24): the CSR matrix generated in host memory (before the device
+// context and the ROI) by data/gen_input.py's generate(n, seed), the configure-time generator of the N.data files,
+// ported with CPython's random.Random (common/hpcperf_pyrandom.h): per node j in order an out-degree
+// randint(8, 24) and that many distinct targets randrange(n) (a duplicate draw is drawn again, as the Python set
+// does); M[i][j] = 1 / outdegree(j) for every link j -> i, row i holding its sources j in ascending order, and each
+// value the float the matrix file's "%.9g" text of the double 1 / outdegree(j) parses to. The arrays are those
+// LoadInputFile reads from the file gen_input.py writes for the same n and seed (16384.data = --gen 16384 20260831,
+// 4096.data = --gen 4096 20264927, 1024.data = --gen 1024 20261855), without the text round trip.
+void PrBenchmark::GenerateInput() {
+  const uint32_t n = gen_nodes_;
+  const uint32_t kMinOut = 8, kMaxOut = 24;  // gen_input.py: avg_out = 16, randint(avg_out // 2, 2 * avg_out - avg_out // 2)
+  float value_of[kMaxOut + 1];
+  for (uint32_t d = kMinOut; d <= kMaxOut; d++) {
+    char text[64];
+    snprintf(text, sizeof(text), "%.9g", 1.0 / d);  // gen_input.py: f"{v:.9g}"
+    value_of[d] = strtof(text, nullptr);           // LoadInputFile: matrix_file >> values_[i]
+  }
+  HpcperfPyRandom rng(gen_seed_);
+  std::vector<uint8_t> out_degree(n);
+  std::vector<uint32_t> targets;  // the sorted targets of every node, node after node
+  std::vector<uint32_t> in_degree(n, 0);
+  uint64_t links = 0;
+  for (uint32_t j = 0; j < n; j++) {
+    const uint32_t deg = kMinOut + rng.randbelow(kMaxOut - kMinOut + 1);  // rng.randint(8, 24)
+    const size_t first = targets.size();
+    while (targets.size() - first < deg) {  // while len(targets) < deg: targets.add(rng.randrange(n))
+      const uint32_t t = rng.randbelow(n);
+      if (std::find(targets.begin() + first, targets.end(), t) == targets.end()) targets.push_back(t);
+    }
+    std::sort(targets.begin() + first, targets.end());
+    out_degree[j] = static_cast<uint8_t>(deg);
+    for (size_t k = first; k < targets.size(); k++) in_degree[targets[k]]++;
+    links += deg;
+  }
+  if (links > UINT32_MAX) {
+    fprintf(stderr, "error: the generated graph has %llu links, more than the uint32 link count holds\n",
+            static_cast<unsigned long long>(links));
+    exit(2);
+  }
+  num_nodes_ = n;
+  num_connections_ = static_cast<uint32_t>(links);
+  row_offsets_ = new uint32_t[num_nodes_ + 1];
+  column_numbers_ = new uint32_t[num_connections_];
+  values_ = new float[num_connections_];
+  row_offsets_[0] = 0;
+  for (uint32_t i = 0; i < n; i++) row_offsets_[i + 1] = row_offsets_[i] + in_degree[i];
+  std::vector<uint32_t> cursor(row_offsets_, row_offsets_ + n);
+  size_t k = 0;
+  for (uint32_t j = 0; j < n; j++) {  // sources in ascending order: row i lists its j ascending
+    const float v = value_of[out_degree[j]];
+    for (uint32_t e = 0; e < out_degree[j]; e++, k++) {
+      const uint32_t pos = cursor[targets[k]]++;
+      column_numbers_[pos] = j;
+      values_[pos] = v;
+    }
   }
 }
 

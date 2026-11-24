@@ -35,7 +35,9 @@ typedef struct _Plane
 struct Input {
   const Sphere *spheres;  // the three spheres of the scene
   Plane plane;            // the ground plane
-  int w, h;               // image width and height (upstream: WIDTH x HEIGHT = 256 x 256, compile-time constants)
+  int w, h;               // image width and height (registered input parameters since 2026-11-24, the size tiers;
+                          // upstream: WIDTH x HEIGHT = 256 x 256, compile-time constants, the driver's default);
+                          // 3 * w * h <= INT_MAX (the driver refuses larger images)
   int nsubsamples;        // sub-samples per pixel and axis (upstream: NSUBSAMPLES = 2)
   int iterations;         // how often the image is rendered (registered input parameter; every render is complete)
 };

@@ -68,3 +68,18 @@ ctest --test-dir build/backprop/cuda --output-on-failure
 
 CUDA: 753 (8 source files, cuda/ + common/: driver `backprop_cuda.cu` 47, `facetrain.c` 109, `imagenet.c` 18, `backprop.c` 360, `backprop.h` 34, `impl/impl.h` 14, `impl/default.cu` 109, `impl/backprop_cuda_kernel.cu` 62; non-blank non-comment lines, recounted 2026-11-24 after the driver / implementation split -- method in level1/README.md)
 HIP: - (pending)
+
+## Size tiers (Level 1, 2026-11-24)
+
+The registered performance inputs are three size tiers s / m / l of the task (device footprint targets 8 / 64 / 192 MiB; rule and schema: [tools/inputs/README.md](../../tools/inputs/README.md) "Size tiers"). They replaced the earlier performance inputs on 2026-11-24; correctness-probe inputs are unchanged.
+
+- basis: footprint; scaled: input_layer_size
+- fixed: none (16 hidden units and 1 output: upstream's compile-time network shape)
+- footprint: footprint ~ 144 B x input_layer_size (input, weights, partial sums); l is bound by the launch: bpnn_layerforward_CUDA runs on grid(1, n / 16) and gridDim.y <= 65535 (cuda/impl/default.cu:57-58), so n <= 1048560 (~144 MiB, below the l range)
+- default input: `n65536`
+
+| id | tier | params | footprint (MiB) |
+|---|---|---|--:|
+| `n65536` | s | input_layer_size 65536 | 9.0 |
+| `n524288` | m | input_layer_size 524288 | 72.0 |
+| `n1048560` | l | input_layer_size 1048560 | 144.0 |

@@ -1,0 +1,95 @@
+// background_subtraction, implementation `merged` (HeCBench background-subtract-hip, upstream's path for merge = 1;
+// until 2026-11-24 the merged = 1 branch of hip/impl/default.cu). The whole task between the driver's ROI markers
+// (hip/main.cu): the six device allocations (upstream's, the moving-pixel map d_Mp included although this path
+// never touches it), the uploads of the initial background and threshold, the frame loop -- per frame the upload into
+// the oldest of the three device frame buffers and their rotation; from frame 2 on the one fused kernel merge (the
+// static-pixel test, the background and the threshold update of upstream's three kernels in one pass), blocks of 256
+// threads (upstream's only launch configuration) -- and the copy-back of Tn and Bn. Upstream's chrono timer around each
+// frame's kernels (and the hipDeviceSynchronize that only served it) and its "Average kernel execution time" print are
+// gone (the driver's ROI is the measured time); the generation of the initial background/threshold and of the frames
+// moved to the driver, before the ROI. Kernel and the order of the device calls are upstream's; the three-kernel path
+// is the version `split` (hip/impl/split.cu).
+#include "impl.h"
+#include <hip/hip_runtime.h>
+
+#define BLOCK_SIZE 256
+
+//
+// merge three kernels into a single kernel
+//
+__global__ void merge(
+  const size_t imgSize,
+  const unsigned char *__restrict__ Img,
+  const unsigned char *__restrict__ Img1,
+  const unsigned char *__restrict__ Img2,
+        unsigned char *__restrict__ Tn,
+        unsigned char *__restrict__ Bn)
+{
+  size_t i = blockDim.x * blockIdx.x + threadIdx.x;
+  if (i >= imgSize) return;
+  if ( abs(Img[i] - Img1[i]) <= Tn[i] && abs(Img[i] - Img2[i]) <= Tn[i] ) {
+    // update background
+    Bn[i] = 0.92 * Bn[i] + 0.08 * Img[i];
+
+    // update threshold
+    float th = 0.92 * Tn[i] + 0.24 * (Img[i] - Bn[i]);
+    Tn[i] = fmaxf(th, 20.f);
+  }
+}
+
+extern const char impl_version[] = "merged";
+
+static unsigned char *d_Img, *d_Img1, *d_Img2;
+// d_Mp (the moving-pixel map) is used only by the split path; upstream allocates it on both paths, and so does
+// this version (the two versions differ only in their kernels)
+static unsigned char *d_Bn, *d_Mp, *d_Tn;
+
+void impl_run(const Input &in, Output &out)
+{
+  const int imgSize = in.imgSize;
+  const size_t imgSize_bytes = imgSize * sizeof(unsigned char);
+
+  hipMalloc((void**)&d_Img, imgSize_bytes);
+  hipMalloc((void**)&d_Img1, imgSize_bytes);
+  hipMalloc((void**)&d_Img2, imgSize_bytes);
+  hipMalloc((void**)&d_Bn, imgSize_bytes);
+  hipMalloc((void**)&d_Mp, imgSize_bytes);
+  hipMalloc((void**)&d_Tn, imgSize_bytes);
+
+  hipMemcpy(d_Bn, in.Bn0, imgSize_bytes, hipMemcpyHostToDevice);
+  hipMemcpy(d_Tn, in.Tn0, imgSize_bytes, hipMemcpyHostToDevice);
+
+  dim3 grids ((imgSize + BLOCK_SIZE - 1) / BLOCK_SIZE);
+  dim3 blocks (BLOCK_SIZE);
+
+  for (int i = 0; i < in.repeat; i++) {
+
+    // frame i (upstream generated it here, on the host; the driver now does before the ROI)
+    hipMemcpy(d_Img, in.frames + (size_t)i * imgSize, imgSize_bytes, hipMemcpyHostToDevice);
+
+    // Time t   : Image   | Image1   | Image2
+    // Time t+1 : Image2  | Image    | Image1
+    // Time t+2 : Image1  | Image2   | Image
+    unsigned char *t = d_Img2;
+    d_Img2 = d_Img1;
+    d_Img1 = d_Img;
+    d_Img = t;
+
+    if (i >= 2) {
+      merge <<< grids, blocks >>> ( imgSize, d_Img, d_Img1, d_Img2, d_Tn, d_Bn );
+    }
+  }
+
+  hipMemcpy(out.Tn, d_Tn, imgSize_bytes, hipMemcpyDeviceToHost);
+  hipMemcpy(out.Bn, d_Bn, imgSize_bytes, hipMemcpyDeviceToHost);
+}
+
+void impl_release()
+{
+  hipFree(d_Img);
+  hipFree(d_Img1);
+  hipFree(d_Img2);
+  hipFree(d_Tn);
+  hipFree(d_Mp);
+  hipFree(d_Bn);
+}

@@ -76,3 +76,18 @@ ctest --test-dir build/fir/cuda --output-on-failure   # golden run of the regist
 
 CUDA: 288 (6 source files, cuda/ + common/: driver `main.cc` 55, `common/fir_benchmark.cc` 54, `common/fir_benchmark.h` 32, `common/hpcperf_measure.h` 40, `impl/impl.h` 16, `impl/default.cu` 91; non-blank non-comment lines, recounted 2026-11-24 after the driver / implementation split -- method in level1/README.md; before it 669 in 21 files)
 HIP: 284 (6 source files, hip/ + common/; same split, `impl/default.hip` 87; before it 785 in 23 files)
+
+## Size tiers (Level 1, 2026-11-24)
+
+The registered performance inputs are three size tiers s / m / l of the task (device footprint targets 8 / 64 / 192 MiB; rule and schema: [tools/inputs/README.md](../../tools/inputs/README.md) "Size tiers"). They replaced the earlier performance inputs on 2026-11-24.
+
+- basis: work; scaled: blocks
+- fixed: block_size 4096 (-x: the data per block, i.e. the device buffers) and seed 1; no repetition
+- footprint: the blocks are streamed through device buffers of one block each, so the device footprint does not grow with the input: basis work, blocks x8 per tier around the registered 1024
+- default input: `y1024-x4096`
+
+| id | tier | params | footprint (MiB) |
+|---|---|---|--:|
+| `y128-x4096` | s | blocks 128, block_size 4096, seed 1 | 0.0 |
+| `y1024-x4096` | m | blocks 1024, block_size 4096, seed 1 | 0.0 |
+| `y8192-x4096` | l | blocks 8192, block_size 4096, seed 1 | 0.0 |

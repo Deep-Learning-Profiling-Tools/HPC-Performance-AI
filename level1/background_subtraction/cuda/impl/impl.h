@@ -1,5 +1,8 @@
-// background_subtraction: the interface between the frozen driver (cuda/main.cu) and the implementation
-// (cuda/impl/default.cu, the only one; executable background_subtraction_cuda).
+// background_subtraction: the interface between the frozen driver (cuda/main.cu) and one implementation
+// (cuda/impl/<version>.cu). One executable per version, background_subtraction_<version>_cuda = main.cu +
+// impl/<version>.cu; the version is chosen by which implementation is linked (versions: inputs.yaml): `split`
+// (findMovingPixels + updateBackground + updateThreshold per frame, upstream's merge = 0) and `merged` (the fused
+// kernel merge per frame, upstream's merge = 1) -- the same task and the same result.
 //
 // The task of one run (HeCBench background-subtract): background subtraction over a synthetic video of `repeat`
 // 8-bit frames of imgSize pixels. The driver generates the initial background Bn0 and threshold Tn0 and then every
@@ -21,8 +24,8 @@ struct Input {
   const unsigned char *Tn0;     // the initial threshold, imgSize pixels
   int imgSize;                  // width x height
   int repeat;                   // number of frames (registered input parameter; frames 0 and 1 only fill the history)
-  int merged;                   // registered input parameter: 1 = upstream's fused kernel, 0 = its three kernels
-                                // (findMovingPixels, updateBackground, updateThreshold); the same result
+                                // (upstream's run-time `merge` switch between its two implementations is the version
+                                // since 2026-11-24, no longer an input field)
 };
 
 struct Output {
@@ -34,5 +37,7 @@ struct Output {
 void impl_run(const Input &in, Output &out);
 // frees what impl_run left allocated; called after the ROI and its device-error check
 void impl_release();
+// the version id (split, merged), printed by the driver
+extern const char impl_version[];
 
 #endif

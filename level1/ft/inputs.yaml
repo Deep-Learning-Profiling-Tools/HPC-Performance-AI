@@ -4,7 +4,7 @@ schema: hpcperf-inputs-1
 benchmark: ft
 level: 1
 selector: null
-default_input: class-b
+default_input: class-a
 entry:
   kind: binary
   path: build/ft/cuda/ft_cuda
@@ -33,39 +33,81 @@ baseline:
       rule: absent
 coverage:
   status: MULTI_INPUT
-  reason: >-
-    classes A, B and C are materialized (B in the default build directory, A and C through
-    tools/inputs/npb_materialize_class.sh with the class headers under inputs/); the class is a
-    compile-time upstream problem size
-  upstream_inputs_not_added:
-  - CLASS=S and W (upstream's tiny sanity classes, below the timer resolution)
-  - CLASS=D and E (upstream's large classes, not attempted within the single-GPU budget)
+  reason: 'three size tiers s / m / l (Level 1, 2026-11-24)'
+tiers:
+  basis: class
+  scaled: [class]
+  fixed: 'none outside the class: NX, NY, NZ and the iteration count NITER_DEFAULT (the evolve / inverse-FFT / checksum
+    time steps are the task, cuda/impl/default.cu:155,330) are the NPB class (upstream sys/setparams write_ft_info);
+    no repetition'
+  note: 'footprint = 72 NTOTAL + 16 (NITER_DEFAULT+1) + 8 NZ + 16 MAXDIM bytes: u0, u1, y0, y1 (complex double) and
+    twiddle (double) of NTOTAL = NX NY NZ points, the checksums, the starts and the roots table
+    (cuda/impl/default.cu:1303-1321). Official classes by footprint: S 18.0, W 36.0, A 576.0, B 2304.0, C 9216.0 MiB;
+    s = S, m = W, l = A. Upstream''s default class B (the main build build/ft/cuda and its CTest) is no tier: 2304 MiB,
+    12x the l target; default_input is the tier closest to it (l)'
 inputs:
-- id: class-b
+- id: class-s
   case: npb-ft
-  variant: default
+  variant: build-config
+  tier: s
+  footprint_bytes: 18876016
   source:
     kind: upstream-parameterized
+    derivation: 'Level 1 class tier s (device footprint 18.0 MiB, the official class closest to 8 MiB): NPB class S of upstream sys/setparams (niter 6, part of the class)'
     upstream:
       repo: GMAP/NPB-GPU
       version: 3f12d84920ee315ab00ef283717c1e74b68f4d00
-      path: NPB FT CLASS=B (npbparams.hpp pre-generated with upstream sys/setparams; = ctest)
+      path: "NPB class S (upstream problem class; npbparams.hpp regenerated from the sys/setparams class table -> inputs/npbparams.S.hpp)"
   params:
-    class: B
+    class: S
   args: []
   runtime_config:
     gpus: 1
   build_config:
-    CLASS: B
-    npbparams: level1/ft/cuda npbparams.hpp for B
-  backends_validated:
-  - cuda
+    CLASS: S
+    npbparams: level1/ft/inputs/npbparams.S.hpp
+    build_dir: build/ft/cuda-classS
+    materialize: tools/inputs/npb_materialize_class.sh ft S
+  binary: build/ft/cuda-classS/ft_cuda
+  backends_validated: []
+  notes: materialized as a separate build directory (the vendored sources with the class-S header); the
+    class verification constants inside the port check the result
+  input_form: compile-time
+- id: class-w
+  case: npb-ft
+  variant: build-config
+  tier: m
+  footprint_bytes: 37751152
+  source:
+    kind: upstream-parameterized
+    derivation: 'Level 1 class tier m (device footprint 36.0 MiB, the official class closest to 64 MiB): NPB class W of upstream sys/setparams (niter 6, part of the class)'
+    upstream:
+      repo: GMAP/NPB-GPU
+      version: 3f12d84920ee315ab00ef283717c1e74b68f4d00
+      path: "NPB class W (upstream problem class; npbparams.hpp regenerated from the sys/setparams class table -> inputs/npbparams.W.hpp)"
+  params:
+    class: W
+  args: []
+  runtime_config:
+    gpus: 1
+  build_config:
+    CLASS: W
+    npbparams: level1/ft/inputs/npbparams.W.hpp
+    build_dir: build/ft/cuda-classW
+    materialize: tools/inputs/npb_materialize_class.sh ft W
+  binary: build/ft/cuda-classW/ft_cuda
+  backends_validated: []
+  notes: materialized as a separate build directory (the vendored sources with the class-W header); the
+    class verification constants inside the port check the result
   input_form: compile-time
 - id: class-a
   case: npb-ft
   variant: build-config
+  tier: l
+  footprint_bytes: 603985008
   source:
     kind: upstream-parameterized
+    derivation: 'Level 1 class tier l (device footprint 576.0 MiB, the official class closest to 192 MiB): NPB class A of upstream sys/setparams (niter 6, part of the class)'
     upstream:
       repo: GMAP/NPB-GPU
       version: 3f12d84920ee315ab00ef283717c1e74b68f4d00
@@ -84,30 +126,5 @@ inputs:
   backends_validated:
   - cuda
   notes: materialized as a separate build directory (the vendored sources with the class-A header); the
-    class verification constants inside the port check the result
-  input_form: compile-time
-- id: class-c
-  case: npb-ft
-  variant: build-config
-  source:
-    kind: upstream-parameterized
-    upstream:
-      repo: GMAP/NPB-GPU
-      version: 3f12d84920ee315ab00ef283717c1e74b68f4d00
-      path: "NPB class C (upstream problem class; npbparams.hpp regenerated from the sys/setparams class table -> inputs/npbparams.C.hpp)"
-  params:
-    class: C
-  args: []
-  runtime_config:
-    gpus: 1
-  build_config:
-    CLASS: C
-    npbparams: level1/ft/inputs/npbparams.C.hpp
-    build_dir: build/ft/cuda-classC
-    materialize: tools/inputs/npb_materialize_class.sh ft C
-  binary: build/ft/cuda-classC/ft_cuda
-  backends_validated:
-  - cuda
-  notes: materialized as a separate build directory (the vendored sources with the class-C header); the
     class verification constants inside the port check the result
   input_form: compile-time

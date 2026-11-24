@@ -74,3 +74,18 @@ ctest --test-dir build/adam/cuda --output-on-failure
 
 CUDA: 229 (4 source files, cuda/ + common/: driver `main.cu` 91, `impl/impl.h` 20, `impl/default.cu` 75, `common/reference.h` 43; non-blank non-comment lines, recounted 2026-11-24 after the driver / implementation split -- method in level1/README.md)
 HIP: 229 (4 source files, hip/ + common/; same split)
+
+## Size tiers (Level 1, 2026-11-24)
+
+The registered performance inputs are three size tiers s / m / l of the task (device footprint targets 8 / 64 / 192 MiB; rule and schema: [tools/inputs/README.md](../../tools/inputs/README.md) "Size tiers"). They replaced the earlier performance inputs on 2026-11-24.
+
+- basis: footprint; scaled: vector_size
+- fixed: time_steps 200 and repeat 100 (accumulating: every one of the repeat launches updates m, v and p in place -- cuda/impl/default.cu:70; owner decision 2026-11-24)
+- footprint: footprint = 16 B x vector_size (m, v, g, p floats)
+- default input: `n524288-t200`
+
+| id | tier | params | footprint (MiB) |
+|---|---|---|--:|
+| `n524288-t200` | s | vector_size 524288, time_steps 200, repeat 100 | 8.0 |
+| `n4194304-t200` | m | vector_size 4194304, time_steps 200, repeat 100 | 64.0 |
+| `n12582912-t200` | l | vector_size 12582912, time_steps 200, repeat 100 | 192.0 |

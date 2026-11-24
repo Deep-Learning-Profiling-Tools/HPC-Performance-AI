@@ -9,17 +9,19 @@
 #ifndef HPCPERF_ALL_PAIRS_DISTANCE_IMPL_H
 #define HPCPERF_ALL_PAIRS_DISTANCE_IMPL_H
 
-#define INSTANCES 224   /* # of instances */
+#define INSTANCES 224   /* # of instances: upstream's compile-time constant, the driver's default of Input.instances */
 #define ATTRIBUTES 4096 /* # of attributes */
 
 struct Input {
-  const char *data;     // INSTANCES x ATTRIBUTES attribute values (0, 1 or 2), instance i at data + i * ATTRIBUTES
+  const char *data;     // instances x ATTRIBUTES attribute values (0, 1 or 2), instance i at data + i * ATTRIBUTES
+  int instances;        // number of instances, 1..46340 (registered input parameter since 2026-11-24, the size tiers;
+                        // upstream: the compile-time constant INSTANCES = 224, the driver's default)
   int iterations;       // how often the distance matrix is computed (registered input parameter; each repetition
                         // starts from a cleared matrix, the result is the last one)
 };
 
 struct Output {
-  int *distance;        // INSTANCES x INSTANCES distances (number of differing attributes), host memory
+  int *distance;        // instances x instances distances (number of differing attributes), host memory
 };
 
 // the task for one run, from in (host memory) to out (host memory); called once, inside the ROI

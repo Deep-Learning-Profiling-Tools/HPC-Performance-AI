@@ -63,8 +63,13 @@ class PrBenchmark {
   float *page_rank_;
 
   std::string input_file_name_;
+  // HPC-Performance-AI (Level 1 size tiers, 2026-11-24): > 0 generates the CSR matrix in host memory (--gen <nodes>
+  // [seed], GenerateInput) instead of reading the -i file
+  uint32_t gen_nodes_ = 0;
+  uint32_t gen_seed_ = 0;
 
   void LoadInputFile();
+  void GenerateInput();  // HPC-Performance-AI: data/gen_input.py's generate(), in memory
 
   void CpuPageRankUpdate(float *input, float *output);
 
@@ -82,6 +87,12 @@ class PrBenchmark {
 
   void SetInputFileName(const char *input_file_name) {
     input_file_name_ = input_file_name;
+  }
+
+  // HPC-Performance-AI (Level 1 size tiers): the CSR matrix generated in memory, nodes nodes from random.Random(seed)
+  void SetGenerator(uint32_t nodes, uint32_t seed) {
+    gen_nodes_ = nodes;
+    gen_seed_ = seed;
   }
 
   // HPC-Performance-AI: what the driver hands to the implementation (impl/impl.h Input / Output)

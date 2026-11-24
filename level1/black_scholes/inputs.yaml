@@ -58,11 +58,20 @@ check:
   covers: all
 coverage:
   status: MULTI_INPUT
-  reason: three points of the upstream -x size sweep
+  reason: three size tiers s / m / l (Level 1, 2026-11-24; tools/inputs/README.md "Size tiers")
+tiers:
+  basis: footprint
+  scaled:
+  - options
+  fixed: none (no repetition; the option count is the only size)
+  note: footprint = 12 B x options (rand_array, call_price, put_price floats); the three inputs registered in 2026-10 fall
+    into s / m / l and are kept unchanged
 inputs:
 - id: x1048576
   case: black-scholes
   variant: default
+  tier: s
+  footprint_bytes: 12582912
   source:
     kind: upstream-parameterized
     upstream:
@@ -82,6 +91,8 @@ inputs:
 - id: x4194304
   case: black-scholes
   variant: size
+  tier: m
+  footprint_bytes: 50331648
   source:
     kind: upstream-parameterized
     upstream:
@@ -101,6 +112,8 @@ inputs:
 - id: x16777216
   case: black-scholes
   variant: size
+  tier: l
+  footprint_bytes: 201326592
   source:
     kind: upstream-parameterized
     upstream:

@@ -74,3 +74,18 @@ ctest --test-dir build/matvec_3d_stencil/cuda --output-on-failure
 
 CUDA: 441 (4 source files, cuda/ + common/: driver `main.cu` 183, `common/rp_common.hpp` 120, `impl/impl.h` 21, `impl/default.cu` 117; non-blank non-comment lines, recounted 2026-11-24 after the driver / implementation split -- method in level1/README.md)
 HIP: 441 (4 source files, hip/ + common/; same split)
+
+## Size tiers (Level 1, 2026-11-24)
+
+The registered performance inputs are three size tiers s / m / l of the task (device footprint targets 8 / 64 / 192 MiB; rule and schema: [tools/inputs/README.md](../../tools/inputs/README.md) "Size tiers"). They replaced the earlier performance inputs on 2026-11-24.
+
+- basis: footprint; scaled: size
+- fixed: reps 1 (pure repetition: b = A x is recomputed from the same 27 coefficient arrays and x -- cuda/impl/default.cu:129)
+- footprint: footprint = 8 B x nodes x 29 (b, x, 27 coefficients) + 8 B x real zones
+- default input: `size1400000-r1`
+
+| id | tier | params | footprint (MiB) |
+|---|---|---|--:|
+| `size45000-r1` | s | size 45000, reps 1 | 8.0 |
+| `size440000-r1` | m | size 440000, reps 1 | 65.1 |
+| `size1400000-r1` | l | size 1400000, reps 1 | 199.6 |

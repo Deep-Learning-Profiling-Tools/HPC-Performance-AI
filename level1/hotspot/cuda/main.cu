@@ -1,6 +1,8 @@
 // hotspot: the frozen DRIVER (Rodinia cuda/hotspot). It reads the initial temperature and the power map into host
 // memory, creates the device context and times one call of the implementation (cuda/impl/default.cu, interface
 // cuda/impl/impl.h) as the region of interest; then the device-error check, the golden capture and output.out.
+// [HPC-Performance-AI, Level 1 size tiers 2026-11-24] optional `--expand <multiplier>` after the six upstream arguments:
+// the files hold a (grid / multiplier)^2 grid, expanded in host memory before the ROI (expandinput, Rodinia's hotspotex).
 #include "hpcperf_roi.h"
 #include "hpcperf_golden.h"
 #include <stdio.h>
@@ -8,6 +10,8 @@
 #include <time.h>
 #include <assert.h>
 #include <string.h>
+#include <errno.h>
+#include <limits.h>
 #include "impl/impl.h"
 
 #define STR_SIZE 256
@@ -72,15 +76,36 @@ void readinput(float *vect, int grid_rows, int grid_cols, char *file){
 
 }
 
+// [HPC-Performance-AI, Level 1 size tiers 2026-11-24] Rodinia's input generator for larger hotspot grids, ported:
+// data/hotspot/inputGen/hotspotex.cpp (HPC-FAIR/rodinia_3.1@366b283, expand()) writes every value of an in_rows x
+// in_cols file multiplier x multiplier times -- out[x * row + rowOff][x * col + colOff] = in[row][col] -- as "%.6f" text;
+// here the same expansion of the values readinput parsed from the file. The vendored files are "%.6f" text already, so
+// the result is exactly what readinput would read from hotspotex's output files.
+void expandinput(float *out, const float *in, int in_rows, int in_cols, int multiplier){
+
+	const int x = multiplier;
+	const int out_cols = in_cols * x;
+	for ( int row = 0; row < in_rows; row++ )
+		for ( int col = 0; col < in_cols; col++ )
+		{
+			float val = in[row * in_cols + col];
+			for ( int rowOff = 0; rowOff < x; rowOff++ )
+				for ( int colOff = 0; colOff < x; colOff++ )
+					out[(size_t)(x * row + rowOff) * out_cols + (x * col + colOff)] = val;
+		}
+}
+
 void usage(int argc, char **argv)
 {
-	fprintf(stderr, "Usage: %s <grid_rows/grid_cols> <pyramid_height> <sim_time> <temp_file> <power_file> <output_file>\n", argv[0]);
+	fprintf(stderr, "Usage: %s <grid_rows/grid_cols> <pyramid_height> <sim_time> <temp_file> <power_file> <output_file> [--expand <multiplier>]\n", argv[0]);
 	fprintf(stderr, "\t<grid_rows/grid_cols>  - number of rows/cols in the grid (positive integer)\n");
 	fprintf(stderr, "\t<pyramid_height> - pyramid heigh(positive integer)\n");
 	fprintf(stderr, "\t<sim_time>   - number of iterations\n");
 	fprintf(stderr, "\t<temp_file>  - name of the file containing the initial temperature values of each cell\n");
 	fprintf(stderr, "\t<power_file> - name of the file containing the dissipated power values of each cell\n");
 	fprintf(stderr, "\t<output_file> - name of the output file\n");
+	fprintf(stderr, "\t--expand <multiplier> - the two files hold a (grid/multiplier) x (grid/multiplier) grid, expanded to\n"
+	                "\t\tgrid x grid by repeating every cell multiplier x multiplier times (Rodinia data/hotspot/inputGen hotspotex)\n");
 	exit(1);
 }
 
@@ -100,14 +125,39 @@ void run(int argc, char** argv)
     
     int total_iterations = 60;
     int pyramid_height = 1; // number of iterations
+    int expand = 1;         // [HPC-Performance-AI] --expand <multiplier> (1: the files hold the whole grid, upstream)
 	
-	if (argc != 7)
+	if (argc == 8 && strcmp(argv[7], "--expand") == 0) {
+		fprintf(stderr, "error: --expand needs a positive integer multiplier\n");
+		exit(2);
+	}
+	if (argc != 7 && argc != 9)
 		usage(argc, argv);
 	if((grid_rows = atoi(argv[1]))<=0||
 	   (grid_cols = atoi(argv[1]))<=0||
        (pyramid_height = atoi(argv[2]))<=0||
        (total_iterations = atoi(argv[3]))<=0)
 		usage(argc, argv);
+	// [HPC-Performance-AI, Level 1 size tiers 2026-11-24] the optional generator form; an invalid one is exit 2
+	if (argc == 9) {
+		char *end;
+		long v;
+		if (strcmp(argv[7], "--expand") != 0) {
+			fprintf(stderr, "error: unexpected argument '%s' (the only option is --expand <multiplier>)\n", argv[7]);
+			exit(2);
+		}
+		errno = 0;
+		v = strtol(argv[8], &end, 10);
+		if (end == argv[8] || *end != '\0' || errno == ERANGE || v < 1 || v > INT_MAX) {
+			fprintf(stderr, "error: --expand needs a positive integer multiplier, got '%s'\n", argv[8]);
+			exit(2);
+		}
+		expand = (int)v;
+		if (grid_rows % expand != 0) {
+			fprintf(stderr, "error: --expand %d: the grid size %d is not a multiple of the multiplier\n", expand, grid_rows);
+			exit(2);
+		}
+	}
 		
 	tfile=argv[4];
     pfile=argv[5];
@@ -126,8 +176,25 @@ void run(int argc, char** argv)
     // it (border, blockGrid, targetBlock), which belong to the implementation now
     printf("pyramidHeight: %d\ngridSize: [%d, %d]\n", pyramid_height, grid_cols, grid_rows);
 	
+    if (expand == 1) {
     readinput(FilesavingTemp, grid_rows, grid_cols, tfile);
     readinput(FilesavingPower, grid_rows, grid_cols, pfile);
+    } else {
+        // [HPC-Performance-AI] --expand: read the (grid / multiplier)^2 files, expand them (hotspotex) -- before the ROI
+        int in_rows = grid_rows / expand, in_cols = grid_cols / expand;
+        float *base = (float *) malloc(sizeof(float) * in_rows * in_cols);
+        if (!base) {
+            fprintf(stderr, "error: unable to allocate memory\n");
+            exit(1);
+        }
+        printf("input: %s / %s (%d x %d) expanded %dx to %d x %d (hotspotex)\n", tfile, pfile, in_rows, in_cols, expand,
+               grid_rows, grid_cols);
+        readinput(base, in_rows, in_cols, tfile);
+        expandinput(FilesavingTemp, base, in_rows, in_cols, expand);
+        readinput(base, in_rows, in_cols, pfile);
+        expandinput(FilesavingPower, base, in_rows, in_cols, expand);
+        free(base);
+    }
 
     // tools/golden: the result field is poisoned (all-ones bytes, NaN) before the ROI, so an implementation that does
     // not write it fails the check instead of passing on stale memory

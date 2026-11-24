@@ -26,7 +26,7 @@ HIP: pending (upstream provides no HIP implementation)
 
 | file | role |
 |---|---|
-| `cuda/main.cu` | the **driver** (frozen; with `cuda/impl/`, formerly `cuda/hotspot.cu`): the arguments, reading the temperature and power files into host memory, the poisoned result field, `cudaFree(0)`, the ROI around one `impl_run(in, out)`, the device-error check, `impl_release()`, the golden capture of `temperature` and `output.out` |
+| `cuda/main.cu` | the **driver** (frozen; with `cuda/impl/`, formerly `cuda/hotspot.cu`): the arguments, reading the temperature and power files into host memory (with `--expand <multiplier>` expanding them, below), the poisoned result field, `cudaFree(0)`, the ROI around one `impl_run(in, out)`, the device-error check, `impl_release()`, the golden capture of `temperature` and `output.out` |
 | `cuda/impl/impl.h` | the **interface**: `Input {temp, power, grid_rows, grid_cols, pyramid_height, total_iterations}`, `Output {temp}`, `impl_run`, `impl_release` |
 | `cuda/impl/default.cu` | the **implementation** (the only one; executable `hotspot_cuda`): the chip constants, `calculate_temp`, `compute_tran_temp`, the pyramid geometry from `pyramid_height` and `BLOCK_SIZE` = 16 (upstream's only launch configuration), device allocation, the uploads, all pyramid launches, the copy-back |
 
@@ -44,7 +44,22 @@ cmake --build build/hotspot/cuda
 
 ```bash
 cd <run dir> && ./build/hotspot/cuda/hotspot_cuda 512 2 2 level1/hotspot/data/temp_512 level1/hotspot/data/power_512 output.out
+cd <run dir> && ./build/hotspot/cuda/hotspot_cuda 2048 2 2 level1/hotspot/data/temp_512 level1/hotspot/data/power_512 output.out --expand 4
 ```
+
+**Generated larger grids (`--expand <multiplier>`, 2026-11-24).** An optional 7th/8th argument pair after upstream's six: the two files hold a (grid / multiplier)^2 grid, which the driver expands to grid x grid in host memory before the ROI by repeating every cell multiplier x multiplier times -- upstream's own generator for larger hotspot inputs, `data/hotspot/inputGen/hotspotex.cpp` (Rodinia 3.1, `expand()`), ported into `cuda/main.cu` (`expandinput`). The vendored files are `%.6f` text, as hotspotex writes, so the field equals what the file form reads from hotspotex's output: checked 2026-11-24 for 512 -> 1024, upstream hotspotex vs `--expand 2`, both input arrays byte-identical (a scratch dump of the driver's `Input`). An invalid multiplier, a grid that is not a multiple of it, a missing value or another option exit 2 with a message; without the option nothing changes.
+
+## Inputs (size tiers, 2026-11-24)
+
+The performance inputs are three size tiers by device footprint (rule: [tools/inputs/README.md](../../tools/inputs/README.md) "Size tiers"; per-input definitions in `inputs.yaml`); they replaced `g512-p2-t2` / `g512-p2-t20` / `g512-p2-t200`. The correctness probe `g512-p2-t21-pnoise9` is unchanged.
+
+| id | tier | group | params | footprint MiB |
+|---|---|---|---|--:|
+| `g1024-p2-t2-ex2` (default) | s | - | grid 1024 (vendored 512 pair, `--expand 2`), pyramid_height 2, sim_time 2 | 12 |
+| `g2048-p2-t2-ex4` | m | - | grid 2048 (`--expand 4`), pyramid_height 2, sim_time 2 | 48 |
+| `g4096-p2-t2-ex8` | l | - | grid 4096 (`--expand 8`), pyramid_height 2, sim_time 2 | 192 |
+
+Footprint = 3 x 4 x grid^2 bytes (two temperature buffers, the power map). sim_time 2 and pyramid height 2 are upstream's run; the grids are the powers of two in the tier ranges, hotspotex's own sizes. The tiers have no frozen golden reference yet, so ctest `hotspot_run` (which runs the registry's default input) reports a missing reference until one is made.
 
 ## Validation
 
@@ -59,7 +74,7 @@ python3 tools/golden/hpcperf_golden.py run level1/hotspot [<input_id>]   # the s
 
 **Correctness switch.** The binary has no built-in CPU check (nothing to skip, so it prints no `SKIP_VERIFY`); its CPU reference is `verify.py`, which a plain run, ctest, `tools/inputs` and `tools/timing` never run and nothing falls back to. `tools/golden/hpcperf_golden.py make` runs it once, offline (`HPCPERF_CPU_REFERENCE=1`, `HPCPERF_GOLDEN_DUMP`), to validate the golden reference; verify.py then also captures its CPU reference array (`temperature.cpu`, same order) so make can measure d0. `HPCPERF_GOLDEN_DUMP=<dir>` makes the binary capture its output. See [tools/golden/README.md](../../tools/golden/README.md).
 
-**Measurement markers.** One ROI entry (Level 1 rule: from the input in host memory to the checked result in host memory), in `cuda/main.cu`: before `HPCPERF_ROI_BEGIN_SYNC` reading the temperature and power files into host arrays, the poisoned result field and `cudaFree(0)` (device context); inside exactly `impl_run(in, out)` -- the device allocations (two temperature buffers, the power map), the uploads, `compute_tran_temp` (all pyramid launches) and the copy-back of the final field. No excludes. After `HPCPERF_ROI_END_SYNC`: a device-error check (a failed allocation, launch or copy exits 1), `impl_release()` (device frees), the golden capture of `temperature`, output.out -- skipped in a measurement run (`HPCPERF_SKIP_OUTPUT=1`, set by tools/timing and `hpcperf_inputs.py measure`; the file lies outside the ROI and only lengthened the run; ctest and the checks never set it), clean-up. A no-op unless measuring, so ctest is unaffected. Placement rule: [tools/timing/roi/README.md](../../tools/timing/roi/README.md).
+**Measurement markers.** One ROI entry (Level 1 rule: from the input in host memory to the checked result in host memory), in `cuda/main.cu`: before `HPCPERF_ROI_BEGIN_SYNC` reading the temperature and power files into host arrays (and their expansion, `--expand`, 2026-11-24), the poisoned result field and `cudaFree(0)` (device context); inside exactly `impl_run(in, out)` -- the device allocations (two temperature buffers, the power map), the uploads, `compute_tran_temp` (all pyramid launches) and the copy-back of the final field. No excludes. After `HPCPERF_ROI_END_SYNC`: a device-error check (a failed allocation, launch or copy exits 1), `impl_release()` (device frees), the golden capture of `temperature`, output.out -- skipped in a measurement run (`HPCPERF_SKIP_OUTPUT=1`, set by tools/timing and `hpcperf_inputs.py measure`; the file lies outside the ROI and only lengthened the run; ctest and the checks never set it), clean-up. A no-op unless measuring, so ctest is unaffected. Placement rule: [tools/timing/roi/README.md](../../tools/timing/roi/README.md).
 
 ## LOC
 

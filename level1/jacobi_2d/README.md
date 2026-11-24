@@ -74,3 +74,18 @@ ctest --test-dir build/jacobi_2d/cuda --output-on-failure
 
 CUDA: 255 (4 source files, cuda/ + common/: driver `main.cu` 67, `common/rp_common.hpp` 120, `impl/impl.h` 16, `impl/default.cu` 52; non-blank non-comment lines, recounted 2026-11-24 after the driver / implementation split -- method in level1/README.md)
 HIP: 255 (4 source files, hip/ + common/; same split)
+
+## Size tiers (Level 1, 2026-11-24)
+
+The registered performance inputs are three size tiers s / m / l of the task (device footprint targets 8 / 64 / 192 MiB; rule and schema: [tools/inputs/README.md](../../tools/inputs/README.md) "Size tiers"). They replaced the earlier performance inputs on 2026-11-24.
+
+- basis: footprint; scaled: size
+- fixed: reps 2000 = the Jacobi iterations (each repetition sweeps A -> B -> A from the previous state -- cuda/impl/default.cu:59; upstream default)
+- footprint: footprint = 2 x 8 B x size^2 (A, B)
+- default input: `size1002`
+
+| id | tier | params | footprint (MiB) |
+|---|---|---|--:|
+| `size1002` | s | size 1002, reps 2000 | 15.3 |
+| `size2048` | m | size 2048, reps 2000 | 64.0 |
+| `size3548` | l | size 3548, reps 2000 | 192.1 |

@@ -77,3 +77,18 @@ ctest --test-dir build/burrows_wheeler_transform/cuda --output-on-failure
 
 CUDA: 177 (5 source files, cuda/ + common/: driver `common/main.cpp` 72, `common/bwt.hpp` 4, `cuda/device.cu` 9, `impl/impl.h` 12, `impl/default.cu` 80; non-blank non-comment lines, recounted 2026-11-24 after the driver / implementation split -- method in level1/README.md)
 HIP: 177 (5 source files, hip/ + common/; same split)
+
+## Size tiers (Level 1, 2026-11-24)
+
+The registered performance inputs are three size tiers s / m / l of the task (device footprint targets 8 / 64 / 192 MiB; rule and schema: [tools/inputs/README.md](../../tools/inputs/README.md) "Size tiers"). They replaced the earlier performance inputs on 2026-11-24.
+
+- basis: footprint; scaled: string_length
+- fixed: none
+- footprint: footprint = 4 B x table (the next power of two >= n) + 2 n bytes (sequence, transformed)
+- default input: `n8388608`
+
+| id | tier | params | footprint (MiB) |
+|---|---|---|--:|
+| `n1100000` | s | string_length 1100000 | 10.1 |
+| `n8388608` | m | string_length 8388608 | 48.0 |
+| `n33554432` | l | string_length 33554432 | 192.0 |

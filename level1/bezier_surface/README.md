@@ -75,3 +75,18 @@ ctest --test-dir build/bezier_surface/cuda --output-on-failure
 
 CUDA: 318 (3 source files, cuda/ + common/: driver `main.cu` 223, `impl/impl.h` 25, `impl/default.cu` 70; non-blank non-comment lines, recounted 2026-11-24 after the driver / implementation split -- method in level1/README.md)
 HIP: 318 (3 source files, hip/ + common/; same split)
+
+## Size tiers (Level 1, 2026-11-24)
+
+The registered performance inputs are three size tiers s / m / l of the task (device footprint targets 8 / 64 / 192 MiB; rule and schema: [tools/inputs/README.md](../../tools/inputs/README.md) "Size tiers"). They replaced the earlier performance inputs on 2026-11-24.
+
+- basis: footprint; scaled: n
+- fixed: the control points data/control.txt (upstream)
+- footprint: footprint = 12 B x n^2 (the output surface) + the control points
+- default input: `n4096`
+
+| id | tier | params | footprint (MiB) |
+|---|---|---|--:|
+| `n832` | s | control_points_file data/control.txt, n 832 | 7.9 |
+| `n2368` | m | control_points_file data/control.txt, n 2368 | 64.2 |
+| `n4096` | l | control_points_file data/control.txt, n 4096 | 192.0 |

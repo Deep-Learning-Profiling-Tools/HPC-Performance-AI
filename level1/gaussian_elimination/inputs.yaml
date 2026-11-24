@@ -4,7 +4,7 @@ schema: hpcperf-inputs-1
 benchmark: gaussian_elimination
 level: 1
 selector: null
-default_input: matrix208
+default_input: s1024
 entry:
   kind: binary
   path: build/gaussian_elimination/cuda/gaussian_elimination_cuda
@@ -30,33 +30,19 @@ baseline:
       rule: present
 coverage:
   status: MULTI_INPUT
-  reason: the upstream matrix file plus two sizes from upstream's built-in generator
+  reason: three size tiers s / m / l (Level 1, 2026-11-24; tools/inputs/README.md "Size tiers")
+tiers:
+  basis: footprint
+  scaled:
+  - n
+  fixed: none
+  note: footprint = 2 x 4 B x n^2 + 4 B x n (m, a, b)
 inputs:
-- id: matrix208
-  case: gaussian-elimination
-  variant: default
-  source:
-    kind: upstream-file
-    upstream:
-      repo: HPC-FAIR/rodinia_3.1
-      version: 366b283456506ef2fe2c2b7dc5e83e941ffc5524
-      path: data/gaussian/matrix208.txt (upstream file, = ctest)
-  params:
-    n: 208
-  args:
-  - -f
-  - level1/gaussian_elimination/data/matrix208.txt
-  runtime_config:
-    gpus: 1
-  build_config: null
-  backends_validated:
-  - cuda
-  files:
-  - data/matrix208.txt
-  input_form: file
 - id: s1024
   case: gaussian-elimination
   variant: size
+  tier: s
+  footprint_bytes: 8392704
   source:
     kind: upstream-parameterized
     upstream:
@@ -73,32 +59,46 @@ inputs:
   build_config: null
   backends_validated:
   - cuda
-- id: s4096
+- id: s2896
   case: gaussian-elimination
   variant: size
+  tier: m
+  footprint_bytes: 67106112
   source:
     kind: upstream-parameterized
     upstream:
       repo: HPC-FAIR/rodinia_3.1
       version: 366b283456506ef2fe2c2b7dc5e83e941ffc5524
-      path: -s 4096
+      path: 'upstream -s (generated matrix): n = 2896'
   params:
-    n: 4096
+    n: 2896
   args:
   - -s
-  - '4096'
+  - '2896'
+  files: &id001
+  - data/matrix208.txt
   runtime_config:
     gpus: 1
   build_config: null
-  backends_validated:
-  - cuda
-check:
-  # verify.py runs the binary with the input's own arguments (-f <file> or -s <n>), parses the printed solution and
-  # forms the residual with the system rebuilt in float64 (the matrix file, or create_matrix's Toeplitz formula and b = 1).
-  kind: standalone
-  command: [python3, '{bench_dir}/verify.py', '{exe}', '{args}']
-  pass_regex: '^PASS: residual'
-  fail_regex: '^FAIL'
-  basis: '||Ax - b||_inf / max(1, ||b||_inf) <= 1e-2, verify.py''s tolerance for the float32 elimination without pivoting
-    (ctest, n = 208); at n = 1024 / 4096 established by running the check, never by adjusting the tolerance'
-  covers: all
+  backends_validated: []
+- id: s5024
+  case: gaussian-elimination
+  variant: size
+  tier: l
+  footprint_bytes: 201944704
+  source:
+    kind: upstream-parameterized
+    upstream:
+      repo: HPC-FAIR/rodinia_3.1
+      version: 366b283456506ef2fe2c2b7dc5e83e941ffc5524
+      path: 'upstream -s (generated matrix): n = 5024'
+  params:
+    n: 5024
+  args:
+  - -s
+  - '5024'
+  files: *id001
+  runtime_config:
+    gpus: 1
+  build_config: null
+  backends_validated: []

@@ -33,13 +33,18 @@
 
 #include "aes_benchmark.h"
 #include "hpcperf_golden.h"
+#include "hpcperf_pyrandom.h"  // HPC-Performance-AI (Level 1 size tiers): --gen
 #include <inttypes.h>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 
 void AesBenchmark::Initialize() {
-  LoadPlaintext();
+  if (gen_mib_ > 0) {
+    GeneratePlaintext();  // HPC-Performance-AI (Level 1 size tiers): --gen, in memory instead of the -i file
+  } else {
+    LoadPlaintext();
+  }
 
   LoadKey();
 
@@ -86,6 +91,24 @@ void AesBenchmark::LoadPlaintext() {
   }
 
   fclose(input_file);
+}
+
+// HPC-Performance-AI (Level 1 size tiers, 2026-11-24): the plaintext generated in host memory (before the device
+// context and the ROI) with the content model of data/gen_input.py, the configure-time generator of the plaintext
+// files: gen_mib_ MiB, each byte random.Random(gen_seed_).randrange(256) in order (common/hpcperf_pyrandom.h is
+// CPython's generator). The bytes are those of the hex file gen_input.py writes for the same size and seed
+// (input_4MB.hex = --gen 4 20260835, input_16MB.hex = --gen 16 20260847), without the hex text round trip.
+void AesBenchmark::GeneratePlaintext() {
+  text_length_ = static_cast<uint64_t>(gen_mib_) << 20;
+  plaintext_ = reinterpret_cast<uint8_t *>(malloc(text_length_));
+  if (!plaintext_) {
+    fprintf(stderr, "error: cannot allocate %" PRIu64 " bytes for the generated plaintext\n", text_length_);
+    exit(1);
+  }
+  HpcperfPyRandom rng(gen_seed_);
+  for (uint64_t i = 0; i < text_length_; i++) {
+    plaintext_[i] = static_cast<uint8_t>(rng.randbelow(256));
+  }
 }
 
 void AesBenchmark::LoadKey() {

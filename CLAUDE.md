@@ -145,7 +145,9 @@ level3/<app>/
   `l3_scale_mode`, `hpcperf_ranks`, `hpcperf_topology`, `hpcperf_forbid_args`.
 - Registered inputs (since 2026-09-21; every active benchmark since 2026-09-22 -- 45 Level 1 (50 until the Kokkos Kernels ports and NPB is were removed 2026-11-24),
   26 Level 2 (PENNANT since 2026-10-20, Nekbone since 2026-10-21), 13 Level 3 (VPIC, PIConGPU and Cholla since 2026-10-21); the LAMMPS ReaxFF inputs run on the separate `reaxff.cuda` profile
-  via `HPCPERF_LAMMPS_VARIANT=reaxff`): each benchmark carries `inputs.yaml` (schema
+  via `HPCPERF_LAMMPS_VARIANT=reaxff`; Level 1 performance inputs since 2026-11-24 = three size tiers s / m / l per
+  benchmark -- device footprint ~8 / 64 / 192 MiB, `tiers:` block, 150 inputs x versions = 195 cases, platform-independent,
+  tools/inputs/README.md "Size tiers"): each benchmark carries `inputs.yaml` (schema
   `hpcperf-inputs-1`, read by `tools/inputs/hpcperf_inputs.py`; ids defined by workload
   content, source kind upstream-file / upstream-parameterized / derived / custom, the
   benchmark's OWN timer scope -- or `timing.kind: none` + NEEDS_TIMING_SUPPORT when stdout has

@@ -63,3 +63,18 @@ python3 tools/golden/hpcperf_golden.py run level1/pathfinder [<input_id>]   # th
 
 CUDA: 212 (3 source files, cuda/ + common/: driver `pathfinder.cu` 95, `impl/impl.h` 14, `impl/default.cu` 103; non-blank non-comment lines, recounted 2026-11-24 after the driver / implementation split -- method in level1/README.md)
 HIP: - (pending)
+
+## Size tiers (Level 1, 2026-11-24)
+
+The registered performance inputs are three size tiers s / m / l of the task (device footprint targets 8 / 64 / 192 MiB; rule and schema: [tools/inputs/README.md](../../tools/inputs/README.md) "Size tiers"). They replaced the earlier performance inputs on 2026-11-24.
+
+- basis: footprint; scaled: cols
+- fixed: rows 100 (the DP steps: each row's costs depend on the previous row's) and pyramid_height 20 (upstream defaults)
+- footprint: footprint = 4 B x cols x (rows + 1) (wall rows - 1 x cols, two result rows)
+- default input: `c170000-r100-p20`
+
+| id | tier | params | footprint (MiB) |
+|---|---|---|--:|
+| `c21000-r100-p20` | s | cols 21000, rows 100, pyramid_height 20 | 8.1 |
+| `c170000-r100-p20` | m | cols 170000, rows 100, pyramid_height 20 | 65.5 |
+| `c500000-r100-p20` | l | cols 500000, rows 100, pyramid_height 20 | 192.6 |

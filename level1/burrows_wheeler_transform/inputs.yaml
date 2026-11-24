@@ -4,7 +4,7 @@ schema: hpcperf-inputs-1
 benchmark: burrows_wheeler_transform
 level: 1
 selector: null
-default_input: n10000000
+default_input: n8388608
 entry:
   kind: binary
   path: build/burrows_wheeler_transform/cuda/burrows_wheeler_transform_cuda
@@ -49,38 +49,68 @@ check:
   covers: all
 coverage:
   status: MULTI_INPUT
-  reason: upstream run line plus a 4x string
+  reason: three size tiers s / m / l (Level 1, 2026-11-24; tools/inputs/README.md "Size tiers")
+tiers:
+  basis: footprint
+  scaled:
+  - string_length
+  fixed: none
+  note: footprint = 4 B x table (the next power of two >= n) + 2 n bytes (sequence, transformed)
 inputs:
-- id: n10000000
+- id: n1100000
   case: bwt
-  variant: default
+  variant: size
+  tier: s
+  footprint_bytes: 10588608
   source:
     kind: upstream-parameterized
     upstream:
       repo: ORNL/HeCBench
       version: 23714d9980070bc5543e99c11fd93ee6f79c6947
-      path: 'src/bwt-cuda Makefile run: ./main 10000000 (= ctest)'
+      path: 'upstream string-length argument: 1100000'
   params:
-    string_length: 10000000
+    string_length: 1100000
   args:
-  - '10000000'
+  - '1100000'
   runtime_config:
     gpus: 1
   build_config: null
-  backends_validated:
-  - cuda
-- id: n40000000
+  backends_validated: []
+- id: n8388608
   case: bwt
   variant: size
+  tier: m
+  footprint_bytes: 50331648
   source:
-    kind: derived
-    derivation: string length x4
+    kind: upstream-parameterized
+    upstream:
+      repo: ORNL/HeCBench
+      version: 23714d9980070bc5543e99c11fd93ee6f79c6947
+      path: 'upstream string-length argument: 8388608'
   params:
-    string_length: 40000000
+    string_length: 8388608
   args:
-  - '40000000'
+  - '8388608'
   runtime_config:
     gpus: 1
   build_config: null
-  backends_validated:
-  - cuda
+  backends_validated: []
+- id: n33554432
+  case: bwt
+  variant: size
+  tier: l
+  footprint_bytes: 201326592
+  source:
+    kind: upstream-parameterized
+    upstream:
+      repo: ORNL/HeCBench
+      version: 23714d9980070bc5543e99c11fd93ee6f79c6947
+      path: 'upstream string-length argument: 33554432'
+  params:
+    string_length: 33554432
+  args:
+  - '33554432'
+  runtime_config:
+    gpus: 1
+  build_config: null
+  backends_validated: []
