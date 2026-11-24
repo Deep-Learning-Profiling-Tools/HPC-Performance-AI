@@ -56,9 +56,9 @@ ctest --test-dir build/bilateral_filter/cuda --output-on-failure
 
 **Measurement switch.** By default the host-side CPU reference is skipped and the benchmark prints `SKIP_VERIFY` (exit 0), so a plain run, ctest, `tools/inputs` and `tools/timing` never execute it; `HPCPERF_CPU_REFERENCE=1` (offline, golden make only) turns it on, `HPCPERF_SKIP_VERIFY=1` keeps it off regardless. Output capture (`HPCPERF_GOLDEN_DUMP`) is outside the timed region. See [tools/golden/hpcperf_golden.h](../../tools/golden/hpcperf_golden.h) and [tools/timing/README.md](../../tools/timing/README.md).
 
-**Measurement markers.** The region of interest `tools/timing` measures is marked with `hpcperf_roi.h` in `cuda/main.cu` and the HIP port: each region the benchmark's own timer measures around its kernel launches (3 marked regions; their times add up). Pure insertions; a no-op unless measuring, so ctest is unaffected. Placement rule: [tools/timing/roi/README.md](../../tools/timing/roi/README.md).
+**Measurement markers.** The region of interest `tools/timing` measures (Level 1 rule: from the input in host memory to the checked result in host memory) is marked with `hpcperf_roi.h` in `cuda/main.cu` and `hip/main.cu` (same placement). Before the first `HPCPERF_ROI_BEGIN_SYNC`: argument parsing, then `cudaFree(0)` (`hipFree(0)`) so the device context is created outside. Four entries, summed: the shared set-up (device and host allocations, the image upload), then one entry per filter radius 3x3, 6x6, 9x9 (its `repeat` launches inside upstream's chrono timer, its "Average kernel execution time" print and the copy-back of the filtered image). Excluded inside the set-up entry (`HPCPERF_ROI_EXCLUDE_*`): the `srand(123)` image generation, input provision that upstream performs after the device allocation. After each radius entry's `HPCPERF_ROI_END_SYNC`: a device-error check (the device calls inside the ROI are unchecked, as upstream, so a failed allocation, launch or copy exits 1 there), the golden capture of that image, and the comparison with `reference<R>` (`HPCPERF_CPU_REFERENCE=1` only); the final PASS/FAIL/SKIP_VERIFY print comes last. Insertions only (context call, markers, exclude, error checks); a no-op unless measuring, so ctest is unaffected. Placement rule: [tools/timing/roi/README.md](../../tools/timing/roi/README.md).
 
 ## LOC
 
-CUDA: 173 (2 source files, cloc, cuda/ + common/)
-HIP: 173
+CUDA: 213 (2 source files, cuda/ + common/; non-blank non-comment lines, recounted 2026-11-24 -- method in level1/README.md)
+HIP: 210 (2 source files, hip/ + common/)

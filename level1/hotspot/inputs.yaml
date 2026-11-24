@@ -11,8 +11,8 @@ entry:
 timing:
   kind: none
   status: NEEDS_TIMING_SUPPORT
-  reason: 'the port''s pin_stats timer macro (printf "timer: ...") is compiled out in this build: the binary prints
-    only the configuration lines (survey log); the temperature field goes to output.out'
+  reason: 'the port''s pin_stats timer macros (printf "timer: ...") are defined but never called: the binary prints
+    only the configuration and progress lines (survey log); the temperature field goes to output.out'
 baseline:
   method: 'no PASS line; the temperature field against the frozen B200 golden reference (`check:` / `golden:` below);
     verify.py (numpy float32 re-simulation) runs only once, offline, to validate that reference (tools/golden make)'

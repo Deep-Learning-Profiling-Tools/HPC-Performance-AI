@@ -31,7 +31,7 @@ baseline:
 # (README "Validation"; the chaotic amplification of round-off depends on particles x steps -- at n64000 a legitimate
 # reordering differs by 5.8e-6 of max|v| after 10 steps, 1.9e-5 after 15, 2.3e-4 after 20 and 6.4e-2 after 40), so an
 # input added later has no spec, and make refuses it, until its tolerances are derived. Outputs (all f32, captured after
-# the timed loop; HPCPERF_GOLDEN_DUMP only):
+# the ROI; HPCPERF_GOLDEN_DUMP only; pos/vel from the host copy of the final state made at the end of the ROI):
 #   kenergy  the final kinetic energy (the only quantity upstream's check compares)
 #   pos/vel  the final positions / velocities, 3 x n, particle-major (x0 y0 z0 x1 ...); pos.cpu / vel.cpu = the CPU
 #            reference's state (d0). Budget: tol - d0 (max_abs), (tol - d0) / (1 + d0) (max_rel).

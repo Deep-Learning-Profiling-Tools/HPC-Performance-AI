@@ -11,10 +11,10 @@ entry:
 timing:
   kind: none
   status: NEEDS_TIMING_SUPPORT
-  reason: the standalone port prints only PASS/FAIL; upstream RAJAPerf's kernel timer is not ported
+  reason: 'the standalone port prints no timer: a default run prints only SKIP_VERIFY (with HPCPERF_CPU_REFERENCE=1 the compareArrays max-error line per checked array and PASS/FAIL); upstream RAJAPerf''s kernel timer is not ported'
 baseline:
   method: 'the output pout against the frozen B200 golden reference (`check:` / `golden:` below); the added
-    driver''s upstream Base_Seq CPU reference (element-wise, rel tol 1e-10) runs only once, offline, to validate that
+    driver''s upstream Base_Seq CPU reference (element-wise, |gpu - cpu| / (1 + |cpu|) <= 1e-10) runs only once, offline, to validate that
     reference (tools/golden make)'
   reference: reference/<input_id>.json (frozen golden reference; tools/golden)
   quantities:
@@ -108,7 +108,7 @@ inputs:
   build_config: null
   backends_validated:
   - cuda
-  notes: 'selected 2026-11-03 for performance modeling: kernels dominate the ROI on a B200 (trial run, tools/timing): 99.6 % of the ROI in kernels, 61.5 us per k-step kernel (size2000: 10 us)'
+  notes: 'selected 2026-11-03 for performance modeling: kernels dominate the ROI on a B200 (trial run, tools/timing): 99.6 % of the ROI in kernels, 61.5 us per k-step kernel (size2000: 10 us); measured with the ROI of that date, the repetition loop only (the Level 1 rule ROI also holds the allocation, the uploads and the copy-back)'
 - id: size6000-r2
   case: floyd-warshall
   variant: size
@@ -127,4 +127,4 @@ inputs:
   build_config: null
   backends_validated:
   - cuda
-  notes: 'selected 2026-11-03 for performance modeling: kernels dominate the ROI on a B200 (trial run, tools/timing): 99.8 % of the ROI in kernels, 140 us per k-step kernel'
+  notes: 'selected 2026-11-03 for performance modeling: kernels dominate the ROI on a B200 (trial run, tools/timing): 99.8 % of the ROI in kernels, 140 us per k-step kernel; measured with the ROI of that date, the repetition loop only (the Level 1 rule ROI also holds the allocation, the uploads and the copy-back)'

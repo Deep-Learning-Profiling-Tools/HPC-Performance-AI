@@ -14,9 +14,33 @@ criteria that replace upstream checks shown to pass wrong results or reject legi
 pagerank, hotspot_3d's per-element gate, lud's residual evaluation, binary_search's verify() on by
 default, nearest_neighbor's record identities, needleman_wunsch's alignment score).
 
+Driver changes for the measurement (Level 1 rule, see Runtime measurement; driver code only, never a
+kernel or a workload, each commented where it is made): the in-process warm-ups are removed -- the
+runner's warm-up `Run()` of aes, black_scholes, color_histogram, fir and pagerank, the untimed warm-up
+launches of atomic_reduction and block_scan, histogram's untimed verification launch, cg's host
+`conj_grad` warm-up, ft's start-up pass, is's `rank_gpu(1)` and mg's host start-up sequence -- and a
+check that compared a warm-up result (block_scan, histogram) now compares the timed result, after the
+ROI; input-independent device queries run before the ROI (atomic_reduction, nearest_neighbor, NPB
+`setup_gpu_device`); per-iteration prints are excluded from it (cg, is, the Hetero-Mark runner's
+`Summarize`); the Hetero-Mark ROI opens inside `<X>Benchmark::Initialize()`, after the input. fir's input
+seed is fixed (1, upstream `time(NULL)`; `HPCPERF_RANDOM_SEED=time` restores the clock seed), so its
+registered inputs are reproducible. Fixes of 2026-11-24 (described in each benchmark's README): a
+device error now fails the run (exit 1) wherever upstream left the device calls unchecked (ao_bench,
+the RAJAPerf kernels, nearest_neighbor and srad_v1 already checked theirs); size guards refuse (exit 2)
+the sizes the kernels cannot compute correctly instead of printing a wrong result (aes, atomic_reduction,
+binary_search, burgers_equation, channel_shuffle, color_histogram, fir, pagerank); needleman_wunsch
+zeroes the boundary row and column its traceback reads and fixes the traceback loop condition (a comma
+operator tested only `j >= 0`); ft zeroes `sums_device` before its checksums `atomicAdd` into it; nbody
+copies the final particle state back inside the ROI on every run; lud's unused, never-freed `m_debug`
+buffer, mg's duplicated set-up/`zero3`/`zran3` and cg's duplicated start-vector reset are removed;
+black_scholes exits on a sticky device error instead of polling forever. HIP only (untested): fir
+imports upstream Hetero-Mark's memory-manager headers, and the Hetero-Mark sources that carry the ROI
+markers are compiled as `LANGUAGE HIP`.
+
 Build and validate (per benchmark, after `source hpcperf_env.sh`):
 
 ```bash
+python3 tools/golden/golden_artifacts.py fetch level1/<benchmark>   # once per clone, if it has reference/ (see Correctness)
 cmake -S level1/<benchmark> -B build/<benchmark>/cuda -DBACKEND=CUDA -DCMAKE_BUILD_TYPE=Release
 cmake --build build/<benchmark>/cuda
 ctest --test-dir build/<benchmark>/cuda --output-on-failure
@@ -49,13 +73,17 @@ Status legend:
   exists, but there is no AMD GPU / ROCm stack on the development machine, so
   it is not compile- or run-verified.
 - `HIP pending` -- upstream has no HIP implementation; porting is deferred.
-- `Borderline Level 1` -- standalone source exceeds the ~2000 LOC guideline;
-  flagged for review, not removed.
+- `Borderline Level 1` -- the CUDA source (the validated backend; CUDA LOC
+  column) exceeds the ~2000 LOC guideline; flagged for review, not removed.
 - `Blocked` -- cannot be delivered as specified; see the benchmark README.
 
-LOC measured with cloc over the benchmark's `cuda/` + `common/` (CUDA) and
-`hip/` + `common/` (HIP) source directories (shared `common/` code counted in
-both; data files, build files, and validation scripts excluded).
+LOC = non-blank, non-comment lines of the C/C++/CUDA/HIP sources (`.cu .cuh .c .cc .cpp .h .hpp .hip`)
+in the benchmark's `cuda/` + `common/` (CUDA) and `hip/` + `common/` (HIP) directories (shared
+`common/` code counted in both; data files, build files and validation scripts excluded), recounted on
+2026-11-24 from the current sources, i.e. including the golden-capture, ROI and error-check additions.
+The import-time counts (cloc, 2026-09-01) were smaller and missed the `.hip` files of the aes,
+color_histogram, fir and pagerank HIP ports; the count used here reproduces every import-time value
+when run on the import commit with `.hip` files left out.
 
 ## Runtime measurement
 
@@ -81,61 +109,65 @@ them. The others: NPB `cg ep ft is mg` (official class values), ao_bench (frozen
 residual max|A - L*U| of the captured factors, post-run), gaussian_elimination (property check). **A fresh clone has no golden store**: until the bundles are published, the
 tolerance-rule golden checks (most ctests) FAIL with "golden blob ... missing" -- restore it with
 `python3 tools/golden/golden_artifacts.py fetch --from <staging dir>` (tools/golden/DISTRIBUTION.md).
-Measurement sets `HPCPERF_SKIP_VERIFY=1`, which now only switches off the remaining property checks
-(binary_search's `verify()`); they lie outside the ROI either way. NPB `is` verifies
-inside its timed kernels and is recorded as such. See [tools/timing/README.md](../tools/timing/README.md) and
+Measurement sets `HPCPERF_SKIP_VERIFY=1`. It switches off binary_search's `verify()` (on by default)
+and lud's upstream host recomposition (`-v`, which runs only with `HPCPERF_CPU_REFERENCE=1` anyway; lud
+then prints `SKIP_VERIFY`); elsewhere it only keeps the CPU reference off (`hpcperf_cpu_reference_enabled()`
+of tools/golden/hpcperf_golden.h returns 0 when it is set), which is off by default anyway. All of these checks lie outside the ROI. NPB `is` is the documented
+exception to the Level 1 rule: its partial verification runs inside the timed ranking kernel
+(`rank_gpu_kernel_7`), the ranking result stays on the device and the ROI ends at NPB's
+partial-verification count; `full_verify` runs after the ROI. See [tools/timing/README.md](../tools/timing/README.md) and
 [tools/timing/roi/README.md](../tools/timing/roi/README.md).
 
 ## Catalog
 
 | Benchmark | Source suite | Brief summary | CUDA | HIP | CUDA LOC | HIP LOC | Status |
 |-----------|--------------|---------------|------|-----|----------|---------|--------|
-| adam | HeCBench | Updates model parameters using Adam optimization. | working | untested | 177 | 177 | Working |
-| all_pairs_distance | HeCBench | Computes pairwise distances between point sets. | working | untested | 187 | 187 | Working |
-| ao_bench | HeCBench | Renders ambient occlusion through ray sampling. | working | untested | 327 | 327 | Working |
-| atomic_reduction | HeCBench | Reduces values using GPU atomic operations. | working | untested | 112 | 112 | Working |
-| background_subtraction | HeCBench | Extracts foreground objects from a background model. | working | untested | 180 | 180 | Working |
-| bezier_surface | HeCBench | Evaluates points on a Bézier surface. | working | untested | 223 | 223 | Working |
-| bilateral_filter | HeCBench | Performs edge-preserving image smoothing. | working | untested | 173 | 173 | Working |
-| binary_search | HeCBench | Searches sorted arrays in parallel. | working | untested | 254 | 254 | Working |
-| bitonic_sort | HeCBench | Sorts values using a bitonic sorting network. | working | untested | 116 | 116 | Working |
-| block_scan | HeCBench | Computes block-level parallel prefix sums. | working | untested | 162 | 160 | Working |
-| burgers_equation | HeCBench | Advances a finite-difference Burgers equation solver. | working | untested | 231 | 231 | Working |
-| burrows_wheeler_transform | HeCBench | Applies the Burrows-Wheeler data transformation. | working | untested | 149 | 149 | Working |
-| channel_shuffle | HeCBench | Rearranges channels in tensor data. | working | untested | 208 | 208 | Working |
-| histogram | HeCBench | Counts input values into histogram bins. | working | untested | 1152 | 1152 | Working |
-| murmurhash3 | HeCBench | Computes MurmurHash3 hashes for independent keys. | working | untested | 186 | 186 | Working |
-| nbody | HeCBench | Simulates pairwise interactions among particles. | working | untested | 362 | 362 | Working |
-| daxpy | RAJAPerf | Performs the vector update y = αx + y. | working | untested | 175 | 175 | Working |
-| del_dot_vec_2d | RAJAPerf | Computes a 2D divergence-like mesh operator. | working | untested | 309 | 309 | Working |
-| energy | RAJAPerf | Updates energy quantities in a hydrodynamics kernel. | working | untested | 340 | 340 | Working |
-| fdtd_2d | RAJAPerf | Advances 2D electromagnetic fields using FDTD. | working | untested | 234 | 234 | Working |
-| floyd_warshall | RAJAPerf | Computes all-pairs shortest paths. | working | untested | 182 | 182 | Working |
-| jacobi_2d | RAJAPerf | Performs iterative 2D Jacobi relaxation. | working | untested | 194 | 194 | Working |
-| ltimes | RAJAPerf | Performs a transport tensor contraction. | working | untested | 199 | 199 | Working |
-| mat_mat_shared | RAJAPerf | Performs tiled matrix multiplication using shared memory. | working | untested | 238 | 238 | Working |
-| matvec_3d_stencil | RAJAPerf | Applies a 3D stencil matrix-vector operator. | working | untested | 319 | 319 | Working |
-| pressure | RAJAPerf | Computes cell-wise fluid pressure values. | working | untested | 216 | 216 | Working |
-| cg | NPB-GPU | Runs a sparse conjugate-gradient computation. | working | untested | 1741 | 2018 | Working |
-| ep | NPB-GPU | Generates Gaussian random pairs independently. | working | untested | 740 | 1017 | Working |
-| ft | NPB-GPU | Performs a three-dimensional fast Fourier transform. | working | untested | 1824 | 2084 | Working |
-| is | NPB-GPU | Sorts and ranks integer keys. | working | untested | 1265 | 1542 | Working |
-| mg | NPB-GPU | Performs multigrid smoothing and grid transfers. | working | untested | 2213 | 2504 | Working, Borderline Level 1 |
-| aes | Hetero-Mark | Encrypts data blocks using AES-256. | working | untested | 881 | 739 | Working |
-| black_scholes | Hetero-Mark | Prices European options using Black-Scholes. | working | untested | 687 | 687 | Working |
-| color_histogram | Hetero-Mark | Builds a histogram of image color values. | working | untested | 541 | 492 | Working |
-| fir | Hetero-Mark | Applies a finite impulse response filter. | working | untested | 594 | 522 | Working |
-| pagerank | Hetero-Mark | Iteratively computes PageRank scores on a graph. | working | untested | 635 | 562 | Working |
-| backprop | Rodinia | Trains a neural network using backpropagation. | working | pending | 694 | - | Working |
-| bfs | Rodinia | Traverses graph levels using breadth-first search. | working | pending | 176 | - | Working |
-| gaussian_elimination | Rodinia | Solves linear systems using Gaussian elimination. | working | pending | 302 | - | Working |
-| hotspot | Rodinia | Simulates two-dimensional chip heat diffusion. | working | pending | 243 | - | Working |
-| hotspot_3d | Rodinia | Simulates three-dimensional chip heat diffusion. | working | pending | 246 | - | Working |
-| lud | Rodinia | Performs LU decomposition of a dense matrix. | working | pending | 466 | - | Working |
-| nearest_neighbor | Rodinia | Finds nearest points based on spatial distance. | working | pending | 236 | - | Working |
-| needleman_wunsch | Rodinia | Performs global sequence alignment with dynamic programming. | working | pending | 305 | - | Working |
-| pathfinder | Rodinia | Finds minimum-cost paths through a grid. | working | pending | 172 | - | Working |
-| srad_v1 | Rodinia | Applies speckle-reducing anisotropic diffusion. | working | pending | 628 | - | Working |
+| adam | HeCBench | Updates model parameters using Adam optimization. | working | untested | 194 | 191 | Working |
+| all_pairs_distance | HeCBench | Computes pairwise distances between point sets. | working | untested | 240 | 237 | Working |
+| ao_bench | HeCBench | Renders ambient occlusion through ray sampling. | working | untested | 331 | 331 | Working |
+| atomic_reduction | HeCBench | Reduces values using GPU atomic operations. | working | untested | 139 | 136 | Working |
+| background_subtraction | HeCBench | Extracts foreground objects from a background model. | working | untested | 204 | 201 | Working |
+| bezier_surface | HeCBench | Evaluates points on a Bézier surface. | working | untested | 274 | 270 | Working |
+| bilateral_filter | HeCBench | Performs edge-preserving image smoothing. | working | untested | 213 | 210 | Working |
+| binary_search | HeCBench | Searches sorted arrays in parallel. | working | untested | 324 | 324 | Working |
+| bitonic_sort | HeCBench | Sorts values using a bitonic sorting network. | working | untested | 133 | 129 | Working |
+| block_scan | HeCBench | Computes block-level parallel prefix sums. | working | untested | 208 | 202 | Working |
+| burgers_equation | HeCBench | Advances a finite-difference Burgers equation solver. | working | untested | 275 | 272 | Working |
+| burrows_wheeler_transform | HeCBench | Applies the Burrows-Wheeler data transformation. | working | untested | 175 | 175 | Working |
+| channel_shuffle | HeCBench | Rearranges channels in tensor data. | working | untested | 254 | 254 | Working |
+| histogram | HeCBench | Counts input values into histogram bins. | working | untested | 1188 | 1188 | Working |
+| murmurhash3 | HeCBench | Computes MurmurHash3 hashes for independent keys. | working | untested | 205 | 205 | Working |
+| nbody | HeCBench | Simulates pairwise interactions among particles. | working | untested | 406 | 406 | Working |
+| daxpy | RAJAPerf | Performs the vector update y = αx + y. | working | untested | 192 | 192 | Working |
+| del_dot_vec_2d | RAJAPerf | Computes a 2D divergence-like mesh operator. | working | untested | 326 | 326 | Working |
+| energy | RAJAPerf | Updates energy quantities in a hydrodynamics kernel. | working | untested | 374 | 374 | Working |
+| fdtd_2d | RAJAPerf | Advances 2D electromagnetic fields using FDTD. | working | untested | 255 | 255 | Working |
+| floyd_warshall | RAJAPerf | Applies one Floyd-Warshall relaxation per launch, pout = min(pin[i][j], pin[i][k] + pin[k][j]); pin is never updated, so the result is the last launch's (k = N-1), not all-pairs shortest paths (as upstream). | working | untested | 199 | 199 | Working |
+| jacobi_2d | RAJAPerf | Performs iterative 2D Jacobi relaxation. | working | untested | 213 | 213 | Working |
+| ltimes | RAJAPerf | Performs a transport tensor contraction. | working | untested | 216 | 216 | Working |
+| mat_mat_shared | RAJAPerf | Performs tiled matrix multiplication using shared memory. | working | untested | 274 | 274 | Working |
+| matvec_3d_stencil | RAJAPerf | Applies a 3D stencil matrix-vector operator. | working | untested | 336 | 336 | Working |
+| pressure | RAJAPerf | Computes cell-wise fluid pressure values. | working | untested | 248 | 248 | Working |
+| cg | NPB-GPU | Runs a sparse conjugate-gradient computation. | working | untested | 1742 | 2019 | Working |
+| ep | NPB-GPU | Generates Gaussian random pairs independently. | working | untested | 756 | 1033 | Working |
+| ft | NPB-GPU | Performs a three-dimensional fast Fourier transform. | working | untested | 1817 | 2094 | Working |
+| is | NPB-GPU | Sorts and ranks integer keys. | working | untested | 1294 | 1571 | Working |
+| mg | NPB-GPU | Performs multigrid smoothing and grid transfers. | working | untested | 2221 | 2512 | Working, Borderline Level 1 |
+| aes | Hetero-Mark | Encrypts data blocks using AES-256. | working | untested | 922 | 923 | Working |
+| black_scholes | Hetero-Mark | Prices European options using Black-Scholes. | working | untested | 731 | 730 | Working |
+| color_histogram | Hetero-Mark | Builds a histogram of image color values. | working | untested | 612 | 615 | Working |
+| fir | Hetero-Mark | Applies a finite impulse response filter. | working | untested | 669 | 785 | Working |
+| pagerank | Hetero-Mark | Iteratively computes PageRank scores on a graph. | working | untested | 675 | 677 | Working |
+| backprop | Rodinia | Trains a neural network using backpropagation. | working | pending | 732 | - | Working |
+| bfs | Rodinia | Traverses graph levels using breadth-first search. | working | pending | 185 | - | Working |
+| gaussian_elimination | Rodinia | Solves linear systems using Gaussian elimination. | working | pending | 313 | - | Working |
+| hotspot | Rodinia | Simulates two-dimensional chip heat diffusion. | working | pending | 252 | - | Working |
+| hotspot_3d | Rodinia | Simulates three-dimensional chip heat diffusion. | working | pending | 265 | - | Working |
+| lud | Rodinia | Performs LU decomposition of a dense matrix. | working | pending | 484 | - | Working |
+| nearest_neighbor | Rodinia | Finds nearest points based on spatial distance. | working | pending | 348 | - | Working |
+| needleman_wunsch | Rodinia | Performs global sequence alignment with dynamic programming. | working | pending | 328 | - | Working |
+| pathfinder | Rodinia | Finds minimum-cost paths through a grid. | working | pending | 181 | - | Working |
+| srad_v1 | Rodinia | Applies speckle-reducing anisotropic diffusion. | working | pending | 634 | - | Working |
 
 Summary: 46/46 Working (CUDA validated before the 2026-11-24 change to the uniform build flags;
 re-validation under those flags pending): 16 HeCBench, 10 RAJAPerf, 5 NPB-GPU, 5 Hetero-Mark,
@@ -145,5 +177,6 @@ extractions of upstream code, and a provenance audit against Kokkos Kernels 23a6
 workloads, defaults and parts of their algorithms to be the port's own (their sources remain in the
 git history); (2026-08-31) triangle_counting (Kokkos Kernels) was removed and replaced by murmurhash3
 (HeCBench) because upstream Kokkos Kernels has no GPU triangle-counting implementation to extract
-(its GPU functor is an empty stub). One Working benchmark (mg) is
-flagged Borderline Level 1 (~2.2k LOC).
+(its GPU functor is an empty stub). One Working benchmark (mg, CUDA 2221 / HIP 2512 LOC) is
+flagged Borderline Level 1. The guideline counts the CUDA source: the HIP ports of cg (2019) and ft
+(2094) also exceed 2000 lines, their CUDA sources (1742, 1817) do not, so they are not flagged.

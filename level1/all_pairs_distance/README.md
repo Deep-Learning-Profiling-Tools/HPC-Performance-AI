@@ -1,6 +1,8 @@
 # All-Pairs Distance
 
-All-pairs Hamming-style distance computation over bit-packed feature vectors.
+All-pairs Hamming-style distance between 224 instances of 4096 attributes (compile-time constants), stored one
+`char` per attribute (values `random() % 3`) and compared four at a time through `char4` loads; three kernel
+variants: k1 (registers + atomics), k2 (shared-memory tree reduction), k3 (CUB/hipCUB `BlockReduce`).
 
 ## Source
 
@@ -56,9 +58,9 @@ ctest --test-dir build/all_pairs_distance/cuda --output-on-failure
 
 **Measurement switch.** By default the host-side CPU reference is skipped and the benchmark prints `SKIP_VERIFY` (exit 0), so a plain run, ctest, `tools/inputs` and `tools/timing` never execute it; `HPCPERF_CPU_REFERENCE=1` (offline, golden make only) turns it on, `HPCPERF_SKIP_VERIFY=1` keeps it off regardless. Output capture (`HPCPERF_GOLDEN_DUMP`) is outside the timed region. See [tools/golden/hpcperf_golden.h](../../tools/golden/hpcperf_golden.h) and [tools/timing/README.md](../../tools/timing/README.md).
 
-**Measurement markers.** The region of interest `tools/timing` measures is marked with `hpcperf_roi.h` in `cuda/main.cu` and the HIP port: each region the benchmark's own timer measures around its kernel launches (3 marked regions; their times add up). Pure insertions; a no-op unless measuring, so ctest is unaffected. Placement rule: [tools/timing/roi/README.md](../../tools/timing/roi/README.md).
+**Measurement markers.** The region of interest `tools/timing` measures (Level 1 rule: from the input in host memory to the checked result in host memory) is marked with `hpcperf_roi.h` in `cuda/main.cu` and `hip/main.cu` (same placement). Before the first `HPCPERF_ROI_BEGIN_SYNC`: the generated attribute data in host memory, then `cudaFree(0)` (`hipFree(0)`) so the device context is created outside. Four entries, summed: the shared set-up (device allocation, upload of the attribute data), then one entry per kernel variant k1, k2, k3 (its `iterations` memset + launch pairs inside upstream's chrono timer, and the copy-back of its distance matrix). Nothing is excluded; the golden poison of the shared matrix and, with `HPCPERF_CPU_REFERENCE=1` only, the CPU reference `CPU()` run between the entries. After each entry's `HPCPERF_ROI_END_SYNC`: a device-error check (the device calls inside the ROI are unchecked, as upstream, so a failed allocation, launch or copy exits 1 there), the golden capture of that matrix, upstream's "Average kernel execution time" print, and the `memcmp` against the CPU reference (`HPCPERF_CPU_REFERENCE=1` only). Insertions only (context call, markers, poison, error checks; the CPU reference sits behind its switch); a no-op unless measuring, so ctest is unaffected. Placement rule: [tools/timing/roi/README.md](../../tools/timing/roi/README.md).
 
 ## LOC
 
-CUDA: 187 (1 source files, cloc, cuda/ + common/)
-HIP: 187
+CUDA: 240 (1 source file, cuda/ + common/; non-blank non-comment lines, recounted 2026-11-24 -- method in level1/README.md)
+HIP: 237 (1 source file, hip/ + common/)

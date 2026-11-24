@@ -1,7 +1,9 @@
 # MurmurHash3
 
-MurmurHash3 128-bit (x64 variant) hashing of a batch of variable-length random
-keys on the GPU.
+MurmurHash3 128-bit (x64 variant) hashing of a batch of keys on the GPU, one thread per key. Key i has a random
+length (`rand() % 10000` bytes, `srand(3)`) and deterministic contents (byte c = `c % 256`, the same pattern in every
+key) and is hashed with seed i. The concatenated keys are addressed with `uint32_t` offsets (no size guard): the key
+buffer must stay below 4 GiB, about 850,000 keys (inputs.yaml, `k200000`).
 
 Selection note: this benchmark replaced `triangle_counting` (Kokkos Kernels)
 by project decision on 2026-08-31 -- upstream Kokkos Kernels has no GPU
@@ -62,9 +64,9 @@ ctest --test-dir build/murmurhash3/cuda --output-on-failure
 
 **CPU reference switch.** By default the host-side CPU check is skipped: the benchmark prints `SKIP_VERIFY` (never SUCCESS/FAIL) and its correctness is the golden check above. `HPCPERF_CPU_REFERENCE=1` runs the CPU reference (offline only: `hpcperf_golden.py make` uses it once to validate a new golden reference; no measurement, check or ctest path sets it, and nothing falls back to it); `HPCPERF_SKIP_VERIFY=1` (tools/timing) keeps it off as well. See [tools/golden](../../tools/golden/) and [tools/timing/README.md](../../tools/timing/README.md).
 
-**Measurement markers.** The region of interest `tools/timing` measures is marked with `hpcperf_roi.h` in `cuda/murmurhash3.cu` and the HIP port: each region the benchmark's own timer measures around its kernel launches. Pure insertions; a no-op unless measuring, so ctest is unaffected. Placement rule: [tools/timing/roi/README.md](../../tools/timing/roi/README.md).
+**Measurement markers.** The region of interest `tools/timing` measures is marked with `hpcperf_roi.h` in `cuda/murmurhash3.cu` and `hip/murmurhash3.cu`, under the Level 1 rule (from the input in host memory to the checked result in host memory). Before `HPCPERF_ROI_BEGIN_SYNC`: the generated keys in host memory (one buffer per key), the host reference hashes only with `HPCPERF_CPU_REFERENCE=1`, and `cudaFree(0)` (`hipFree(0)`), the device context. Inside (one entry): the packing of the keys into one buffer with an offset array (data-dependent preprocessing), the device allocations, the three uploads, the `repeat` launches with upstream's chrono timer and its `Average kernel execution time` print, and the copy-back of the 2 x numKeys hash words. Excluded inside: upstream's `assert` check of the packing (compiled out by the Release build's `-DNDEBUG`, so the region is empty there). After `HPCPERF_ROI_END_SYNC`: a device-error check (the calls inside are unchecked, as upstream; a pending allocation, launch or copy error prints `CUDA error: ...` and exits 1), the golden capture of `hash`, and the comparison with the host reference only with `HPCPERF_CPU_REFERENCE=1`. Insertions only. A no-op unless measuring, so ctest is unaffected. Placement rule: [tools/timing/roi/README.md](../../tools/timing/roi/README.md).
 
 ## LOC
 
-CUDA: 186 (1 source file, cloc, cuda/)
-HIP: 186 (1 source file, cloc, hip/)
+CUDA: 205 (1 source file, cuda/; non-blank non-comment lines, recounted 2026-11-24 -- method in level1/README.md)
+HIP: 205 (1 source file, hip/)

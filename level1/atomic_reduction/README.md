@@ -43,6 +43,8 @@ cmake --build build/atomic_reduction/hip
 ./build/atomic_reduction/cuda/atomic_reduction_cuda
 ```
 
+Optional arguments `<arrayLength> <N>` (both together; default 52428800 ints, N = 100 timed launches per variant). Size guard (HPC-Performance-AI fix, 2026-11-24; CUDA and HIP): the array length must be a multiple of 16 in [16384, 2145386480], otherwise the program prints an error and exits 2 -- the `_v2`..`_v16` kernels read 2..16 consecutive elements without a tail guard, `_v16` launches `blocks/16` blocks (0 below 16*1024 at block size 1024), and the `int` loop index must not overflow.
+
 ## Validation
 
 Golden reference (tools/golden): a plain run captures the 20 reduction sums (`sum.<kernel>.b<block size>`, int, compared exactly); the output all 20 variants share (`out` and the captured host copy `sum`) is poisoned (all-ones bytes, -1) before each variant's timed region, outside it and the timer, so a variant that does not run fails the check instead of passing on the previous variant's identical sum; and `tools/golden/hpcperf_golden.py check` compares the capture with the frozen B200 reference `reference/<input_id>.json` (inputs.yaml `golden:` / `check:`). ctest runs the registry's default input this way (`hpcperf_golden.py run`). The upstream CPU reference (`sum == checksum` against the host sum of the input; prints `VERIFICATION: PASS/FAIL`) stays in the source and runs only with `HPCPERF_CPU_REFERENCE=1`, which `hpcperf_golden.py make` uses once to validate a new reference.
@@ -56,9 +58,9 @@ ctest --test-dir build/atomic_reduction/cuda --output-on-failure
 
 **Measurement switch.** By default the host-side CPU reference is skipped and the benchmark prints `SKIP_VERIFY` (exit 0), so a plain run, ctest, `tools/inputs` and `tools/timing` never execute it; `HPCPERF_CPU_REFERENCE=1` (offline, golden make only) turns it on, `HPCPERF_SKIP_VERIFY=1` keeps it off regardless. Output capture (`HPCPERF_GOLDEN_DUMP`) is outside the timed region. See [tools/golden/hpcperf_golden.h](../../tools/golden/hpcperf_golden.h) and [tools/timing/README.md](../../tools/timing/README.md).
 
-**Measurement markers.** The region of interest `tools/timing` measures is marked with `hpcperf_roi.h` in `cuda/reduction.cu` and the HIP port: each region the benchmark's own timer measures around its kernel launches. Pure insertions; a no-op unless measuring, so ctest is unaffected. Placement rule: [tools/timing/roi/README.md](../../tools/timing/roi/README.md).
+**Measurement markers.** The region of interest `tools/timing` measures (Level 1 rule: from the input in host memory to the checked result in host memory) is marked with `hpcperf_roi.h` in `cuda/reduction.cu` and `hip/reduction.cu` (same placement). Before the first `HPCPERF_ROI_BEGIN_SYNC`: the generated `rand() % 2` array and its host checksum, the input-independent device query (`cudaGetDeviceProperties` and the "Device name" print, moved there from after the ROI's start, same stdout order), then `cudaFree(0)` (`hipFree(0)`) so the device context is created outside. 21 entries, summed: the shared set-up (device allocation, upload), then one per kernel variant and block size (5 kernels x block sizes 128/256/512/1024): its `N` memset + launch pairs inside upstream's chrono timer, upstream's "average performance ... GBytes/sec" print and the copy-back of its sum. Nothing is excluded; the golden poison of the shared output runs between the entries. After each variant entry's `HPCPERF_ROI_END_SYNC`: a device-error check (the device calls inside the ROI are unchecked, as upstream, so a failed allocation, launch or copy exits 1 there), the golden capture of the sum, and `sum == checksum` (`HPCPERF_CPU_REFERENCE=1` only). Not pure insertions: upstream's `N` untimed warm-up launches before the timed loops are removed (no in-process warm-up), and the device query is moved before the context; a no-op unless measuring, so ctest is unaffected. Placement rule: [tools/timing/roi/README.md](../../tools/timing/roi/README.md).
 
 ## LOC
 
-CUDA: 112 (2 source files, cloc, cuda/ + common/)
-HIP: 112
+CUDA: 139 (2 source files, cuda/ + common/; non-blank non-comment lines, recounted 2026-11-24 -- method in level1/README.md)
+HIP: 136 (2 source files, hip/ + common/)

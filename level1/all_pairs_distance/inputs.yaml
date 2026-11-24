@@ -11,8 +11,8 @@ entry:
 timing:
   kind: none
   status: NEEDS_TIMING_SUPPORT
-  reason: two kernel variants each print their own 'Average kernel execution time'; no total, and the data size
-    is a compile-time constant
+  reason: the three kernel variants (k1, k2, k3) each print their own 'Average kernel execution time'; no total,
+    and the data size is a compile-time constant
 baseline:
   method: 'the distance matrices of the three kernels (k1, k2, k3) against the frozen B200 golden reference (`check:` /
     `golden:` below); the upstream CPU reference (CPU() + one memcmp per kernel) runs only once, offline, to validate

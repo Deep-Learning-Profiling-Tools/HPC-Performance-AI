@@ -7,6 +7,8 @@
 Source suite: HeCBench (src/burger-cuda, src/burger-hip)
 Upstream repository: https://github.com/ORNL/HeCBench
 Upstream commit: 23714d9980070bc5543e99c11fd93ee6f79c6947
+Licence files: `LICENSE` (HeCBench, BSD 3-Clause) and `LICENSE.burger` (MIT licence, Copyright (c) 2020 Soumya Sen,
+for the Burgers solver code)
 
 ## Verified Environment
 
@@ -58,9 +60,11 @@ ctest --test-dir build/burgers_equation/cuda --output-on-failure
 
 **CPU reference switch.** By default the host-side CPU check is skipped: the benchmark prints `SKIP_VERIFY` (never PASS/FAIL) and its correctness is the golden check above. `HPCPERF_CPU_REFERENCE=1` runs the CPU reference (offline only: `hpcperf_golden.py make` uses it once to validate a new golden reference; no measurement, check or ctest path sets it, and nothing falls back to it); `HPCPERF_SKIP_VERIFY=1` (tools/timing) keeps it off as well. See [tools/golden](../../tools/golden/) and [tools/timing/README.md](../../tools/timing/README.md).
 
-**Measurement markers.** The region of interest `tools/timing` measures is marked with `hpcperf_roi.h` in `cuda/main.cu` and the HIP port: each region the benchmark's own timer measures around its kernel launches. Pure insertions; a no-op unless measuring, so ctest is unaffected. Placement rule: [tools/timing/roi/README.md](../../tools/timing/roi/README.md).
+**Grid size limits (2026-11-24 fix, CUDA and HIP).** Upstream computed the element count and the byte size as `int` products (the byte size overflows from 268,435,456 elements on; 16400 x 16200 already needs 99% of `INT_MAX` bytes). Both are now 64-bit, and grids the `int` kernels cannot index or launch are refused before any allocation (`error: grid ... refused`, exit 2): `dim_x >= 3`, `3 <= dim_y <= 1048562` (at most 65535 blocks of 16 rows) and `dim_x * dim_y <= 2147483392` (`INT_MAX - 255`). Every registered input passes unchanged.
+
+**Measurement markers.** The region of interest `tools/timing` measures is marked with `hpcperf_roi.h` in `cuda/main.cu` and `hip/main.cu`, under the Level 1 rule (from the input in host memory to the checked result in host memory). Before `HPCPERF_ROI_BEGIN_SYNC`: the coordinate arrays and the initial fields `u`, `v`, `u_new`, `v_new` set in host memory (with `--probe` also the moved `v` hat) and `cudaFree(0)` (`hipFree(0)`), the device context. Inside (one entry): the four device allocations, the four uploads, the `nt` time steps (four kernels each) with upstream's chrono timer and its `Total kernel execution time` print, and the copy-back of `u` and `v`. No excludes. After `HPCPERF_ROI_END_SYNC`: a device-error check (the calls inside are unchecked, as upstream; a pending allocation, launch or copy error prints `CUDA error: ...` and exits 1), the golden capture of `du` and `dv`, and the serial CPU solver only with `HPCPERF_CPU_REFERENCE=1`. Insertions only, besides the size guard above. A no-op unless measuring, so ctest is unaffected. Placement rule: [tools/timing/roi/README.md](../../tools/timing/roi/README.md).
 
 ## LOC
 
-CUDA: 231 (2 source files, cloc, cuda/ + common/)
-HIP: 231
+CUDA: 275 (2 source files, cuda/ + common/; non-blank non-comment lines, recounted 2026-11-24 -- method in level1/README.md)
+HIP: 272 (2 source files, hip/ + common/)

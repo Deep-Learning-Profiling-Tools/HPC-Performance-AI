@@ -11,10 +11,10 @@ entry:
 timing:
   kind: none
   status: NEEDS_TIMING_SUPPORT
-  reason: the standalone port prints only PASS/FAIL; upstream RAJAPerf's kernel timer is not ported
+  reason: 'the standalone port prints no timer: a default run prints only SKIP_VERIFY (with HPCPERF_CPU_REFERENCE=1 the compareArrays max-error line per checked array and PASS/FAIL); upstream RAJAPerf''s kernel timer is not ported'
 baseline:
   method: 'the output div against the frozen B200 golden reference (`check:` / `golden:` below); the added
-    driver''s upstream Base_Seq CPU reference (element-wise, rel tol 1e-10) runs only once, offline, to validate that
+    driver''s upstream Base_Seq CPU reference (element-wise, |gpu - cpu| / (1 + |cpu|) <= 1e-10) runs only once, offline, to validate that
     reference (tools/golden make)'
   reference: reference/<input_id>.json (frozen golden reference; tools/golden)
   quantities:

@@ -11,7 +11,8 @@ entry:
 timing:
   kind: none
   status: NEEDS_TIMING_SUPPORT
-  reason: the CUDA port prints only 'Kernel Executed N times'; hop counts go to result.txt (golden check)
+  reason: the CUDA port prints no timer (progress lines and 'Kernel Executed N times'); hop counts go to result.txt
+    (golden check)
 baseline:
   method: 'no PASS line from the binary; the hop counts against the frozen B200 golden reference (`check:` / `golden:`
     below); verify.py (CPU BFS) runs only once, offline, to validate that reference (tools/golden make)'

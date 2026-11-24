@@ -9,8 +9,8 @@ entry:
   kind: binary
   path: build/lud/cuda/lud_cuda
 timing:
-  scope: the benchmark's own timer around the LU decomposition kernels (matrix generation and the -v verification
-    excluded)
+  scope: the benchmark's own stopwatch around the upload, the LU decomposition kernels and the copy-back of the factors
+    (matrix generation, the device allocation and the -v verification excluded)
   kind: total
   unit: ms
   regex: '^Time consumed\(ms\): (?P<value>[0-9.eE+-]+)'
@@ -127,7 +127,7 @@ inputs:
   build_config: null
   backends_validated:
   - cuda
-  notes: 'selected 2026-11-03 for performance modeling: kernels dominate the ROI on a B200 (trial run, tools/timing): 99.8 % of the ROI in kernels, lud_internal 442 us per launch'
+  notes: 'selected 2026-11-03 for performance modeling: kernels dominate the ROI on a B200 (trial run, tools/timing; the ROI of that time, lud_cuda only, before the Level 1 rule): 99.8 % of the ROI in kernels, lud_internal 442 us per launch'
 - id: s24576
   case: lud-generated
   variant: size
@@ -148,4 +148,4 @@ inputs:
   build_config: null
   backends_validated:
   - cuda
-  notes: 'selected 2026-11-03 for performance modeling: kernels dominate the ROI on a B200 (trial run, tools/timing): 99.9 % of the ROI in kernels, lud_internal 999 us per launch'
+  notes: 'selected 2026-11-03 for performance modeling: kernels dominate the ROI on a B200 (trial run, tools/timing; the ROI of that time, lud_cuda only, before the Level 1 rule): 99.9 % of the ROI in kernels, lud_internal 999 us per launch'

@@ -56,9 +56,9 @@ ctest --test-dir build/bitonic_sort/cuda --output-on-failure
 
 **Measurement switch.** By default the host-side CPU reference is skipped and the benchmark prints `SKIP_VERIFY` (exit 0), so a plain run, ctest, `tools/inputs` and `tools/timing` never execute it; `HPCPERF_CPU_REFERENCE=1` (offline, golden make only) turns it on, `HPCPERF_SKIP_VERIFY=1` keeps it off regardless. Output capture (`HPCPERF_GOLDEN_DUMP`) is outside the timed region. See [tools/golden/hpcperf_golden.h](../../tools/golden/hpcperf_golden.h) and [tools/timing/README.md](../../tools/timing/README.md).
 
-**Measurement markers.** The region of interest `tools/timing` measures is marked with `hpcperf_roi.h` in `cuda/main.cu` and the HIP port: each region the benchmark's own timer measures around its kernel launches. Pure insertions; a no-op unless measuring, so ctest is unaffected. Placement rule: [tools/timing/roi/README.md](../../tools/timing/roi/README.md).
+**Measurement markers.** The region of interest `tools/timing` measures is marked with `hpcperf_roi.h` in `cuda/main.cu` and `hip/main.cu` (`ParallelBitonicSort`), under the Level 1 rule (from the input in host memory to the checked result in host memory). Before `HPCPERF_ROI_BEGIN_SYNC`: the 2^n values `rand() % 1000` generated in host memory and `cudaFree(0)` (`hipFree(0)`), the device context. Inside (one entry): the device allocation, the upload, all n(n+1)/2 stage launches with upstream's chrono timer and its `Total kernel execution time` print, and the copy-back of the sorted array. No excludes. After `HPCPERF_ROI_END_SYNC`: a device-error check (the calls inside are unchecked, as upstream; a pending allocation, launch or copy error prints `CUDA error: ...` and exits 1), the golden capture of `sorted`, and the serial CPU sort + `memcmp` only with `HPCPERF_CPU_REFERENCE=1`. Insertions only (context call, markers, error check, golden capture). A no-op unless measuring, so ctest is unaffected. Placement rule: [tools/timing/roi/README.md](../../tools/timing/roi/README.md).
 
 ## LOC
 
-CUDA: 116 (1 source files, cloc, cuda/ + common/)
-HIP: 116
+CUDA: 133 (1 source file, cuda/ + common/; non-blank non-comment lines, recounted 2026-11-24 -- method in level1/README.md)
+HIP: 129 (1 source file, hip/ + common/)

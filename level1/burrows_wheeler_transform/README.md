@@ -1,6 +1,9 @@
 # Burrows-Wheeler Transform
 
-Burrows-Wheeler transform of a generated string via GPU suffix comparison.
+Burrows-Wheeler transform of a generated string (n random characters from `ATCG`, `srand(123)`): a bitonic sort on
+the GPU of the n cyclic rotations, represented by their start indices (table padded with -1 to the next power of two;
+rotations compared character by character), then the last character of each sorted rotation. The `ETX` end marker
+(`'\0'`) that `common/main.cpp` appends terminates the C string, so the transform covers the n characters only.
 
 ## Source
 
@@ -56,9 +59,9 @@ ctest --test-dir build/burrows_wheeler_transform/cuda --output-on-failure
 
 **CPU reference switch.** By default the host-side CPU check is skipped: the benchmark prints `SKIP_VERIFY` (never PASS/FAIL) and its correctness is the golden check above. `HPCPERF_CPU_REFERENCE=1` runs the CPU reference (offline only: `hpcperf_golden.py make` uses it once to validate a new golden reference; no measurement, check or ctest path sets it, and nothing falls back to it); `HPCPERF_SKIP_VERIFY=1` (tools/timing) keeps it off as well. See [tools/golden](../../tools/golden/) and [tools/timing/README.md](../../tools/timing/README.md).
 
-**Measurement markers.** The region of interest `tools/timing` measures is marked with `hpcperf_roi.h` in `cuda/bwt.cu` and the HIP port: bitonic sort of the rotations + reconstruct. Pure insertions; a no-op unless measuring, so ctest is unaffected. Placement rule: [tools/timing/roi/README.md](../../tools/timing/roi/README.md).
+**Measurement markers.** The region of interest `tools/timing` measures is marked with `hpcperf_roi.h` in `common/main.cpp` around the call `bwt(sequence)`, under the Level 1 rule (from the input in host memory to the checked result in host memory); `cuda/bwt.cu` and `hip/bwt.cu` provide the context and error-check helpers. Before `HPCPERF_ROI_BEGIN_SYNC`: the generated sequence, the host transform `bwt_cpu` (only with `HPCPERF_CPU_REFERENCE=1`) and `hpcperf_device_init()` = `cudaFree(0)` (`hipFree(0)`), the device context. Inside (one entry): upstream's device timer start, the conversion to `std::string`, and all of `bwt()` -- allocations, the rotation-table kernel, the upload, the bitonic sort steps, the reconstruction kernel, the copy-back of the transform and of the whole rotation table (`table_size` ints, which `bwt()` frees unused; upstream `bwt_with_suffix_array`), the frees and the returned string. No excludes. After `HPCPERF_ROI_END_SYNC`: upstream's `Device time` is taken, `hpcperf_device_check()` (the device calls are unchecked, as upstream; a pending allocation, launch or copy error prints `CUDA error: ...` and exits 1), the golden capture of `bwt`, the prints, and the comparison with `bwt_cpu` only with `HPCPERF_CPU_REFERENCE=1`. Insertions only (context and error-check helpers, markers, golden capture). A no-op unless measuring, so ctest is unaffected. Placement rule: [tools/timing/roi/README.md](../../tools/timing/roi/README.md).
 
 ## LOC
 
-CUDA: 149 (3 source files, cloc, cuda/ + common/)
-HIP: 149
+CUDA: 175 (3 source files, cuda/ + common/; non-blank non-comment lines, recounted 2026-11-24 -- method in level1/README.md)
+HIP: 175 (3 source files, hip/ + common/)

@@ -11,7 +11,8 @@ entry:
 timing:
   kind: none
   status: NEEDS_TIMING_SUPPORT
-  reason: 'the program prints no timer, only ''Repeat the kernel execution: 100 times'' and VERIFICATION lines'
+  reason: 'the program prints a throughput, not a time: one chrono line per variant (''Thread block size: <b>, The
+    average performance of reduction is <x> GBytes/sec'', 20 lines for 5 kernels x 4 block sizes), no total'
 baseline:
   method: 'the 20 reduction sums (5 kernels x 4 block sizes) against the frozen B200 golden reference (`check:` /
     `golden:` below); the upstream check (sum == the host checksum of the input) runs only once, offline, to validate
@@ -47,7 +48,9 @@ check:
   covers: all
 coverage:
   status: SINGLE_INPUT
-  reason: 'no command-line parameters: array size and repeat count are compile-time constants of the upstream source'
+  reason: 'upstream''s run line passes no arguments (array length 52428800, N = 100); reduction.cu also accepts
+    <arrayLength> <N> (both together; the length must be a multiple of 16 in [16384, 2145386480]), but only the
+    default is registered'
 inputs:
 - id: default
   case: atomic-reduction

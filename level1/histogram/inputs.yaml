@@ -11,7 +11,8 @@ entry:
 timing:
   kind: none
   status: NEEDS_TIMING_SUPPORT
-  reason: two atomics variants (shared / global) each print 'Avg time'; no total
+  reason: each of the 6 variants (3 pixel genres x shared / global atomics) prints its own 'Avg time' (us per
+    iteration, an event timer around its two kernels only); no total
 baseline:
   method: 'the six histograms (3 genres x shared/global atomics) against the frozen B200 golden reference (`check:` /
     `golden:` below); the upstream CPU histogram HistogramGold (cuda/histogram_compare.cu) runs only once, offline, to

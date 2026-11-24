@@ -12,8 +12,9 @@ timing:
   scope: 'upstream''s own stage timer for the COMPUTE stage (all SRAD iterations: prepare/reduce/srad/srad2 kernels;
     cuda/main.cu time7 -> time8): host wall clock WITHOUT a device synchronize -- it is complete only because every
     iteration blocks on the cudaMemcpy of the two sums; it starts after the asynchronous extract launch and stops before
-    the last iteration''s srad/srad2 finish (B200, 2026-10-27: 0.27-0.31 ms less than the synchronized tools/timing ROI,
-    which also covers extract and compress). A variant without the per-iteration host round-trip would be timed as
+    the last iteration''s srad/srad2 finish (B200, 2026-10-27: 0.27-0.31 ms less than the synchronized tools/timing ROI
+    of that time, extract to compress; the Level 1 rule ROI also covers the index tables, the allocation, the uploads and
+    the copy-back). A variant without the per-iteration host round-trip would be timed as
     launch overhead only, so candidates are timed with tools/timing (synchronized ROI), not with this line; setup,
     image I/O and transfers are separate stages'
   kind: total
@@ -138,7 +139,7 @@ inputs:
   files:
   - data/image.pgm
   input_form: file
-  notes: 'selected 2026-11-03 for performance modeling: kernels dominate the ROI on a B200 (trial run, tools/timing): 95.2 % of the ROI in kernels, 155 us per kernel (502 x 458: 27 %, 3.6 us)'
+  notes: 'selected 2026-11-03 for performance modeling: kernels dominate the ROI on a B200 (trial run, tools/timing; the ROI of that time, extract to compress, before the Level 1 rule): 95.2 % of the ROI in kernels, 155 us per kernel (502 x 458: 27 %, 3.6 us)'
 - id: img8192sq-iter100
   case: srad-v1-image
   variant: size
@@ -165,7 +166,7 @@ inputs:
   files:
   - data/image.pgm
   input_form: file
-  notes: 'selected 2026-11-03 for performance modeling: kernels dominate the ROI on a B200 (trial run, tools/timing): 97.2 % of the ROI in kernels, 274 us per kernel (502 x 458: 27 %, 3.6 us)'
+  notes: 'selected 2026-11-03 for performance modeling: kernels dominate the ROI on a B200 (trial run, tools/timing; the ROI of that time, extract to compress, before the Level 1 rule): 97.2 % of the ROI in kernels, 274 us per kernel (502 x 458: 27 %, 3.6 us)'
 - id: probe-edges-n20
   purpose: correctness-probe
   probe_basis: >-

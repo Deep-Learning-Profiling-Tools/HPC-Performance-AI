@@ -9,8 +9,9 @@ entry:
   kind: binary
   path: build/burrows_wheeler_transform/cuda/burrows_wheeler_transform_cuda
 timing:
-  scope: the benchmark's own device timer (suffix comparison sort on the GPU); the host reference time is printed
-    separately and excluded
+  scope: the benchmark's own device timer around the whole device transform bwt() (allocation, upload, bitonic sort of
+    the cyclic rotations on the GPU, reconstruction, copies back); the host reference time is printed separately, only
+    with HPCPERF_CPU_REFERENCE=1
   kind: total
   unit: ms
   regex: '^Device time: (?P<value>[0-9.eE+-]+) ms'

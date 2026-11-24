@@ -69,9 +69,9 @@ above is unchanged):
 Timer: the benchmark's `Average kernel execution time` = kernel-only time per
 frame (device sync included; host frame generation, H2D copies and the CPU
 reference are outside), multiplied by the `repeat - 2` timed frames (cuda/main.cu:
-the loop runs `repeat` frames, the timer accumulates for `i >= 2` only and the
-average divides by `repeat - 2`; the first two frames are the benchmark's own
-warm-up). Three different numbers therefore exist for one run and are reported
+the loop runs `repeat` frames, the kernels run and the timer accumulates for
+`i >= 2` only and the average divides by `repeat - 2`; the first two frames are
+only uploaded to fill the three-frame history). Three different numbers therefore exist for one run and are reported
 separately, never mixed: the per-frame average the benchmark prints, the
 cumulative timed section (average x (repeat - 2) = `main_compute_s`) and the
 process wall (E2E, which includes the host RNG frame generation and the CPU
@@ -79,8 +79,9 @@ reference pass -- neither is ever added to the main compute; the CPU reference
 pass now runs only with `HPCPERF_CPU_REFERENCE=1`, the calibration below predates
 that). Baseline: `Tn`/`Bn` bit-exact against the frozen golden reference (before
 2026-10: `Max error is 0` + `PASS` against the in-process CPU reference). The
-binary exits 0 whatever the result, so the exit code alone says nothing about
-correctness; the golden check decides.
+binary exits 0 whatever the numerical result (only a device error exits 1, since
+2026-11-24), so the exit code alone says nothing about correctness; the golden
+check decides.
 
 Pilot calibration on dgx003 (1x B200, 1 warm-up + 3 measured runs, medians):
 
@@ -103,9 +104,9 @@ timing protocol, not a deletion gate. Raw runs:
 
 **Measurement switch.** By default the host-side CPU reference is skipped and the benchmark prints `SKIP_VERIFY` (exit 0), so a plain run, ctest, `tools/inputs` and `tools/timing` never execute it; `HPCPERF_CPU_REFERENCE=1` (offline, golden make only) turns it on, `HPCPERF_SKIP_VERIFY=1` keeps it off regardless. Output capture (`HPCPERF_GOLDEN_DUMP`) is outside the timed region. See [tools/golden/hpcperf_golden.h](../../tools/golden/hpcperf_golden.h) and [tools/timing/README.md](../../tools/timing/README.md).
 
-**Measurement markers.** The region of interest `tools/timing` measures is marked with `hpcperf_roi.h` in `cuda/main.cu` and the HIP port: the frame loop; frame generation and CPU reference excluded. The synthetic frame generation and the CPU reference (`merge_ref`) inside the frame loop are excluded. Pure insertions; a no-op unless measuring, so ctest is unaffected. Placement rule: [tools/timing/roi/README.md](../../tools/timing/roi/README.md).
+**Measurement markers.** The region of interest `tools/timing` measures (Level 1 rule: from the input in host memory to the checked result in host memory) is marked with `hpcperf_roi.h` in `cuda/main.cu` and `hip/main.cu` (same placement). Before `HPCPERF_ROI_BEGIN_SYNC`: argument parsing and the host buffers, then `cudaFree(0)` (`hipFree(0)`) so the device context is created outside. Inside: the six device allocations, the upload of the initial background `Bn` and threshold `Tn`, the `repeat`-frame loop (per frame the upload of the new frame; from frame 2 on the kernels -- `merge`, or `findMovingPixels`/`updateBackground`/`updateThreshold` -- inside upstream's chrono timer), upstream's "Average kernel execution time" print, and the copy-back of `Tn` and `Bn`. Excluded inside (`HPCPERF_ROI_EXCLUDE_*`; the code performs this input provision after the device set-up): the generation of the initial background/threshold, the synthetic generation of every frame, and the CPU reference `merge_ref` per frame (`HPCPERF_CPU_REFERENCE=1` only). After `HPCPERF_ROI_END_SYNC`: a device-error check (the device calls inside the ROI are unchecked, as upstream, so a failed allocation, launch or copy exits 1), the golden capture of `Tn` and `Bn`, and the max-error comparison with the CPU reference (`HPCPERF_CPU_REFERENCE=1` only). Insertions only (context call, markers, excludes, error check); a no-op unless measuring, so ctest is unaffected. Placement rule: [tools/timing/roi/README.md](../../tools/timing/roi/README.md).
 
 ## LOC
 
-CUDA: 180 (2 source files, cloc, cuda/ + common/)
-HIP: 180
+CUDA: 204 (2 source files, cuda/ + common/; non-blank non-comment lines, recounted 2026-11-24 -- method in level1/README.md)
+HIP: 201 (2 source files, hip/ + common/)

@@ -1,12 +1,15 @@
 # Channel Shuffle
 
-NCHW/NHWC channel-shuffle operator (as used in ShuffleNet) across group counts.
+NHWC and NCHW channel-shuffle operator (as used in ShuffleNet) for one group size G (argv[1]) on a W x H feature map,
+swept over N in {1, 4, 16, 64} x C in {32, 128, 512} (12 configurations, both layouts, `repeat` launches each).
 
 ## Source
 
 Source suite: HeCBench (src/channelShuffle-cuda, src/channelShuffle-hip)
 Upstream repository: https://github.com/ORNL/HeCBench
 Upstream commit: 23714d9980070bc5543e99c11fd93ee6f79c6947
+Licence files: `LICENSE` (HeCBench, BSD 3-Clause) and `LICENSE.channelShuffle` (PyTorch's BSD-style licence with its
+PyTorch and Caffe2 copyright notices)
 
 ## Verified Environment
 
@@ -56,14 +59,17 @@ ctest --test-dir build/channel_shuffle/cuda --output-on-failure
 
 **CPU reference switch.** By default the host-side CPU check is skipped: the benchmark prints `SKIP_VERIFY` (never PASS/FAIL) and its correctness is the golden check above. `HPCPERF_CPU_REFERENCE=1` runs the CPU reference (offline only: `hpcperf_golden.py make` uses it once to validate a new golden reference; no measurement, check or ctest path sets it, and nothing falls back to it); `HPCPERF_SKIP_VERIFY=1` (tools/timing) keeps it off as well. See [tools/golden](../../tools/golden/) and [tools/timing/README.md](../../tools/timing/README.md).
 
-**Measurement markers.** The region of interest `tools/timing` measures is marked with `hpcperf_roi.h` in `cuda/main.cu` and the HIP port: each region the benchmark's own timer measures around its kernel launches (2 marked regions; their times add up). Pure insertions; a no-op unless measuring, so ctest is unaffected. Placement rule: [tools/timing/roi/README.md](../../tools/timing/roi/README.md).
+**Parameter limits (2026-11-24 fix, CUDA and HIP).** Parameters the sweep cannot run correctly are refused before any device work (`error: refused: ...`, exit 2): G must be >= 1 and divide 32 (so it divides every C; otherwise upstream's `ChannelShuffleNHWC/NCHW` return without launching and the unwritten output is copied anyway), W, H and `repeat` must be >= 1, and 64 * 512 * W * H <= `INT_MAX` (W * H <= 65535; the `int numel` of the largest configuration). An allocation failure during the sweep, which upstream reported with `Device memory allocation failed. Exit` and exit 0, now exits 1. Every registered input passes.
+
+**Measurement markers.** The region of interest `tools/timing` measures is marked with `hpcperf_roi.h` in `cuda/main.cu` and `hip/main.cu`, under the Level 1 rule (from the input in host memory to the checked result in host memory). Before the sweep: `cudaFree(0)` (`hipFree(0)`), the device context. Two entries per (N, C) configuration, 24 in all (they sum): entry 1 = the two device allocations, the input generation (`h_X[i] = i / numel`, excluded: input provision that follows the allocation), the host output buffers, the upload, the NHWC shuffle (`repeat` launches with upstream's chrono timer) and its output copied back; entry 2 = the NCHW shuffle (`repeat` launches, timer) and its output copied back. After each `HPCPERF_ROI_END_SYNC`: a device-error check (the calls inside are unchecked, as upstream; a pending allocation, launch or copy error prints `CUDA error after ...` and exits 1), the golden capture of that layout's output, and the CPU reference + `memcmp` + upstream's per-layout `Average time` print only with `HPCPERF_CPU_REFERENCE=1`; the device and host buffers are freed after entry 2, outside the ROI. Not pure insertions: the parameter refusal and the exit status above. A no-op unless measuring, so ctest is unaffected. Placement rule: [tools/timing/roi/README.md](../../tools/timing/roi/README.md).
 
 ## Warnings
 
 * **Feature maps of 256x256 and larger cannot be swept.** Upstream's `main.cu` computes the element count as
-  `const int numel = N * C * W * H` ("assume no integer overflow", `cuda/main.cu:151`) and sweeps N in
-  {1, 4, 16, 64} x C in {32, 128, 512}; at (N=16, C=512) a 512x512 map overflows, `cudaMalloc` fails, the
-  program prints `Device memory allocation failed. Exit` and **exits 0** after 8 of the 12 configurations.
+  `const int numel = N * C * W * H` ("assume no integer overflow") and sweeps N in
+  {1, 4, 16, 64} x C in {32, 128, 512}; at (N=16, C=512) a 512x512 map overflows, `cudaMalloc` fails, and
+  upstream prints `Device memory allocation failed. Exit` and **exits 0** after 8 of the 12 configurations.
+  Since 2026-11-24 such a map is refused before the sweep (exit 2, see "Parameter limits").
   The derived input `g2-w512-h512` ran that truncated sweep in every measurement and was deregistered on
   2026-09-28 (its records are INVALIDATED in the results directory); `g2-w255-h255` -- the largest square
   map for which the sweep completes (64 * 512 * 255 * 255 < 2^31) -- replaces it. HeCBench master still has
@@ -73,5 +79,5 @@ ctest --test-dir build/channel_shuffle/cuda --output-on-failure
 
 ## LOC
 
-CUDA: 208 (2 source files, cloc, cuda/ + common/)
-HIP: 208
+CUDA: 254 (2 source files, cuda/ + common/; non-blank non-comment lines, recounted 2026-11-24 -- method in level1/README.md)
+HIP: 254 (2 source files, hip/ + common/)

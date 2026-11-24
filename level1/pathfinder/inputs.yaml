@@ -105,8 +105,8 @@ inputs:
   build_config: null
   backends_validated:
   - cuda
-  notes: 'selected 2026-11-03 for performance modeling: kernels dominate the ROI on a B200 (trial run, tools/timing): 90.6 % of the ROI in kernels, 98.5 us per kernel; the ROI is only ~1.4 ms, and the program prints
-    the whole wall (~1 GB) to stdout after the ROI'
+  notes: 'selected 2026-11-03 for performance modeling: kernels dominate the ROI on a B200 (trial run, tools/timing; the ROI of that time, calc_path only, before the Level 1 rule): 90.6 % of the ROI in kernels, 98.5 us per kernel; that ROI was only ~1.4 ms, and the program prints
+    the whole wall (~1 GB) to stdout before the ROI (BENCH_PRINT in init)'
 golden:
   # tools/golden/README.md. make runs verify.py once with HPCPERF_CPU_REFERENCE=1 and HPCPERF_GOLDEN_DUMP: verify.py runs
   # the unmodified binary (which captures the final DP row it prints) and recomputes the minimum-path DP in pure Python

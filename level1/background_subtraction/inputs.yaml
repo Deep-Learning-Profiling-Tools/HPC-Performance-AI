@@ -14,11 +14,12 @@ timing:
     single merged kernel or the findMovingPixels + updateBackground + updateThreshold triple,
     followed by cudaDeviceSynchronize), summed over the last (repeat - 2) frames and printed
     as the average per frame. Excludes host frame generation (mt19937 per pixel), the H2D copy
-    of each frame, the CPU reference (merge_ref) run every frame, allocation and the final
-    D2H + verification. main_compute_s = average x (repeat - 2). Verified in cuda/main.cu:
-    the frame loop runs `repeat` times (line 125), the timer accumulates only for i >= 2
-    (line 146) and the printed average divides by (repeat - 2) (line 167); the first two
-    frames are the benchmark's own warm-up and are not part of the timed section.
+    of each frame, the per-frame CPU reference (merge_ref, HPCPERF_CPU_REFERENCE=1 only),
+    allocation and the final D2H + verification. main_compute_s = average x (repeat - 2).
+    Verified in cuda/main.cu: the frame loop runs `repeat` times (line 142), the kernels run
+    and the timer accumulates only for i >= 2 (line 165) and the printed average divides by
+    (repeat - 2) (line 189); the first two frames are only uploaded to fill the three-frame
+    history and are not part of the timed section.
   kind: per_iteration
   unit: us
   regex: '^Average kernel execution time: (?P<value>[0-9.eE+-]+) \(us\)'
@@ -117,7 +118,8 @@ inputs:
       derivation: >-
         Same 4096x2048 stream and kernels, 1000 timed frames instead of 100 (repeat is the
         upstream positional parameter). Lengthens the timed region tenfold; every extra frame
-        also costs host generation, an H2D copy and a CPU reference pass outside the timer.
+        also costs host generation and an H2D copy outside the timer (and a CPU reference pass
+        with HPCPERF_CPU_REFERENCE=1).
     params: {width: 4096, height: 2048, merged: 0, repeat: 1002, seed: 123}
     args: ["4096", "2048", "0", "1002"]
     runtime_config: {gpus: 1}

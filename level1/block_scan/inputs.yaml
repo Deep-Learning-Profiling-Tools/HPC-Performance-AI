@@ -11,13 +11,13 @@ entry:
 timing:
   kind: none
   status: NEEDS_TIMING_SUPPORT
-  reason: two scan variants each print 'Average kernel time'; no total
+  reason: each of the 18 scan variants (15 on HIP) prints its own 'Average kernel time' (ms per launch); no total
 baseline:
   method: 'the scan output (1024 exclusive prefix sums + the aggregate) of each of the 18 BlockScan variants, after
-    its timed launches (bit-identical to the first warm-up launch upstream checks), against the frozen B200 golden
-    reference (`check:` / `golden:` below); the upstream
-    check (memcmp with the host prefix sums from Initialize) runs only once, offline, to validate that reference
-    (tools/golden make)'
+    its timed launches (upstream checked the first of 100 untimed warm-up launches, removed under the Level 1 ROI
+    rule; every launch writes the same bits), against the frozen B200 golden reference (`check:` / `golden:` below);
+    the upstream check (memcmp with the host prefix sums from Initialize, now on the output of the timed launches) runs only
+    once, offline, to validate that reference (tools/golden make)'
   reference: reference/<input_id>.json (frozen golden reference; tools/golden)
   quantities:
   - name: fail_marker

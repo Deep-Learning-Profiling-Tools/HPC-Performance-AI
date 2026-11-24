@@ -11,7 +11,9 @@ entry:
 timing:
   kind: none
   status: NEEDS_TIMING_SUPPORT
-  reason: per-layout timers (NHWC, NCHW) for several kernel variants; no total
+  reason: upstream's per-layout 'Average time of channel shuffle (NHWC|NCHW)' lines (one per layout and (N, C)
+    configuration) are printed only with HPCPERF_CPU_REFERENCE=1, after a passed CPU comparison; a default run prints
+    no timer, and there is no total
 baseline:
   method: 'the 24 shuffled outputs (12 (N, C) configurations x NHWC/NCHW) against the frozen B200 golden reference
     (`check:` / `golden:` below), sha256 only; the upstream CPU reference (common/reference.h) runs only once,
@@ -24,9 +26,10 @@ baseline:
     compare:
       rule: absent
   # An aborted sweep is a failure: upstream computes numel as int (cuda/main.cu, "assume no integer overflow"); for
-  # maps of 256x256 and larger it overflows at N=16, C=512, cudaMalloc fails and the program prints "Device memory
+  # maps of 256x256 and larger it overflows at N=16, C=512, cudaMalloc fails and upstream prints "Device memory
   # allocation failed. Exit" and exits 0 (this is how the deregistered g2-w512-h512 was found never to complete its
-  # sweep). The golden check fails such a run as well: the outputs of the configurations it never reached are missing.
+  # sweep). Since 2026-11-24 the program refuses such maps before the sweep (exit 2) and exits 1 after an allocation
+  # failure. The golden check fails such a run as well: the outputs of the configurations it never reached are missing.
   - name: sweep_aborted
     role: diagnostic
     regex: Device memory allocation failed
@@ -64,9 +67,10 @@ coverage:
   status: MULTI_INPUT
   reason: upstream run line plus the largest map the program can sweep completely and another group count
   # The earlier derived input g2-w512-h512 (feature map 512x512) was deregistered on 2026-09-28: upstream's
-  # main.cu computes `const int numel = N * C * W * H` ("assume no integer overflow", cuda/main.cu:151) and
-  # the sweep N in {1,4,16,64} x C in {32,128,512} overflows at (N=16, C=512, 512x512); cudaMalloc fails,
-  # the program prints "Device memory allocation failed. Exit" and exits 0 after 8 of its 12 configurations.
+  # main.cu computes `const int numel = N * C * W * H` ("assume no integer overflow", cuda/main.cu) and
+  # the sweep N in {1,4,16,64} x C in {32,128,512} overflows at (N=16, C=512, 512x512); cudaMalloc fails, and
+  # upstream prints "Device memory allocation failed. Exit" and exits 0 after 8 of its 12 configurations (since
+  # 2026-11-24 the program refuses such a map before the sweep, exit 2).
   # Every measurement of that input ran the truncated sweep and is INVALIDATED (results directory
   # inputs-roi-timing-2026-09-23/invalidations.json). HeCBench master still has the int numel (checked
   # 2026-09-28); the kernels take `int numel` and index in int, so a size_t change is not a pure

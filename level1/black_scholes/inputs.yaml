@@ -11,8 +11,10 @@ entry:
 timing:
   kind: none
   status: NEEDS_TIMING_SUPPORT
-  reason: the port exposes no timing option (upstream's benchmark_runner -t timing mode is not wired into the CLI);
-    only the verification line is printed
+  reason: 'no timer in the default output -- stdout carries only SKIP_VERIFY (the CPU check is off by default),
+    stderr upstream''s per-Run CPU/GPU activity line ("CPU: .., GPU: .., both: .."; the accumulated intervals between
+    the logger''s GPUOn/GPUOff calls, not the run time); the CLI has no -t, and upstream''s per-phase time summary
+    (stderr) is printed only with HPCPERF_L1_PHASE_TIMING=1, by the CUDA driver alone, which no registered input sets'
 baseline:
   method: 'call/put prices against the frozen B200 golden reference (`check:` / `golden:` below); the upstream
     CPU implementation (Verify, BlackScholesCPU) runs only once, offline, to validate that reference (tools/golden make)'

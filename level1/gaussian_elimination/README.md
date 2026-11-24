@@ -46,9 +46,9 @@ Run it via:
 ctest --test-dir build/gaussian_elimination/cuda --output-on-failure
 ```
 
-**Measurement markers.** The region of interest `tools/timing` measures is marked with `hpcperf_roi.h` in `cuda/gaussian.cu`: the Fan1/Fan2 elimination loop. Pure insertions; a no-op unless measuring, so ctest is unaffected. Placement rule: [tools/timing/roi/README.md](../../tools/timing/roi/README.md).
+**Measurement markers.** The region of interest `tools/timing` measures (Level 1 rule: from the input in host memory to the checked result in host memory) is marked with `hpcperf_roi.h` in `cuda/gaussian.cu`, one entry. Before `HPCPERF_ROI_BEGIN_SYNC`: the matrix and right-hand side in host memory (read with `-f`, or generated with `-s`) and `cudaFree(0)` (device context). Inside: the host zeroing of the multiplier matrix (`InitPerRun`), `ForwardSub` (device allocation, uploads, the `Size - 1` Fan1/Fan2 steps with upstream's per-step synchronization and error check, the copy-back of m, a and b) and the host back substitution (`BackSub`, the solution `finalVec`). Excluded inside (`HPCPERF_ROI_EXCLUDE_*`): the device clean-up (`cudaFree`) at the end of `ForwardSub` and the verbose printing of the eliminated matrices m, a and b. After `HPCPERF_ROI_END_SYNC`: a device-error check (a failed allocation, launch or copy exits 1), the printed solution (which `verify.py` checks), upstream's two timer lines, clean-up. Insertions only; a no-op unless measuring, so ctest is unaffected. Placement rule: [tools/timing/roi/README.md](../../tools/timing/roi/README.md).
 
 ## LOC
 
-CUDA: 302 (1 source files, cloc, cuda/ + common/)
+CUDA: 313 (1 source file, cuda/ + common/; non-blank non-comment lines, recounted 2026-11-24 -- method in level1/README.md)
 HIP: - (pending)

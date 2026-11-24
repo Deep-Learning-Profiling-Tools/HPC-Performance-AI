@@ -140,16 +140,16 @@ variants, the replica for all 24):
 | the registered command `-s N -v`, wall, before -> after | 0.95-1.13 -> 0.86-1.06 s | 9.4-13.6 -> 0.95-1.44 s | 969 -> 1.1-1.3 s |
 | registry `check` (run with capture + check; before: no check block) | 2.2-2.8 s | 2.3-3.4 s | 5.0-6.0 s |
 
-ctest: 1.25-2.71 s before, 1.43-1.57 s after. The upstream stopwatch and the ROI are unchanged (`Time consumed`
-0.85-0.97 / 9.4-10.2 / 156-164 ms with or without the capture, 0.87-0.97 / 9.4-10.1 / 156-163 ms for the previous
-binary). `tools/inputs measure` and `tools/timing` never set `HPCPERF_GOLDEN_DUMP` and never run the check. The GPU
+ctest: 1.25-2.71 s before, 1.43-1.57 s after. The capture changed neither the upstream stopwatch nor the timed work
+(`Time consumed` 0.85-0.97 / 9.4-10.2 / 156-164 ms with or without the capture, 0.87-0.97 / 9.4-10.1 / 156-163 ms for
+the previous binary; measured 2026-10-27, before the Level 1 rule ROI and the 2026-11-24 changes below). `tools/inputs measure` and `tools/timing` never set `HPCPERF_GOLDEN_DUMP` and never run the check. The GPU
 result is deterministic (factor sha256 identical across every run of the default build). No golden reference is
 needed: the residual against the regenerated input decides correctness, and the factors themselves legitimately
 differ between implementations (condition number 4.7e5 / 2.3e6).
 
-**Measurement markers.** The region of interest `tools/timing` measures is marked with `hpcperf_roi.h` in `cuda/lud.cu`: lud_cuda (the blocked decomposition), not the copies inside the upstream stopwatch. Pure insertions; a no-op unless measuring, so ctest is unaffected. Placement rule: [tools/timing/roi/README.md](../../tools/timing/roi/README.md).
+**Measurement markers.** The region of interest `tools/timing` measures (Level 1 rule: from the input in host memory to the checked result in host memory) is marked with `hpcperf_roi.h` in `cuda/lud.cu`, one entry. Before `HPCPERF_ROI_BEGIN_SYNC`: the matrix in host memory (`create_matrix` for `-s`, or the `-i` file; with `HPCPERF_CPU_REFERENCE=1 -v` also its copy for `lud_verify`) and `cudaFree(0)` (device context). Inside: the device allocation, the upload, `lud_cuda` (the blocked diagonal / perimeter / internal launches) and the copy-back of the packed factors; upstream's stopwatch (`Time consumed`) starts after the allocation and covers the upload, the kernels and the copy-back. No excludes. After `HPCPERF_ROI_END_SYNC`: a device-error check (a failed allocation, launch or copy exits 1; it precedes upstream's stopwatch stop, which therefore also covers this synchronization of the already finished copy), the `Time consumed` line, the capture of `lu` and, offline only, `lud_verify`. Not a pure insertion (2026-11-24): upstream's `lud_cuda` allocated an n*n host buffer `m_debug` that it never used or freed, inside the ROI; it is removed (`cuda/lud_kernel.cu`). A no-op unless measuring, so ctest is unaffected. Placement rule: [tools/timing/roi/README.md](../../tools/timing/roi/README.md).
 
 ## LOC
 
-CUDA: 466 (4 source files, cloc, cuda/ + common/)
+CUDA: 484 (4 source files, cuda/ + common/; non-blank non-comment lines, recounted 2026-11-24 -- method in level1/README.md)
 HIP: - (pending)

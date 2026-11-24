@@ -11,7 +11,8 @@ entry:
 timing:
   kind: none
   status: NEEDS_TIMING_SUPPORT
-  reason: the CUDA port prints no timer (only the error lines and PASS)
+  reason: the CUDA port prints no timer (only progress lines and SKIP_VERIFY; with HPCPERF_CPU_REFERENCE=1 the error
+    lines and PASS/FAIL)
 baseline:
   method: 'the trained weights (input and hidden layer) against the frozen B200 golden reference (`check:` / `golden:`
     below); the added check''s CPU training step (upstream bpnn_train on a cloned network, cuda/facetrain.c) runs only
@@ -28,7 +29,7 @@ golden:
   # when the added check printed PASS; every later run is compared with those frozen outputs instead.
   # The check also compares the output/hidden error scalars. Upstream's bpnn_train_cuda (cuda/backprop_cuda.cu:60) never
   # wrote *eo / *eh, so they were uninitialized in backprop_face (cuda/facetrain.c:70); since 2026-10-27 it returns
-  # them (after the ROI). They are NOT captured: the frozen spec is unchanged.
+  # them (two host stores inside the ROI). They are NOT captured: the frozen spec is unchanged.
   mode: data
   cpu_check: {pass_regex: '^PASS$', fail_regex: '^FAIL$'}
   outputs:

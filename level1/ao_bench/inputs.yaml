@@ -19,9 +19,10 @@ timing:
     key: iterations
     offset: 0
 baseline:
-  method: no built-in check; ctest's verify.py checks the PPM structure and run-to-run byte identity (not wired
-    into the registry)
-  reference: this build's first measured run (self baseline); see method
+  method: no check in the binary; the registry's `check:` below (check_ppm.py) compares ao.ppm byte for byte with
+    the frozen reference image hash; ctest's verify.py also checks the PPM structure, non-degeneracy and run-to-run
+    byte identity, then runs the same check_ppm.py comparison (--reference)
+  reference: reference/iter100.sha256 (frozen B200 image hash, provenance in reference/iter100.sha256.txt)
   quantities:
   - name: ppm_written
     role: diagnostic
@@ -55,8 +56,8 @@ inputs:
 check:
   # The rendered image (ao.ppm, written into the run directory) against the image the unoptimized reference build of
   # this repository rendered for the same input: exact bytes (deterministic per-pixel RNG, verify.py). The reference
-  # hash lives in reference/iter100.sha256 with its provenance sidecar; it is captured once from the reference build
-  # (correctness_runs2.sh) -- until then the check fails with "no reference image hash". A per-channel tolerance for a
+  # hash lives in reference/iter100.sha256 with its provenance sidecar (captured once from the reference build,
+  # 2026-09-29; without the file the check fails with "no reference image hash"). A per-channel tolerance for a
   # candidate that reorders floating-point work is not established (decision).
   kind: post_run
   outputs: ['{run_dir}/ao.ppm']
