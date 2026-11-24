@@ -23,14 +23,15 @@ if [ "${HPC_PERFORMANCE_AI_ROOT:-}" != "$R" ] && [ -f "$R/hpcperf_env.sh" ]; the
     source "$R/hpcperf_env.sh" 2>/dev/null; set -eu
 fi
 OUT="$R/build/$B/cuda-class$X"; mkdir -p "$OUT/src"
-# The copied CMakeLists.txt finds the tools/timing ROI header through a path relative to the
-# vendored tree (../../tools/timing/roi), which does not exist next to the copy: put the header
-# directory on the compilers' include path instead (the mechanism tools/timing uses for Level 2).
-export CPATH="$R/tools/timing/roi${CPATH:+:$CPATH}"
+# The copied CMakeLists.txt includes the uniform Level 1 build flags (level1/hpcperf_level1_flags.cmake)
+# through CMAKE_MODULE_PATH; that file also sets HPCPERF_REPO_ROOT from its own location, so the
+# copy's include paths (tools/timing/roi, tools/golden) point into this repository. Every materialization
+# configures afresh (--fresh): a cache from an earlier configure keeps that configure's compiler detection,
+# e.g. implicit include directories taken from a CPATH of that time, which CMake then drops from -I.
 rm -rf "$OUT/src/cuda" "$OUT/src/common"
 cp -r "$SRC/CMakeLists.txt" "$SRC/common" "$SRC/cuda" "$OUT/src/"
 cp "$HDR" "$OUT/src/cuda/npbparams.hpp"
 echo "== NPB $B class $X: header $HDR -> $OUT/src/cuda/npbparams.hpp; build dir $OUT"
-cmake -S "$OUT/src" -B "$OUT" -DBACKEND=CUDA -DCMAKE_BUILD_TYPE=Release ${CMAKE_GENERATOR:+-G "$CMAKE_GENERATOR"} >"$OUT/configure.log" 2>&1 || { tail -20 "$OUT/configure.log" >&2; exit 1; }
+cmake --fresh -S "$OUT/src" -B "$OUT" -DBACKEND=CUDA -DCMAKE_BUILD_TYPE=Release -DCMAKE_MODULE_PATH="$R/level1" ${CMAKE_GENERATOR:+-G "$CMAKE_GENERATOR"} >"$OUT/configure.log" 2>&1 || { tail -20 "$OUT/configure.log" >&2; exit 1; }
 cmake --build "$OUT" -j"${MAKE_JOBS:-4}" --target "${B}_cuda" >"$OUT/build.log" 2>&1 || { tail -20 "$OUT/build.log" >&2; exit 1; }
 echo "== built: $OUT/${B}_cuda"

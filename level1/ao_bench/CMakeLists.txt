@@ -1,33 +1,22 @@
 cmake_minimum_required(VERSION 3.24)
 project(hpcperf_ao_bench LANGUAGES CXX)
 
+# the uniform Level 1 build flags (level1/hpcperf_level1_flags.cmake); no per-benchmark flags
+list(APPEND CMAKE_MODULE_PATH ${CMAKE_CURRENT_SOURCE_DIR}/..)
+include(hpcperf_level1_flags)
+
 # Backend selection: CUDA (default) or HIP
 set(BACKEND "CUDA" CACHE STRING "GPU backend: CUDA or HIP")
 set_property(CACHE BACKEND PROPERTY STRINGS CUDA HIP)
 
-if(NOT CMAKE_BUILD_TYPE)
-    set(CMAKE_BUILD_TYPE Release)
-endif()
-set(CMAKE_CXX_STANDARD 20)
-set(CMAKE_CXX_STANDARD_REQUIRED ON)
-
 include(CTest)
 
 if(BACKEND STREQUAL "CUDA")
-    # Architecture comes from CMAKE_CUDA_ARCHITECTURES / CUDAARCHS (hpcperf_env.sh
-    # sets CUDAARCHS=native); nothing machine-specific is hardcoded here.
-    if(NOT DEFINED CMAKE_CUDA_ARCHITECTURES AND "$ENV{CUDAARCHS}" STREQUAL "")
-        set(CMAKE_CUDA_ARCHITECTURES native)
-    endif()
     enable_language(CUDA)
-    set(CMAKE_CUDA_STANDARD 20)
-    set(CMAKE_CUDA_STANDARD_REQUIRED ON)
     add_executable(ao_bench_cuda cuda/ao.cu)
     set(_hpcperf_target ao_bench_cuda)
 elseif(BACKEND STREQUAL "HIP")
     enable_language(HIP)
-    set(CMAKE_HIP_STANDARD 20)
-    set(CMAKE_HIP_STANDARD_REQUIRED ON)
     add_executable(ao_bench_hip hip/ao.cu)
     set_source_files_properties(hip/ao.cu PROPERTIES LANGUAGE HIP)
     set(_hpcperf_target ao_bench_hip)
@@ -36,7 +25,7 @@ else()
 endif()
 
 # tools/timing ROI markers: header-only and a no-op unless measured (tools/timing/roi/README.md)
-target_include_directories(${_hpcperf_target} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../tools/timing/roi)
+target_include_directories(${_hpcperf_target} PRIVATE ${HPCPERF_REPO_ROOT}/tools/timing/roi)
 
 if(BUILD_TESTING)
     find_package(Python3 REQUIRED COMPONENTS Interpreter)

@@ -58,7 +58,7 @@
  */
 
 #include "hpcperf_roi.h"
-#include <omp.h>
+/* tools/build: <omp.h> removed (unused here) -- no OpenMP: Level 1 builds with one uniform flag set without OpenMP (level1/hpcperf_level1_flags.cmake) */
 #include <hip/hip_runtime.h>
 #include "npb.hpp"
 #include "npbparams.hpp"

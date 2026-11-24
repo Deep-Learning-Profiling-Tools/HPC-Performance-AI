@@ -176,7 +176,10 @@ void runTest( int argc, char** argv)
 	// row and column -- computed by the kernels -- would not be observed by any checked output (i32, one value)
 	hpcperf_golden_output("score", &output_itemsets[(max_rows - 1) * max_cols + (max_cols - 1)], 1, "i32");
 
-//#define TRACEBACK
+// tools/build: the traceback (and its result.txt) is the checked output of this benchmark; upstream enabled it
+// with -DTRACEBACK, Level 1 builds every benchmark with one uniform flag set (level1/hpcperf_level1_flags.cmake),
+// so the switch is set here in the source.
+#define TRACEBACK
 #ifdef TRACEBACK
 	
 	FILE *fpo = fopen("result.txt","w");

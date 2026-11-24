@@ -964,6 +964,42 @@ set -- $res; patched="$1"; nbad="$2"; shift 2; badlog="$*"
 [ "$patched" -ge 20 ] && [ "$nbad" = 0 ] && ok "9a: $patched definitions of the switch; every CPU-reference one is the golden gate (off by default), lud / binary_search keep their property-check switch" \
                                        || bad "9a: $patched definitions, $nbad not gated by hpcperf_cpu_reference_enabled: $badlog"
 
+# 9b: one uniform set of build flags for every Level 1 benchmark (level1/hpcperf_level1_flags.cmake, decision
+# 2026-11-24): a speed-up must come from the application, never from its compile flags. Every benchmark
+# CMakeLists.txt includes the shared file and sets no flags, definitions, standards, architectures or OpenMP of
+# its own; the one per-benchmark definition allowed is NPB's opt-in PROFILING table (option
+# HPCPERF_NPB_PROFILING, OFF by default, never in a measurement build).
+res="$(python3 - "$REPO" <<'PY'
+import glob, os, re, sys
+repo = sys.argv[1]
+forbidden = re.compile(r"target_compile_options|add_compile_options|add_definitions|add_compile_definitions|"
+                       r"target_link_options|CMAKE_[A-Z]+_FLAGS|CMAKE_[A-Z]+_STANDARD|CMAKE_CUDA_ARCHITECTURES|"
+                       r"CMAKE_BUILD_TYPE|CMAKE_CUDA_HOST_COMPILER|OpenMP|fopenmp|fast.math|-restrict|-Xptxas|-maxrregcount|"
+                       r"COMPILE_FLAGS|COMPILE_OPTIONS|COMPILE_DEFINITIONS|-arch|--gpu-architecture|-lineinfo")
+defs = re.compile(r"target_compile_definitions\s*\(([^)]*)\)")
+n = 0; bad = []
+for f in sorted(glob.glob(os.path.join(repo, "level1", "*", "CMakeLists.txt"))):
+    b = f.split(os.sep)[-2]; n += 1
+    code = "\n".join(l.split("#")[0] for l in open(f).read().splitlines())
+    if code.count("include(hpcperf_level1_flags)") != 1 or "CMAKE_MODULE_PATH ${CMAKE_CURRENT_SOURCE_DIR}/.." not in code:
+        bad.append(b + ": does not include level1/hpcperf_level1_flags.cmake")
+    m = forbidden.search(code)
+    if m:
+        bad.append(f"{b}: sets its own '{m.group(0)}'")
+    for d in defs.findall(code):
+        if not re.fullmatch(r"\s*\w+_cuda\s+PRIVATE\s+PROFILING\s*", d):
+            bad.append(f"{b}: target_compile_definitions({d.strip()})")
+shared = open(os.path.join(repo, "level1", "hpcperf_level1_flags.cmake")).read()
+for need in ('set(CMAKE_CUDA_FLAGS "-use_fast_math")', 'set(CMAKE_CXX_FLAGS "")', "CMAKE_CUDA_HOST_COMPILER"):
+    if need not in shared:
+        bad.append("level1/hpcperf_level1_flags.cmake lacks " + need)
+print(n, len(bad), " | ".join(bad[:6]))
+PY
+)"
+set -- $res; nfiles="$1"; nbad="$2"; shift 2; badlog="$*"
+[ "$nfiles" -ge 40 ] && [ "$nbad" = 0 ] && ok "9b: $nfiles Level 1 CMakeLists.txt use the uniform build flags and set none of their own" \
+                                     || bad "9b: $nfiles CMakeLists.txt, $nbad deviate from the uniform Level 1 build flags: $badlog"
+
 echo
 echo "=== 10: gen_cases.py resolves a working ctest and writes one row per ctest test"
 G="$TOOLS/gen_cases.py"

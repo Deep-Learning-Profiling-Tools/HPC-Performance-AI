@@ -3,7 +3,9 @@
 46 selected small GPU benchmarks extracted from five upstream suites (HeCBench,
 RAJAPerf, NPB-GPU, Hetero-Mark, Rodinia) and repackaged so each one can be
 configured, built, run, and validated independently of its original suite
-framework. Extraction preserves upstream algorithms and workloads; the deliberate exceptions (each documented in the benchmark's README and
+framework. Extraction preserves upstream algorithms and workloads, but not
+upstream's compile flags: every benchmark builds with the one uniform Level 1
+flag set (below). The other deliberate exceptions (each documented in the benchmark's README and
 commit) are bug fixes -- srad_v1's reduction index (class D), binary_search's query range at
 2^27 elements, bezier_surface's kernel guard and input handling, hotspot_3d's final iterate (the output is
 now the temperature after N steps, upstream returned step N-1), nearest_neighbor's k-nearest selection
@@ -19,6 +21,26 @@ cmake -S level1/<benchmark> -B build/<benchmark>/cuda -DBACKEND=CUDA -DCMAKE_BUI
 cmake --build build/<benchmark>/cuda
 ctest --test-dir build/<benchmark>/cuda --output-on-failure
 ```
+
+**Build flags (since 2026-11-24): one uniform set for every benchmark**, defined once in
+[hpcperf_level1_flags.cmake](hpcperf_level1_flags.cmake) and included by every benchmark's
+CMakeLists.txt, which sets no flags of its own (`tools/timing/tests/run_all.sh` test 9b checks this).
+A speed-up of a benchmark has to come from changing the application, never from its compile flags,
+so the upstream suites' per-benchmark flags are not reproduced (HeCBench aobench and Rodinia lud
+`-use_fast_math`, RAJAPerf `-restrict`, NPB `-use_fast_math -fopenmp`, Rodinia hotspot3D `-g -G`, Rodinia
+Makefiles without `-O`). The set: Release `-O3 -DNDEBUG` for C, C++, CUDA and HIP; C++20; CUDA
+`-use_fast_math` (device single precision only: flush-to-zero, approximate division, square root and
+transcendentals; double precision and host code unaffected) and HIP `-ffast-math` for the device
+compilation only (untested); host code IEEE (no `-ffast-math`, no `-march`); no OpenMP (ft's three
+OpenMP-dispatched set-up steps run one after the other, as in upstream's HIP version); no `-restrict`
+(a global no-alias assertion -- restrict belongs in the source); CUDA architecture `native` unless
+given for the whole build; nvcc's host compiler pinned to the configure's C++ compiler (`-ccbin`).
+Program configuration that an upstream Makefile passed as `-D` lives in the source (needleman_wunsch
+`TRACEBACK`). The one per-benchmark definition left is NPB's opt-in `-DHPCPERF_NPB_PROFILING=ON`
+diagnostic table (off by default, never in a measurement build). Fast math changes single-precision
+results: the golden references frozen before 2026-11-24 come from builds without it, so the benchmarks
+with single-precision output need their references re-validated under the uniform flags
+(tools/golden/README.md).
 
 Status legend:
 - `Working` -- configure + build + run + correctness validation all verified on
@@ -115,7 +137,8 @@ inside its timed kernels and is recorded as such. See [tools/timing/README.md](.
 | pathfinder | Rodinia | Finds minimum-cost paths through a grid. | working | pending | 172 | - | Working |
 | srad_v1 | Rodinia | Applies speckle-reducing anisotropic diffusion. | working | pending | 628 | - | Working |
 
-Summary: 46/46 Working (CUDA validated): 16 HeCBench, 10 RAJAPerf, 5 NPB-GPU, 5 Hetero-Mark,
+Summary: 46/46 Working (CUDA validated before the 2026-11-24 change to the uniform build flags;
+re-validation under those flags pending): 16 HeCBench, 10 RAJAPerf, 5 NPB-GPU, 5 Hetero-Mark,
 10 Rodinia. Selection changes: (2026-11-24) the four Kokkos Kernels entries (graph_coloring, spadd,
 spgemm, spmv) were removed -- they were manual CUDA/HIP ports written for this repository, not
 extractions of upstream code, and a provenance audit against Kokkos Kernels 23a699f found their

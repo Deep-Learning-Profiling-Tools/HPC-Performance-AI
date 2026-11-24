@@ -7,7 +7,7 @@ on one node (dgx003: 4x NVIDIA B200 / sm_100, CUDA 13.2.78, RHEL 10, 64 CPUs,
 
 | Level | Content | Where the truth lives |
 |---|---|---|
-| `level1/` | 46 standalone GPU kernels (CMake, `-DBACKEND=CUDA\|HIP`, ctest validation) | `level1/README.md`, per-benchmark README |
+| `level1/` | 46 standalone GPU kernels (CMake, `-DBACKEND=CUDA\|HIP`, one uniform flag set `level1/hpcperf_level1_flags.cmake`, ctest validation) | `level1/README.md`, per-benchmark README |
 | `level2/` | 26 mini-apps with upstream build systems + `build.sh/run.sh/validate.sh` | `level2/README.md`, `level2/SCALEOUT_AUDIT.md`, `level2/tools/README.md` |
 | `level3/` | full production applications, multi-GPU by design | `level3/README.md`, `level3/APPLICATION_AUDIT.md`, `level3/BUILD_STRATEGY.md`, `level3/CORRECTNESS_FIXES.md`, `level3/SECOND_BATCH_STATUS.md`, per-app README |
 
@@ -412,7 +412,10 @@ Build systems
 ## Current state (2026-09-15)
 
 - Level 1: 46 benchmarks (the 4 Kokkos Kernels ports removed 2026-11-24); 46/46 CUDA validated
-  (ctest per benchmark directory; the aggregate `cmake -S level1` configure has no top-level
+  before the 2026-11-24 switch to the uniform Level 1 build flags (`level1/hpcperf_level1_flags.cmake`:
+  one flag set for every benchmark incl. CUDA `-use_fast_math`, no OpenMP, no per-benchmark flags --
+  a speed-up must come from the application, never from flags); re-validation under those flags
+  pending (ctest per benchmark directory; the aggregate `cmake -S level1` configure has no top-level
   `enable_testing()`).
 - Level 2: 25/25 CUDA single-GPU working/validated on dgx003 (PENNANT added 2026-10-20; clean-clone
   protocol, 2026-09-15). 11 applications (amg2023, branson, cloverleaf,
