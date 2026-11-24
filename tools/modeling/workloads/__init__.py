@@ -49,8 +49,11 @@ A module workloads/<benchmark>.py defines
   ARRAYS   {array: f(p) -> bytes} the device buffers the kernels touch, by a name used in "reads" / "writes"
            (the cache model takes the working sets of a loop and the arrays an upload leaves in the L2 from
            these)
-  ALLOCS   [array, ...] or {array: f(p) allocations inside the ROI}: the arrays cudaMalloc'd inside the ROI;
+  ALLOCS   [array, ...] or {array: f(p) allocations inside the ROI}: the arrays cudaMalloc'd inside the ROI, in
+           the order the code allocates them (roi_model.py prices the first at the fresh-process first-call cost);
            their count is checked against the cudaMalloc-family calls of the trace, their bytes reported
+  FREES    optional, the same form: the arrays cudaFree'd inside the ROI (roi_model.py prices each at its size;
+           without FREES it assumes the last allocations); its count is checked against ROI free_calls
   HOST     {term: f(p)} optional: host work inside the ROI outside every CUDA call (sorting, packing, a host
            part of the algorithm), as terms whose time constants are solved over the inputs; HOST_WHERE
            documents each term with file:lines
@@ -113,6 +116,16 @@ def load(bench):
     if not os.path.isfile(os.path.join(os.path.dirname(__file__), f"{bench}.py")):
         return None
     return importlib.import_module(f"workloads.{bench}")
+
+
+LEVEL1 = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))),
+                      "level1")
+
+
+def retired(bench):
+    """True for a benchmark removed from Level 1 (no registry module and no level1/<benchmark>: the Kokkos Kernels
+    ports graph_coloring, spadd, spgemm, spmv since 2026-11-24): its old records are skipped, not checked."""
+    return load(bench) is None and not os.path.isdir(os.path.join(LEVEL1, bench))
 
 
 def sum_squares(m):

@@ -232,6 +232,77 @@ def latest_runs(level, apps=()):
     return [best[k][1] for k in sorted(best)]
 
 
+# ---------------------------------------------------------------------------- measurement files
+_STAMP = re.compile(r"(20\d{6})(T\d{6}Z)?([a-z]?)(?![a-z\d])")
+_REPEAT = re.compile(r"\.r\d+\.[A-Za-z]+$")
+
+
+def file_order(path):
+    """Sort key of a measurement file: the LAST date stamp in its path (YYYYMMDD[THHMMSSZ][letter], so a run
+    directory `<utc>/counters.json` and a file `copy_alloc-20261110b.json` both order by their own stamp, the
+    letter after the plain date), then the modification time. A path without a stamp takes its modification
+    time's UTC date. Never the plain string: `peaks-20261103.r2.json` sorts after `peaks-20261103.json` as text."""
+    st = os.stat(path)
+    hits = _STAMP.findall(path)
+    if hits:
+        day, hms, letter = hits[-1]
+    else:
+        import time
+        day, hms, letter = time.strftime("%Y%m%d", time.gmtime(st.st_mtime)), "", ""
+    return (day, hms or "T000000Z", letter, st.st_mtime)
+
+
+def valid_json(path):
+    """None when the file holds one JSON document, else the reason."""
+    try:
+        with open(path) as f:
+            json.load(f)
+    except (OSError, ValueError) as exc:
+        return f"not one JSON document ({type(exc).__name__})"
+    return None
+
+
+def valid_jsonl(path):
+    """None when every line is a JSON object and there is at least one, else the reason."""
+    n = 0
+    try:
+        with open(path) as f:
+            for i, line in enumerate(f, 1):
+                if not line.strip():
+                    continue
+                if not isinstance(json.loads(line), dict):
+                    return f"line {i} is not a JSON object"
+                n += 1
+    except (OSError, ValueError) as exc:
+        return f"unreadable ({type(exc).__name__}: {exc})"
+    return None if n else "no records"
+
+
+def newest_file(pattern, valid=None, log=sys.stderr):
+    """The newest file matching the glob `pattern` that holds a valid measurement, or None.
+
+    Order: file_order (date stamp, then mtime). Skipped, each with a message on `log`: repetition files
+    (`<name>.r<N>.<ext>`: the separate repetitions of one measurement; the file without `.r<N>` is the
+    canonical one), empty files (the leftover of a failed run) and files `valid(path)` rejects (it returns the
+    reason, None when the file is fine; default: valid_json / valid_jsonl by extension). An invalid newer
+    file therefore never hides an older valid one."""
+    if valid is None:
+        valid = valid_jsonl if pattern.endswith(".jsonl") else valid_json if pattern.endswith(".json") else None
+    for path in sorted(glob.glob(pattern), key=file_order, reverse=True):
+        name = os.path.relpath(path, REPO)
+        if _REPEAT.search(os.path.basename(path)):
+            continue
+        if os.path.getsize(path) == 0:
+            print(f"skipping {name}: empty file (a failed or interrupted run)", file=log)
+            continue
+        why = valid(path) if valid else None
+        if why:
+            print(f"skipping {name}: {why}", file=log)
+            continue
+        return path
+    return None
+
+
 def parser(doc):
     p = argparse.ArgumentParser(description=doc, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("runs", nargs="*", help="raw run directories (build/timing/level<L>/<app>/<case>/<run id>)")

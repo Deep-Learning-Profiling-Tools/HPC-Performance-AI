@@ -342,6 +342,7 @@ ARRAYS = {"a": lambda p: 32, "c": lambda p: 32, "u": lambda p: 8 * NR(p), "v": l
 # setup_gpu's five (mg.cu:2074-2078) and norm2u3_gpu's buffer, allocated (:1265) and freed (:1291) per call
 ALLOCS = {"a": lambda p: 1, "c": lambda p: 1, "u": lambda p: 1, "v": lambda p: 1, "r": lambda p: 1,
           "data": lambda p: 2}
+FREES = {"data": lambda p: 2}                           # norm2u3_gpu's cudaFree (:1291), once per call
 
 ROI = {"sync_calls": lambda p: 1,                       # the ROI END_SYNC marker (mg.cu:495)
        "memcpy_calls": lambda p: 7,                     # setup_gpu's 5 uploads (:2079-2083), norm2u3_gpu's copy twice (:1282)

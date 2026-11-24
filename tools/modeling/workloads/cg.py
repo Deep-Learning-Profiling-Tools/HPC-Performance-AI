@@ -260,4 +260,10 @@ ROI = {"sync_calls": lambda p: 1,                       # the ROI END_SYNC marke
        "memcpy_calls": lambda p: 8 + it(p) * (2 * CGIT + 4),
        "copy_h2d_count": lambda p: 8, "copy_h2d_B": copy_h2d_B,
        "copy_d2h_count": lambda p: it(p) * (2 * CGIT + 4), "copy_d2h_B": copy_d2h_B,
+       # the host buffers global_data / global_data_two are malloc'd in setup_gpu inside the ROI (cg.cu:1526-1527,
+       # ceil(NA / 32) doubles each) and never written before the first copy into each: kernel two's partial sums
+       # (:865 via :787, the first reduction of the first conj_grad_gpu, blocks_two doubles, :1569) and kernel ten's
+       # second array (:1169 via :487, blocks_ten doubles, :1577); every later copy lands in pages already touched.
+       # Lines of cg.cu as committed (f89a2f6).
+       "copy_d2h_first_touch": lambda p: [8 * blocks(p, "two"), 8 * blocks(p, "ten")],
        "free_calls": lambda p: 0}                       # release_gpu (:618) runs after the window

@@ -191,7 +191,9 @@ for k, v in want.items():
     if (abs(a[k] - v) > 1e-9) if isinstance(v, float) else a[k] != v: bad.append(f"anchor {k}: {a[k]} != {v}")
 if a["per_step_per_rank"]["launches"] != 1 or a["per_rank"]["sync_calls"] != 1 or a["per_rank"]["memcpy_calls"] != 1:
     bad.append(f"anchor counts {a['per_rank']} {a['per_step_per_rank']}")
-if a["copies"] != {"h2d": {"count": 1, "bytes": 64, "s": 2e-8, "sizes": {"64": 1}}}: bad.append(f"copies {a['copies']}")
+if a["copies"] != {"h2d": {"count": 1, "bytes": 64, "s": 2e-8, "sizes": {"64": 1}, "first_sizes": [64]}}:
+    bad.append(f"copies {a['copies']}")
+if a["per_rank"]["ctx_sync_calls"] != 0: bad.append(f"ctx syncs {a['per_rank']['ctx_sync_calls']}")
 t = a["top_kernels"][0]
 if (t["kernel"], t["blocks"], t["threads_per_block"], t["smem_B"]) != ("loopk", 4, 128, 1024): bad.append(f"top {t}")
 r = rows["roi"]
@@ -329,11 +331,13 @@ PY
 # segments of "anchor" [900,1000]: the blocking cudaStreamSynchronize [900,910] ends segment 1; segment 2
 # [910,1000] holds cuMemcpyAsync [945,965] (issue 20), 70 ns outside any call, device busy 35 + 10.
 out="$(cd "$TMP" && python3 "$TOOLS/segments.py" anchor 2>&1 | noise)"
-OUT="$out" pycheck "5c: segments: cut at blocking calls; issue, outside, blocking, busy and critical path per hand count" <<'PY'
+OUT="$out" pycheck "5c: segments: cut at blocking calls; issue, outside, idle outside, blocking, busy and critical path per hand count" <<'PY'
 import json, os
 r = json.loads(os.environ["OUT"])
 want = {"segments": 2, "launches": 0, "host_bound_segments": 1}
-want_s = {"wall_s": 100, "issue_s": 20, "outside_s": 70, "blocking_s": 10, "device_busy_s": 45, "critical_s": 90}
+# idle_outside: outside any call AND no device activity = [965, 990] (the kernels / copy cover the rest)
+want_s = {"wall_s": 100, "issue_s": 20, "outside_s": 70, "idle_outside_s": 25, "blocking_s": 10, "device_busy_s": 45,
+          "critical_s": 90}
 bad = [f"{k}: {r[k]} != {v}" for k, v in want.items() if r[k] != v]
 bad += [f"{k}: {r[k]} != {v}e-9" for k, v in want_s.items() if abs(r[k] - v * 1e-9) > 1e-15]
 pats = {(p["launches"], p["ends_with"], p["count"]) for p in r["patterns"]}
@@ -405,10 +409,12 @@ def rec(inp, n, k_read, g_read, allocs, outside):
               {"kernel": "g", "launches": 1, "grid": 1, "per_launch": pl(g_read)},
               {"kernel": "h", "launches": 1, "grid": 1, "per_launch": pl(5000.0)}]
     nsys = [{"kernel": x["kernel"], "grid": 1, "launches": x["launches"]} for x in shapes]
+    # host time = idle_outside_s x clean / profiled ROI (workload_check.host_time): profiled 2x the clean ROI
     return {"key": {"benchmark": "fakefp", "input_id": inp}, "problem": {"params": {"n": n}},
+            "outcome": {"roi_s": 1.0, "profiled_roi_s": 2.0},
             "implementation": {"work": {"shapes": shapes},
                                "structure": {"alloc_calls": allocs, "free_calls": 0, "shapes": nsys,
-                                             "segments": {"outside_s": outside}}}}
+                                             "segments": {"outside_s": 9.9, "idle_outside_s": 2 * outside}}}}
 # a: footprints exact; b: k reads 10 % more (FAIL), allocs wrong (FAIL); host 1 us per element, b within 10 %
 r1 = [rec("a", 1000, 2 * 16000, 8000, 2, 1e-3), rec("b", 2000, 2 * 32000 * 1.1, 16000, 3, 2.2e-3),
       rec("c", 4000, 2 * 64000, 32000, 2, 4e-3)]
@@ -424,7 +430,7 @@ if st[("a", "h", None)]["checks"]["footprint_reads"]["status"] != "INFO": bad.ap
 roi = {(r["input_id"], q): c["status"] for r in report if r["kernel"] == "(ROI)" and "checks" in r
        for q, c in r["checks"].items()}
 if roi.get(("a", "alloc_calls")) != "PASS" or roi.get(("b", "alloc_calls")) != "FAIL": bad.append(f"allocs {roi}")
-h = st[(None, "(HOST)", "outside_s")]
+h = st[(None, "(HOST)", "host_s")]
 if h["status"] != "PASS" or abs(h["constants"]["elems"] - 1e-6) > 1e-7: bad.append(f"host fit {h}")
 # host beyond the spread: one input 2x slower
 r2 = [rec("a", 1000, 2 * 16000, 8000, 2, 1e-3), rec("b", 2000, 2 * 32000, 16000, 2, 4e-3),
@@ -433,6 +439,419 @@ report2, ok2 = C.check(r2, 1e-3, 0.02)
 h2 = [r for r in report2 if r["kernel"] == "(HOST)"][0]
 if h2["status"] != "FAIL" or ok2: bad.append(f"host spread not FAIL {h2}")
 print("ALLOK" if not bad else "\n".join(bad))
+PY
+
+echo "=== 6: platform files and cost curves"
+pycheck "6a: newest_file orders by the date stamp (not as text), skips .rN repeats, empty and unparsable files with a message" <<'PY'
+import io, os, sys, time
+sys.path.insert(0, os.environ["TOOLS"]); TMP = os.environ["TMP"]
+import trace_lib as T
+d = f"{TMP}/plat"; os.makedirs(d)
+def w(name, text, age=0):
+    p = f"{d}/{name}"; open(p, "w").write(text); t = time.time() - age; os.utime(p, (t, t))
+w("peaks-20261103.json", '{"a": 1}', 30); w("peaks-20261103.r1.json", '{"a": 1}', 20); w("peaks-20261103.r2.json", '{"a": 2}', 10)
+w("copy_alloc-20261110.json", '{"x": 1}', 40); w("copy_alloc-20261110b.json", '{"x": 2}', 50)
+w("sweep-20261110.jsonl", '{"r": 1}\n', 60); w("sweep-20261113.jsonl", "", 0); w("sweep-20261112T090000Z.jsonl", '{"r": 1}\n{"r": oops\n', 5)
+bad = []
+log = io.StringIO()
+got = lambda pat, **k: os.path.basename(T.newest_file(f"{d}/{pat}", log=log, **k) or "None")
+if got("peaks-*.json") != "peaks-20261103.json": bad.append(f"peaks {got('peaks-*.json')}")
+if got("copy_alloc-*.json") != "copy_alloc-20261110b.json": bad.append("letter after the date not newer")
+if got("sweep-*.jsonl") != "sweep-20261110.jsonl": bad.append("an empty / unparsable newer file hid the valid one")
+msg = log.getvalue()
+if "sweep-20261113.jsonl: empty file" not in msg or "sweep-20261112T090000Z.jsonl: unreadable" not in msg: bad.append(f"messages {msg!r}")
+w("l2_curves-20261110.json", '{"c": 1}', 70); w("l2_curves-rerun-20261101.json", '{"c": 0}', 0)   # as text the older sorts last
+if got("l2_curves-*.json") != "l2_curves-20261110.json": bad.append(f"text order: {got('l2_curves-*.json')}")
+if got("none-*.json") != "None": bad.append("no match must give None")
+if got("sweep-*.jsonl", valid=lambda p: "rejected") != "None" or "rejected" not in log.getvalue(): bad.append("valid() not applied")
+print("ALLOK" if not bad else "\n".join(bad))
+PY
+pycheck "6b: cost curves: no flat extrapolation below a first point > 4 KiB, linear beyond the last (tagged), chains fall through" <<'PY'
+import math, os, sys
+from collections import Counter
+sys.path.insert(0, os.environ["TOOLS"])
+import roi_model as RM
+bad = []
+big = RM.curve([{"bytes": 1 << 20, "median_s": 1e-3}, {"bytes": 1 << 24, "median_s": 8e-3}], "big")
+small = RM.curve([{"bytes": 4096, "median_s": 2e-5}, {"bytes": 1 << 20, "median_s": 1e-4}], "small")
+if RM.at(big, 4) is not None: bad.append("a 4-byte copy priced on a curve that starts at 1 MiB")
+if RM.at(small, 4) != 2e-5: bad.append("flat below a 4 KiB first point")
+if abs(RM.at(big, 1 << 22) - 1e-3 * math.sqrt(8)) > 1e-12: bad.append(f"log-log {RM.at(big, 1 << 22)}")
+if abs(RM.at(big, 1 << 25) - 16e-3) > 1e-12: bad.append("linear beyond the last point")
+log = Counter()
+if RM.price([None, big, small], 4, log) != 2e-5 or log != Counter({"small": 1}): bad.append(f"chain {log}")
+if abs(RM.price([big], 1 << 25, log, n=2) - 32e-3) > 1e-12 or log["big (extrapolated beyond 16777216 B)"] != 2:
+    bad.append(f"extrapolation tag {log}")
+try:
+    RM.price([big], 4, Counter()); bad.append("uncovered size accepted")
+except ValueError:
+    pass
+print("ALLOK" if not bad else "\n".join(bad))
+PY
+pycheck "6c: sweep files: partial / failed-check / empty files skipped; first_call schema 1 = calloc'd (untouched) destinations; d2h_dest d2h[0] / d2h[1]" <<'PY'
+import io, json, os, sys
+sys.path.insert(0, os.environ["TOOLS"]); TMP = os.environ["TMP"]
+import roi_model as RM
+RM.PLATFORM = d = f"{TMP}/plat2"; os.makedirs(d)
+def fc(b, mode, d2h0, schema=2, check=None):
+    r = {"schema": f"hpcperf-model-first-call-{schema}", "bytes": b, "malloc": [1e-4, 1e-6], "h2d": [2e-5, 1e-5],
+         "launch_sync": [3e-5, 1e-5], "d2h": [d2h0, d2h0 / 2], "free": [5e-6, 2e-6],
+         "check": check if check is not None else (5 if schema == 1 else 1)}
+    if schema == 2: r["mode"] = mode
+    return r
+def w(name, rows): open(f"{d}/{name}", "w").write("".join(json.dumps(r) + "\n" for r in rows))
+w("first_call-20261110.jsonl", [fc(b, None, 1e-3, 1) for b in (4096, 1 << 20) for _ in range(2)])
+w("first_call-20261124T000000Z.jsonl", [fc(4096, "written", 1e-4), fc(4096, "written", 1e-4), fc(1 << 20, "written", 1e-4)])
+bad = []
+log = io.StringIO()
+out = RM.first_call_curves(log)
+if out["_source"] != "first_call-20261110.jsonl": bad.append(f"partial newer file used: {out['_source']}")
+if "partial sweep" not in log.getvalue(): bad.append(f"no partial message: {log.getvalue()!r}")
+if "d2h_written" in out or "calloc" not in out["d2h_untouched"][0]["source"]: bad.append(f"schema 1 dest {list(out)}")
+w("first_call-20261125T000000Z.jsonl", [fc(b, m, 2e-3 if m == "untouched" else 5e-4, check=0 if (b, m) == (4096, "written") and i == 0 else 1)
+                                       for b in (4096, 1 << 20) for m in ("written", "untouched") for i in range(2)])
+log = io.StringIO()
+out = RM.first_call_curves(log)
+if out["_source"] != "first_call-20261125T000000Z.jsonl" or "1 record(s) failed their own check" not in log.getvalue():
+    bad.append(f"schema 2 {out['_source']} {log.getvalue()!r}")
+if abs(RM.at(out["d2h_written"][0], 1 << 20) - 5e-4) > 1e-15 or abs(RM.at(out["d2h_untouched"][1], 1 << 20) - 1e-3) > 1e-15:
+    bad.append(f"d2h by mode {out['d2h_written'][0]} {out['d2h_untouched'][1]}")
+dd = lambda b, m, x: {"schema": "hpcperf-model-d2h-dest-1", "bytes": b, "mode": m, "h2d": 1e-5, "d2h": [x, x / 4], "check": 1}
+w("d2h_dest-20261112.jsonl", [dd(b, m, 1e-4) for b in (4, 1 << 20) for m in ("written", "uploaded", "untouched")])
+open(f"{d}/d2h_dest-20261113.jsonl", "w").close()
+log = io.StringIO()
+cv = RM.d2h_dest_curves(log)
+if not cv or "d2h_dest-20261112.jsonl" not in cv[0]["source"] or abs(RM.at(cv[1], 4) - 2.5e-5) > 1e-18: bad.append(f"d2h_dest {cv}")
+if "d2h_dest-20261113.jsonl: empty file" not in log.getvalue(): bad.append(f"empty file not reported {log.getvalue()!r}")
+print("ALLOK" if not bad else "\n".join(bad))
+PY
+
+echo "=== 7: ROI model terms (roi_model.py)"
+cat > "$TMP/fakeroi_lib.py" <<'PY'
+"""Synthetic platform pieces for the roi_model tests: linear curves t = k ns per byte from 1 B."""
+import roi_model as RM
+def lin(name, ns_per_B):
+    return RM.curve([{"bytes": 1, "median_s": ns_per_B * 1e-9}, {"bytes": 1 << 30, "median_s": ns_per_B * 1e-9 * (1 << 30)}], name)
+def const(name, s):
+    return RM.curve([{"bytes": 1, "median_s": s}, {"bytes": 1 << 30, "median_s": s}], name)
+PK = {"t0_grid": [(1, 1e-6), (148, 1.2e-6), (1184, 1.5e-6)], "launch_host_s": 2e-6}
+PY
+pycheck "7a: set-up: the first cudaMalloc / cudaFree at the first-call cost, the rest at the live cost by array size; FREES; sync kinds" <<'PY'
+import os, sys, types
+from collections import Counter
+sys.path.insert(0, os.environ["TOOLS"]); sys.path.insert(0, os.environ["TMP"])
+import roi_model as RM
+from fakeroi_lib import const, PK
+bad = []
+pf = {"chains": {"malloc_first": [const("mf", 150e-6)], "malloc_later": [const("ml", 1e-6)],
+                 "free_first": [const("ff", 7e-6)], "free_later": [const("fl", 2e-6)]}, "first_launch_s": 0.0}
+m = types.ModuleType("fakesetup")
+m.KERNELS = {}
+m.ARRAYS = {"img": lambda p: 1 << 20, "part": lambda p: 4096}
+m.ALLOCS = {"img": lambda p: 1, "part": lambda p: p["it"]}
+m.FREES = {"part": lambda p: p["it"]}
+def rec(it, frees, ctx=1):
+    st = {"launches": 0, "sync_calls": 3, "alloc_calls": 1 + it, "free_calls": frees, "copies": {}, "memset": {"count": 0}}
+    if ctx is not None: st["ctx_sync_calls"] = ctx
+    return {"implementation": {"structure": st}}
+flags, log = [], Counter()
+f = RM.fixed_parts(rec(600, 600), m, {"it": 600}, pf, PK, log, flags)
+# histogram-like: 601 allocations, 600 frees -> 150 + 600 x 1 + 7 + 599 x 2 us (not 600 x the first-call free)
+if abs(f["setup"] - (150 + 600 + 7 + 599 * 2) * 1e-6) > 1e-12 or flags: bad.append(f"setup {f['setup']} {flags}")
+if log != Counter({"mf": 1, "ml": 600, "ff": 1, "fl": 599}): bad.append(f"log {log}")
+if abs(f["sync"] - (RM.SYNC_MARKER_S + 2 * RM.SYNC_LOOP_S)) > 1e-15: bad.append(f"sync kinds {f['sync']}")
+del m.FREES
+flags = []
+RM.fixed_parts(rec(2, 2), m, {"it": 2}, pf, PK, Counter(), flags)
+if not any("no FREES" in x for x in flags): bad.append(f"no FREES flag {flags}")
+flags = []
+f = RM.fixed_parts(rec(2, 0, ctx=None), m, {"it": 5}, pf, PK, Counter(), flags)
+if not any("ALLOCS gives 6 allocations, the trace 3" in x for x in flags): bad.append(f"ALLOCS mismatch {flags}")
+if not any("ctx_sync_calls" in x for x in flags) or abs(f["sync"] - 3 * RM.SYNC_LOOP_S) > 1e-15: bad.append("no marker split")
+m.ARRAYS["part"] = lambda p: p["missing"]
+try:
+    RM.fixed_parts(rec(2, 2), m, {"it": 2}, pf, PK, Counter(), [])
+    bad.append("a raising ARRAYS formula was swallowed")
+except RM.FormulaError as exc:
+    if "KeyError" not in str(exc): bad.append(str(exc))
+print("ALLOK" if not bad else "\n".join(bad))
+PY
+pycheck "7b: uploads in issue order: the first two issued copies take the first / second-call cost; without the order a flagged approximation" <<'PY'
+import os, sys
+from collections import Counter
+sys.path.insert(0, os.environ["TOOLS"]); sys.path.insert(0, os.environ["TMP"])
+import roi_model as RM
+from fakeroi_lib import lin
+bad = []
+pf = {"chains": {"h2d_first": [lin("F", 1)], "h2d_second": [lin("S", 2)], "h2d_later": [lin("L", 0.5)]}}
+c = {"count": 8, "bytes": 6 * 1000 + 8_000_000 + 16_000_000, "sizes": {"1000": 6, "8000000": 1, "16000000": 1},
+     "first_sizes": [8_000_000, 1000, 16_000_000, 1000, 1000]}
+flags = []
+t = RM.h2d_time(pf, c, Counter(), flags)
+want = (8e6 * 1 + 1000 * 2 + 16e6 * 0.5 + 5 * 1000 * 0.5) * 1e-9          # cg class-a: colidx (8 MB) is issued first
+if abs(t - want) > 1e-12 or flags: bad.append(f"ordered {t} != {want} {flags}")
+del c["first_sizes"]
+flags = []
+t = RM.h2d_time(pf, c, Counter(), flags)
+want = (1000 * 1 + 1000 * 2 + (8e6 + 16e6 + 4 * 1000) * 0.5) * 1e-9
+if abs(t - want) > 1e-12 or not any("no issue order" in x for x in flags): bad.append(f"fallback {t} {flags}")
+flags = []
+RM.h2d_time(pf, {"count": 4, "bytes": 4000}, Counter(), flags)
+if not any("mean size" in x for x in flags): bad.append(f"no sizes {flags}")
+print("ALLOK" if not bad else "\n".join(bad))
+PY
+pycheck "7c: copy-backs: first-touch vs touched pages x first copy-back of the process vs later, by issue order; fallbacks flagged" <<'PY'
+import os, sys, types
+from collections import Counter
+sys.path.insert(0, os.environ["TOOLS"]); sys.path.insert(0, os.environ["TMP"])
+import roi_model as RM
+from fakeroi_lib import lin
+bad = []
+pf = {"chains": {"d2h_ft_first": [lin("FT1", 4)], "d2h_ft_later": [lin("FT2", 3)],
+                 "d2h_t_first": [lin("T1", 2)], "d2h_t_later": [lin("T2", 1)]}}
+m = types.ModuleType("faked2h")
+m.ROI = {"copy_d2h_first_touch": lambda p: [3000]}
+c = {"count": 5, "bytes": 3000 + 4 * 500, "sizes": {"3000": 1, "500": 4}, "first_sizes": [500, 3000, 500, 500, 500]}
+flags = []
+t, det = RM.d2h_time(pf, c, m, {}, Counter(), flags)
+want = (500 * 2 + 3000 * 3 + 3 * 500 * 1) * 1e-9          # the first copy-back goes to touched pages
+if abs(t - want) > 1e-12 or det != {"first_touch_sizes": [3000], "first_copy_back": "touched"} or flags:
+    bad.append(f"touched first {t} {det} {flags}")
+c["first_sizes"] = [3000, 500]
+t, det = RM.d2h_time(pf, c, m, {}, Counter(), [])
+if abs(t - (3000 * 4 + 4 * 500) * 1e-9) > 1e-12 or det["first_copy_back"] != "first_touch": bad.append(f"ft first {t}")
+del c["first_sizes"]
+flags = []
+t, _ = RM.d2h_time(pf, c, m, {}, Counter(), flags)
+if abs(t - (3000 * 4 + 4 * 500) * 1e-9) > 1e-12 or not any("no issue order" in x for x in flags): bad.append("no order")
+flags = []
+RM.d2h_time(pf, {"count": 5, "bytes": 5000}, m, {}, Counter(), flags)
+if not any("no per-copy sizes" in x for x in flags): bad.append(f"no sizes {flags}")
+m.ROI = {"copy_d2h_first_touch": lambda p: [7777]}
+flags = []
+RM.d2h_time(pf, dict(c, first_sizes=[500]), m, {}, Counter(), flags)
+if not any("not among the trace" in x for x in flags): bad.append(f"unknown first-touch size {flags}")
+m.ROI = {"copy_d2h_first_touch": lambda p: [p["nope"]]}
+try:
+    RM.d2h_time(pf, c, m, {}, Counter(), []); bad.append("raising first-touch formula swallowed")
+except RM.FormulaError:
+    pass
+print("ALLOK" if not bad else "\n".join(bad))
+PY
+pycheck "7d: host time = idle host (no device activity, no CUDA call) x clean / profiled ROI, never clamped; HOST / footprint formula errors and shapes without counters make the input unpredictable / incomplete; removed benchmarks skipped" <<'PY'
+import io, os, sys, types
+sys.path.insert(0, os.environ["TOOLS"]); sys.path.insert(0, os.environ["TMP"])
+import roi_model as RM, workload_check as WC, workloads
+from fakeroi_lib import PK
+bad = []
+h, why = WC.host_time({"implementation": {"structure": {"segments": {"outside_s": 5.0, "idle_outside_s": 0.2}}},
+                       "outcome": {"roi_s": 1.0, "profiled_roi_s": 2.0}})
+if abs(h - 0.1) > 1e-15 or why: bad.append(f"host_time {h} {why}")
+h, why = WC.host_time({"implementation": {"structure": {"segments": {"outside_s": 5.0}}}, "outcome": {"roi_s": 1.0, "profiled_roi_s": 2.0}})
+if h is not None or "idle_outside_s" not in why: bad.append(f"missing idle {h} {why}")
+m = types.ModuleType("workloads.fakeroi")
+m.ARRAYS = {"x": lambda p: 8 * p["n"]}
+m.KERNELS = {"k": {"launches": lambda p: 2, "blocks": lambda p: 2 * 148, "reads": ["x"]}}
+m.HOST = {"elems": lambda p: p["n"] if p["n"] < 300 else 1 / 0}
+sys.modules["workloads.fakeroi"] = m
+workloads.load = lambda b: m if b == "fakeroi" else None
+PEAKS = {k: {"value": v} for k, v in {"fp32_flops": 7e13, "fp64_flops": 3e13, "fp16_flops": 7e13, "mufu_rsqrt": 4e12,
+         "l1_read_bw": 3e13, "l2_read_bw": 2e13, "dram_read_bw": 7e12, "dram_write_bw": 6e12,
+         "atomic_global_distinct": 1e12, "launch_host_cost": 2.0, "kernel_cost_grid1": 0.9, "kernel_cost_grid148": 1.1,
+         "kernel_cost_grid1184": 1.5, "h2d_pageable_bw": 1.3e10, "d2h_pageable_bw": 1.3e10}.items()}
+def rec(bench, inp, n, drop=False):
+    shapes = [{"kernel": "k", "launches": 2, "grid": 148, "nsys_time_s": 2 * 1e-5 * n,
+               "per_launch": {"inst": 1e6 * n, "dram_read_B": 8.0 * n, "dram_write_B": 0.0}}]
+    if drop:
+        shapes.append({"kernel": "k", "launches": 3, "grid": 1, "per_launch": None})
+    return {"key": {"benchmark": bench, "input_id": inp}, "problem": {"params": {"n": n}}, "missing": [],
+            "implementation": {"work": {"shapes": shapes},
+                               "structure": {"launches": 2, "sync_calls": 1, "ctx_sync_calls": 1, "copies": {},
+                                             "alloc_calls": 0, "free_calls": 0, "memset": {"count": 0},
+                                             "segments": {"idle_outside_s": 1e-4 * n}}},
+            "platform": {"peaks": PEAKS, "peaks_device": {"sms": 148, "sm_clock_khz": 1965000}},
+            "outcome": {"roi_s": 1e-3 * n, "profiled_roi_s": 1e-3 * n}, "provenance": {}}
+pf = {"curves": {"reread_clean": [[1, 0.0], [1e12, 0.0]]}, "chains": {}, "first_launch_s": 0.0}
+log = io.StringIO()
+items = RM.prepare([rec("fakeroi", "a", 100), rec("fakeroi", "b", 200, drop=True), rec("fakeroi", "c", 400),
+                    rec("gone_bench", "x", 1)], pf, log)
+by = {it["rec"]["key"]["input_id"]: it for it in items}
+if set(by) != {"a", "b", "c"} or "skipping 1 record(s) of gone_bench" not in log.getvalue(): bad.append(f"retired {log.getvalue()!r}")
+oa = RM.predict(by["a"], [by["b"], by["c"]])
+if "why" in oa or abs(oa["parts"]["host"] - 0.01) > 1e-12: bad.append(f"a: host from b's constant {oa}")
+oc = RM.predict(by["c"], [by["a"], by["b"]])
+if not oc.get("why", "").startswith("registry formula failed: HOST: ZeroDivisionError"): bad.append(f"c: {oc}")
+if by["b"]["dropped"] != {"k": 3}: bad.append(f"dropped shapes {by['b']['dropped']}")
+oh = RM.predict(by["a"], [by["b"], by["c"]], host_s=None)
+if oh["R2"] is not None: bad.append("R2 with an unknown host time")
+m.HOST = {"elems": lambda p: p["n"]}
+m.KERNELS["k"]["reads"] = {"x": lambda p: 8 * p["n"] if p["n"] < 300 else [][1]}
+items = RM.prepare([rec("fakeroi", "a", 100), rec("fakeroi", "c", 400)], pf, io.StringIO())
+if not any("k footprint: IndexError" in e for e in items[1]["errors"]) or items[0]["errors"]: bad.append(f"footprint {items[1]['errors']}")
+print("ALLOK" if not bad else "\n".join(bad))
+PY
+
+echo "=== 8: workload_check robustness"
+pycheck "8a: a raising formula is a FAIL row with its message and the check goes on; FREES count; first-touch and HOST skips are INFO rows; removed benchmarks skipped" <<'PY'
+import contextlib, io, os, sys, types
+sys.path.insert(0, os.environ["TOOLS"])
+import workloads, workload_check as C
+m = types.ModuleType("workloads.fakewc")
+def guarded(v):
+    def f(p):
+        assert p["n"] < 300, "outside the derivation"
+        return v
+    return f
+m.ARRAYS = {"x": lambda p: 8}
+m.ALLOCS = ["x"]
+m.FREES = ["x"]
+m.HOST = {"one": lambda p: 1}
+m.KERNELS = {"k": {"launches": lambda p: 1, "blocks": lambda p: 1, "units": guarded(1)},
+             "never": {"launches": guarded(0), "blocks": lambda p: 0}}
+m.ROI = {"sync_calls": guarded(1), "free_calls": lambda p: 2, "copy_d2h_first_touch": lambda p: [8]}
+sys.modules["workloads.fakewc"] = m
+workloads.load = lambda b: m if b == "fakewc" else None
+def rec(bench, inp, n):
+    return {"key": {"benchmark": bench, "input_id": inp}, "problem": {"params": {"n": n}},
+            "implementation": {"work": {"shapes": [{"kernel": "k", "launches": 1, "grid": 1, "per_launch": {"inst": 5}}]},
+                               "structure": {"sync_calls": 1, "alloc_calls": 1, "free_calls": 1,
+                                             "copies": {"d2h": {"count": 1, "bytes": 8}},
+                                             "shapes": [{"kernel": "k", "grid": 1, "launches": 1}],
+                                             "segments": {"outside_s": 1e-3}}}}
+err = io.StringIO()
+with contextlib.redirect_stderr(err):
+    report, ok = C.check([rec("fakewc", "a", 100), rec("fakewc", "b", 400), rec("gone_bench", "z", 1)], 1e-3, 0.02)
+bad = []
+rows = lambda inp, kern: [r for r in report if r.get("input_id") == inp and r["kernel"] == kern]
+if ok: bad.append("ok despite failures")
+nb = rows("b", "never")
+if not nb or nb[0]["status"] != "FAIL" or "outside the derivation" not in nb[0]["why"]: bad.append(f"launches formula {nb}")
+kb = rows("b", "k")
+if not kb or kb[0]["checks"].get("units", {}).get("status") != "FAIL": bad.append(f"units formula {kb}")
+if rows("a", "k")[0]["status"] != "PASS": bad.append("input a affected by b's failure")
+roi_b = [r for r in rows("b", "(ROI)") if "sync_calls" in (r.get("checks") or {})]
+if not roi_b or roi_b[0]["status"] != "FAIL" or "AssertionError" not in roi_b[0]["checks"]["sync_calls"]["why"]: bad.append(f"ROI formula {roi_b}")
+fr = [r for r in rows("a", "(ROI)") if str(r.get("why", "")).startswith("FREES")]
+if not fr or fr[0]["status"] != "FAIL": bad.append(f"FREES vs ROI free_calls {fr}")
+ft = [r for r in rows("a", "(ROI)") if "copy_d2h_first_touch not checked" in str(r.get("why", ""))]
+if not ft or ft[0]["status"] != "INFO": bad.append("first-touch skip not reported")
+hs = [r for r in rows("a", "(HOST)")]
+if not hs or hs[0]["status"] != "INFO" or "idle_outside_s" not in hs[0]["why"]: bad.append(f"HOST skip {hs}")
+if any(r.get("benchmark") == "gone_bench" for r in report) or "gone_bench: no longer" not in err.getvalue():
+    bad.append("removed benchmark not skipped")
+print("ALLOK" if not bad else "\n".join(bad))
+PY
+
+echo "=== 9: roi_breakdown"
+pycheck "9a: measured parts partition the profiled window (kernel > copy > the CUDA call > host); an empty window is an error" <<'PY'
+import os, sys
+sys.path.insert(0, os.environ["TOOLS"]); TMP = os.environ["TMP"]
+import roi_breakdown as RB
+bad = []
+# anchor [900,1000]: kernels 30, copy activity 15 + idle inside cuMemcpyAsync 20, sync 10, host [965,990] 25
+parts, window = RB.measured_parts(f"{TMP}/anchor")
+want = {"kernels": 30, "copies": 35, "setup": 0, "sync": 10, "memset": 0, "other": 0, "host": 25}
+if any(abs(parts[k] - v * 1e-9) > 1e-18 for k, v in want.items()) or abs(window - 100e-9) > 1e-18:
+    bad.append(f"{parts} {window}")
+if abs(sum(parts.values()) - window) > 1e-18: bad.append("parts do not add up to the window")
+class Empty:
+    def __init__(self, d): pass
+    def windows(self): return {}, "roi_markers"
+RB.T.Run = Empty
+try:
+    RB.measured_parts("x"); bad.append("empty window accepted")
+except ValueError as exc:
+    if "empty ROI window" not in str(exc): bad.append(str(exc))
+print("ALLOK" if not bad else "\n".join(bad))
+PY
+
+pycheck "9b: one host-time definition: roi_breakdown's host part = segments.idle_outside_s, also for a call issued inside an excluded range that returns inside the window" <<'PY'
+import json, os, sqlite3, sys
+sys.path.insert(0, os.environ["TOOLS"]); TMP = os.environ["TMP"]
+import roi_breakdown as RB, segments as SG, trace_lib as T
+bad = []
+P = 100 << 24
+d = f"{TMP}/straddle"
+os.makedirs(f"{d}/prof")
+open(f"{d}/run_meta.txt", "w").write("level=1\napp=fake\ncase=c\nrun_id=straddle\nstatus=ok\n")
+db = sqlite3.connect(f"{d}/prof/trace.sqlite")
+db.execute("create table StringIds (id integer primary key, value text)")
+db.executemany("insert into StringIds values (?, ?)", [(1, "k()"), (2, "cudaMemcpy"), (3, "hpcperf:exclude")])
+db.execute("create table CUPTI_ACTIVITY_KIND_KERNEL (start int, end int, globalPid int, demangledName int, gridX int, "
+           "gridY int, gridZ int, blockX int, blockY int, blockZ int, registersPerThread int, staticSharedMemory int, "
+           "dynamicSharedMemory int, streamId int)")
+db.execute("insert into CUPTI_ACTIVITY_KIND_KERNEL values (10, 20, ?, 1, 1,1,1, 32,1,1, 16, 0, 0, 7)", (P,))
+db.execute("create table CUPTI_ACTIVITY_KIND_RUNTIME (start int, end int, globalTid int, nameId int)")
+db.execute("insert into CUPTI_ACTIVITY_KIND_RUNTIME values (50, 70, ?, 2)", (P + 1,))
+db.execute("create table NVTX_EVENTS (start int, end int, globalTid int, eventType int, text text, textId int)")
+db.executemany("insert into NVTX_EVENTS values (?, ?, ?, 59, ?, ?)", [(0, 100, P + 1, "hpcperf:roi", None), (40, 60, P + 1, None, 3)])
+db.commit()
+# window [0,40] + [60,100]; kernel [10,20]; the copy call [50,70] covers [60,70] of the window: idle 10 + 20 + 30
+parts, window = RB.measured_parts(d)
+sg = SG.segments(T.Run(d))
+if abs(parts["host"] - 60e-9) > 1e-18 or abs(sg["idle_outside_s"] - 60e-9) > 1e-18:
+    bad.append(f"host {parts['host']} idle_outside {sg['idle_outside_s']}")
+pa, _ = RB.measured_parts(f"{TMP}/anchor")
+if abs(pa["host"] - SG.segments(T.Run(f"{TMP}/anchor"))["idle_outside_s"]) > 1e-18: bad.append("anchor differs")
+print("ALLOK" if not bad else "\n".join(bad))
+PY
+
+echo "=== 10: microbenchmark sweeps (fake nvcc, no GPU)"
+mkdir -p "$TMP/fakebin"
+cat > "$TMP/fakebin/nvcc" <<'SH'
+#!/bin/bash
+while [ $# -gt 0 ]; do [ "$1" = -o ] && out="$2"; shift; done
+cat > "$out" <<'BIN'
+#!/bin/bash
+[ -n "${FAKE_FAIL_SIZE:-}" ] && [ "$1" = "$FAKE_FAIL_SIZE" ] && exit 1
+echo "{\"schema\": \"fake\", \"bytes\": $1, \"mode\": \"$2\"}"
+BIN
+chmod +x "$out"
+SH
+chmod +x "$TMP/fakebin/nvcc"
+MB="$TOOLS/microbench"
+M1="$TMP/mod1"
+rc=0; NVCC="$TMP/fakebin/nvcc" HPCPERF_MODELING_DIR="$M1" bash "$MB/d2h_dest_sweep.sh" 2 >/dev/null 2>&1 || rc=$?
+f=( "$M1"/platform/d2h_dest-*.jsonl )
+if [ "$rc" = 0 ] && [ -f "${f[0]}" ] && [ "$(wc -l < "${f[0]}")" = 126 ] && [ ! -e "$M1/.gpu.lock" ] \
+   && ! ls "$M1"/platform/*.partial >/dev/null 2>&1; then
+    ok "10a: d2h_dest_sweep.sh: sizes from 4 B, a new complete file per run (2 x 9 sizes x 7 modes), lock released"
+else
+    bad "10a: rc=$rc files=$(ls "$M1"/platform 2>&1 | tr '\n' ' ')"
+fi
+M2="$TMP/mod2"
+rc=0; FAKE_FAIL_SIZE=1048576 NVCC="$TMP/fakebin/nvcc" HPCPERF_MODELING_DIR="$M2" bash "$MB/d2h_dest_sweep.sh" 1 >/dev/null 2>&1 || rc=$?
+if [ "$rc" = 1 ] && ls "$M2"/platform/d2h_dest-*.jsonl.partial >/dev/null 2>&1 && ! ls "$M2"/platform/d2h_dest-*.jsonl >/dev/null 2>&1 \
+   && [ ! -e "$M2/.gpu.lock" ]; then
+    ok "10b: a failing process leaves only OUT.partial (never a .jsonl roi_model.py reads), exit 1, lock released"
+else
+    bad "10b: rc=$rc files=$(ls "$M2"/platform 2>&1 | tr '\n' ' ')"
+fi
+M3="$TMP/mod3"; mkdir -p "$M3/.gpu.lock"
+rc=0; NVCC="$TMP/fakebin/nvcc" HPCPERF_MODELING_DIR="$M3" bash "$MB/d2h_dest_sweep.sh" 1 >/dev/null 2>&1 || rc=$?
+rc2=0; NVCC="$TMP/fakebin/nvcc" HPCPERF_MODELING_DIR="$M3" bash "$MB/run.sh" sync_cost >/dev/null 2>&1 || rc2=$?
+if [ "$rc" = 3 ] && [ "$rc2" = 3 ] && [ -d "$M3/.gpu.lock" ] && ! ls "$M3"/platform/d2h_dest-* >/dev/null 2>&1; then
+    ok "10c: a held GPU lock refuses the sweep and run.sh (exit 3) and is left in place"
+else
+    bad "10c: rc=$rc rc2=$rc2"
+fi
+M4="$TMP/mod4"
+rc=0; FIRST_CALL_REPS=1 NVCC="$TMP/fakebin/nvcc" HPCPERF_MODELING_DIR="$M4" bash "$MB/run.sh" first_call >/dev/null 2>&1 || rc=$?
+f=( "$M4"/platform/first_call-*.jsonl )
+if [ "$rc" = 0 ] && [ -f "${f[0]}" ] && [ "$(wc -l < "${f[0]}")" = 20 ] && /usr/bin/grep -q '"bytes": 4, "mode": "untouched"' "${f[0]}" \
+   && [ ! -e "$M4/.gpu.lock" ]; then
+    ok "10d: run.sh first_call: fresh-process sweep 4 B .. 256 MiB x written / untouched into a new file"
+else
+    bad "10d: rc=$rc files=$(ls "$M4"/platform 2>&1 | tr '\n' ' ')"
+fi
+
+echo "=== 11: registry bookkeeping"
+pycheck "11a: problem.py SPEC names every registry module" <<'PY'
+import os, sys
+sys.path.insert(0, os.environ["TOOLS"])
+import problem as P
+mods = {f[:-3] for f in os.listdir(os.path.join(os.environ["TOOLS"], "workloads")) if f.endswith(".py") and f != "__init__.py"}
+print("ALLOK" if mods == set(P.SPEC) else f"missing {sorted(mods - set(P.SPEC))} extra {sorted(set(P.SPEC) - mods)}")
 PY
 
 echo

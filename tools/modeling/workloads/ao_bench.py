@@ -49,6 +49,7 @@ def store_sectors():
 # device buffers (bytes), ao.cu:366-369; both cudaMalloc'd (and cudaFree'd) once per render
 ARRAYS = {"img": lambda p: 3 * WIDTH * HEIGHT, "spheres": lambda p: 48}
 ALLOCS = {"img": lambda p: it(p), "spheres": lambda p: it(p)}
+FREES = {"img": lambda p: it(p), "spheres": lambda p: it(p)}   # per render cudaFree of both (ao.cu:386-387)
 
 STORE_SECTORS = store_sectors()                      # 2048 warps x 3 stores x 4 sectors
 LOAD_SECTORS = 12 * (WIDTH * HEIGHT // 32)          # 12 warp-uniform sphere loads per warp

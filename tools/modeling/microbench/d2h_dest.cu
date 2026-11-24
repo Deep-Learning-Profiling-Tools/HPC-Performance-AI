@@ -2,9 +2,10 @@
 // host destination buffer. The profiled Level 1 copy-backs split into two groups: ~3.4 GB/s (needleman_wunsch,
 // burgers, black_scholes, bezier_surface: a result buffer the host never wrote) and 12-14 GB/s (daxpy, lud,
 // bitonic_sort: the buffer the input was uploaded from; and the second copy into a buffer already copied into,
-// bilateral_filter, channel_shuffle). first_call.cu and copy_alloc.cu measured only the first group by accident:
-// their "written" destination is `malloc(b); memset(p, 0, b)`, which GCC -O2 folds into calloc, whose large
-// blocks are lazily zero-filled pages that the copy itself has to fault in.
+// bilateral_filter, channel_shuffle). Until 2026-11-24 first_call.cu and copy_alloc.cu measured only the first
+// group by accident: their "written" destination was `malloc(b); memset(p, 0, b)`, which GCC -O2 folds into calloc,
+// whose large blocks are lazily zero-filled pages that the copy itself has to fault in (both now write a non-zero
+// byte, and first_call.cu measures the untouched case on purpose with mode untouched).
 // One configuration per fresh process (a Level 1 ROI runs right after its process created the context):
 //
 //     CUDA_MODULE_LOADING=EAGER d2h_dest <bytes> <mode>      one JSON line (hpcperf-model-d2h-dest-1)
@@ -19,7 +20,8 @@
 //   calloc         a separate buffer from calloc (lazily zero-filled, untouched)
 //   untouched      a separate buffer, malloc'd and never written (first touch inside the copy)
 //   read_by_host   a separate buffer, written by the host (non-zero) and read back just before the copy
-// Without arguments: 1 MiB, mode written.
+// Without arguments: 1 MiB, mode written. "check" is 1 when the sampled bytes copied back are right (exit code 0),
+// else 0 (exit code 1); readers drop records with check 0.
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -33,7 +35,7 @@ static double now() { timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.t
 // calloc (whether it did is visible in the binary: `nm -D d2h_dest | grep calloc` and the measured time)
 __attribute__((noinline)) static char* alloc_zeroed(size_t b) {
   char* p = (char*)malloc(b);
-  memset(p, 0, b);
+  if (p) memset(p, 0, b);
   return p;
 }
 __global__ void touch(char* p, size_t n) {
@@ -50,7 +52,10 @@ int main(int argc, char** argv) {
     return 2;
   }
   const size_t far = 1ull << 30;
-  char* src = (char*)malloc(b); memset(src, 1, b);           // the input, generated before the ROI
+  if (b == 0) { fprintf(stderr, "usage: d2h_dest <bytes > 0> [mode]\n"); return 2; }
+  char* src = (char*)malloc(b);
+  if (!src) { fprintf(stderr, "malloc(%zu) failed\n", b); return 1; }
+  memset(src, 1, b);                                         // the input, generated before the ROI
   char* dst = nullptr;
   char* other = nullptr;
   if (mode == "uploaded" || mode == "uploaded_far") {
@@ -61,9 +66,14 @@ int main(int argc, char** argv) {
     dst = alloc_zeroed(b);
   } else {
     dst = (char*)malloc(b);
-    if (mode == "written" || mode == "read_by_host") memset(dst, 0x5a, b);
+    if (dst && (mode == "written" || mode == "read_by_host")) memset(dst, 0x5a, b);
   }
-  if (mode == "uploaded_far") { other = (char*)malloc(far); memset(other, 3, far); }
+  if (!dst) { fprintf(stderr, "allocation of %zu bytes failed\n", b); return 1; }
+  if (mode == "uploaded_far") {
+    other = (char*)malloc(far);
+    if (!other) { fprintf(stderr, "malloc(%zu) failed\n", far); return 1; }
+    memset(other, 3, far);
+  }
   CK(cudaFree(0));
 
   char* a; char* o = nullptr;
@@ -72,7 +82,7 @@ int main(int argc, char** argv) {
   double t0 = now(); CK(cudaMemcpy(a, src, b, cudaMemcpyHostToDevice)); double t1 = now();
   if (other) CK(cudaMemcpy(o, other, far, cudaMemcpyHostToDevice));
   unsigned g = (unsigned)((b + 255) / 256);
-  touch<<<g, 256>>>(a, b); CK(cudaDeviceSynchronize());
+  touch<<<g, 256>>>(a, b); CK(cudaGetLastError()); CK(cudaDeviceSynchronize());
   long host_sum = 0;
   if (mode == "read_by_host") for (size_t i = 0; i < b; i += 64) host_sum += dst[i];
   double t2 = now(); CK(cudaMemcpy(dst, a, b, cudaMemcpyDeviceToHost)); double t3 = now();

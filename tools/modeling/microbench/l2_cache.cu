@@ -13,6 +13,10 @@
 //    data (L2 full of clean lines) or after writing it (dirty lines); one configuration per process, run
 //    under the same ncu command: what an upload leaves in the L2 depends on what the L2 held before)
 // Prints one JSON object (hpcperf-model-l2-cache-1).
+// The pageable upload source is written with a non-zero byte (since 2026-11-24): `malloc + memset(0)` was folded by
+// GCC into calloc, so the uploads of the 2026-11-10 measurement (l2_state-20261110/, l2_curves-20261110.json) read
+// lazily zero-filled pages (the shared zero page), not a buffer the host wrote as a benchmark's input generation
+// does. The DRAM shares the cache model reads are to be measured again with this source.
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
@@ -59,7 +63,9 @@ static int state(size_t mib, const char* prefill) {
   cudaDeviceProp prop; CK(cudaGetDeviceProperties(&prop, 0));
   G = prop.multiProcessorCount * 8;
   CK(cudaMalloc(&d_out, 4));
-  char* host = (char*)malloc(b); memset(host, 0, b);
+  char* host = (char*)malloc(b);
+  if (!host) { fprintf(stderr, "malloc(%zu) failed\n", b); return 1; }
+  memset(host, 1, b);                      // non-zero: written pages, not a calloc (bytes 0x01: tiny floats)
   if (strcmp(prefill, "none")) {
     float4* scr; CK(cudaMalloc(&scr, sb)); CK(cudaMemset(scr, 0, sb)); CK(cudaDeviceSynchronize());
     if (!strcmp(prefill, "read")) rd<9><<<G, B>>>(scr, sb / 16, d_out); else wr<<<G, B>>>(scr, sb / 16);
@@ -86,7 +92,9 @@ int main(int argc, char** argv) {
   CK(cudaMalloc(&a, maxb)); CK(cudaMalloc(&x, maxb)); CK(cudaMalloc(&scr, flushb));
   CK(cudaMemset(a, 0, maxb)); CK(cudaMemset(x, 0, maxb)); CK(cudaMemset(scr, 0, flushb));
   char* pin; CK(cudaMallocHost(&pin, maxb)); memset(pin, 0, maxb);
-  char* pag = (char*)malloc(maxb); memset(pag, 0, maxb);
+  char* pag = (char*)malloc(maxb);
+  if (!pag) { fprintf(stderr, "malloc(%zu) failed\n", maxb); return 1; }
+  memset(pag, 1, maxb);                    // non-zero: written pages, not a calloc
   auto flush = [&] { rd<9><<<G, B>>>(scr, flushb / 16, d_out); CK(cudaDeviceSynchronize()); };
 
   printf("{\n  \"schema\": \"hpcperf-model-l2-cache-1\",\n  \"device\": \"%s\", \"l2_bytes\": %d, \"mode\": \"%s\",\n",

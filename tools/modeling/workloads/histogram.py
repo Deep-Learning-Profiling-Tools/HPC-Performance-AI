@@ -49,6 +49,7 @@ ARRAYS = {"pixels.uchar1": lambda p: 1 * pixels(p), "pixels.uchar4": lambda p: 4
 ALLOCS = {"pixels.uchar1": lambda p: 1, "pixels.uchar4": lambda p: 1, "pixels.float4": lambda p: 1,
           "hist.uchar1": lambda p: 1, "hist.uchar4": lambda p: 1, "hist.float4": lambda p: 1,
           "part_hist": lambda p: 2 * 3 * it(p)}                # smem :136 / gmem :125, once per call
+FREES = {"part_hist": lambda p: 2 * 3 * it(p)}                  # the partial histograms, smem :158 / gmem :147
 
 
 def image_B(p):

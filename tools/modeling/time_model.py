@@ -20,6 +20,12 @@ Levels (each adds to the one before):
       (time-weighted per kernel name): the error of carrying the attained efficiency to a new size
 eps = predicted (F3) / measured, per kernel shape; F0-F4 use eps = 1. Peaks are the attainable values of
 microbench/peaks.cu (the record's platform block), never datasheet numbers.
+
+Not a no-run prediction: every level takes the input's OWN counters (ncu kernels pass: per-launch instructions,
+pipes, L1 / L2 / flushed DRAM bytes, shared-memory wavefronts, atomics, occupancy limits, grid; F1+ the range
+pass's DRAM bytes of the input) and its own nsys structure (launches, syncs, copies), and F4 / F5 add its own
+measured host time outside CUDA calls (segments.outside_s). Each output row lists these in "from_target_run".
+roi_model.py is the Level 1 ROI model that replaces the range pass and the measured host time.
 """
 import argparse
 import json
@@ -28,8 +34,17 @@ import statistics
 import sys
 from collections import defaultdict
 
-SYNC_US = 8.7          # cudaDeviceSynchronize round trip, microbench/loop_gap.cu (B200, 2026-11-03: 8.66)
+SYNC_US = 8.7          # an in-code cudaDeviceSynchronize between launches: loop_gap.cu's per-iteration gap of a
+                       # launch + synchronize loop beyond the device time, i.e. incl. the relaunch (B200, 2026-11-03: 8.66)
+SYNC_IDLE_US = 1.69    # cuCtxSynchronize on an idle GPU, microbench/sync_cost.cu (B200, 2026-11-03): the markers'
+                       # END_SYNC, after which nothing is relaunched inside the window
 SMALL_D2H_US = 20.8    # 4-byte cudaMemcpy D2H inside a loop, microbench/loop_gap.cu
+
+
+FROM_TARGET = ["ncu kernels pass: per-launch counters and launch shape of every kernel shape",
+               "ncu range pass: the ROI's DRAM bytes (F1-F5)",
+               "nsys: launches, synchronizing calls, memcpy calls, copy bytes",
+               "segments.outside_s: host time outside CUDA calls of the profiled run (F4, F5)"]
 
 
 def peaks_of(rec):
@@ -177,7 +192,7 @@ def main():
             meas = rec["outcome"]["roi_s"]
             ktime = sum(k["measured_s"] * k["launches"] for k in kern if k["measured_s"])
             row = {"benchmark": rec["key"]["benchmark"], "input_id": rec["key"]["input_id"], "roi_s": meas,
-                   "kernel_s": ktime, "dram_share": share,
+                   "kernel_s": ktime, "dram_share": share, "from_target_run": FROM_TARGET,
                    **{f"err_{l}": (o[l] / meas - 1) if o[l] is not None else None for l in o},
                    "kernel_err_F3": (sum(k["F3"] * k["launches"] for k in kern) / ktime - 1) if ktime else None,
                    "bounds": dict(sorted(((b, round(sum(k["measured_s"] * k["launches"] for k in kern if k["bound"] == b) / ktime, 3))

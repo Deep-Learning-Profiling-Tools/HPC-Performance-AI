@@ -17,7 +17,6 @@ Sources, newest of each:
 A block whose source is missing is null and named in `missing`; nothing is filled in by guessing.
 """
 import argparse
-import glob
 import json
 import os
 import sys
@@ -35,8 +34,9 @@ SCHEMA = "hpcperf-model-record-1"
 
 
 def newest(pattern):
-    hits = sorted(glob.glob(os.path.join(REPO, pattern)))
-    return hits[-1] if hits else None
+    """The newest valid file matching `pattern` (relative to the repository): trace_lib.newest_file -- ordered
+    by the date stamp in the path, not as text; empty or unreadable files skipped with a message."""
+    return T.newest_file(os.path.join(REPO, pattern))
 
 
 def rel(p):
@@ -105,11 +105,12 @@ def build(bench, input_id, impl_id="baseline"):
             "launches": pr["launches"], "kernel_types": feats["kernel_types"], "launch_shapes": len(shapes),
             "streams": feats["streams"], "api_calls": pr["api_calls"], "launch_calls": pr["launch_calls"],
             "sync_calls": pr["sync_calls"], "memcpy_calls": pr["memcpy_calls"], "copies": feats["copies"],
-            **{k: pr.get(k) for k in ("alloc_calls", "free_calls", "pinned_alloc_calls", "pinned_free_calls",
-                                      "stream_create_calls", "event_create_calls")},
+            **{k: pr.get(k) for k in ("ctx_sync_calls", "alloc_calls", "free_calls", "pinned_alloc_calls",
+                                      "pinned_free_calls", "stream_create_calls", "event_create_calls")},
             "memset": feats["memset"],
-            "segments": {k: seg[k] for k in ("segments", "launches", "wall_s", "issue_s", "outside_s", "blocking_s",
-                                             "device_busy_s", "critical_s", "host_bound_segments", "patterns")},
+            "segments": {k: seg[k] for k in ("segments", "launches", "wall_s", "issue_s", "outside_s", "idle_outside_s",
+                                             "blocking_s", "device_busy_s", "critical_s", "host_bound_segments",
+                                             "patterns")},
             "shapes": [{"kernel": v["kernel"], "mangled": k[0], "grid": k[1], "block": k[2], "smem_dyn_B": k[3],
                         "launches": v["launches"]} for k, v in sorted(shapes.items(), key=lambda kv: -kv[1]["time_s"])],
         }

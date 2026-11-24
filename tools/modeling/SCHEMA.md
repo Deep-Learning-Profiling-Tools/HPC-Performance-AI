@@ -87,7 +87,8 @@ LOCAL 0). Occupancy limits need the block size, so they live in `work`.
 |---|---|
 | `kernels` | one entry per (kernel, grid, block, dynamic shared memory): `launches` |
 | `launches`, `kernel_types`, `streams` | totals |
-| `sync_calls`, `memcpy_calls`, `copies` | synchronizing API calls; copies per direction (`h2d`, `d2h`, `d2d`): count and bytes; memsets |
+| `sync_calls`, `ctx_sync_calls`, `memcpy_calls`, `copies` | synchronizing API calls, of them the ROI markers' cuCtxSynchronize; copies per direction (`h2d`, `d2h`, `d2d`): count, bytes, `sizes` ({bytes: count}) and `first_sizes` (the first 8 in issue order); memsets |
+| `segments` | segments.py: segments, issue / outside / blocking / busy / critical time, `idle_outside_s` (no CUDA call in flight and no device activity: the host time the ROI model uses, `workload_check.host_time` = it x clean / profiled ROI) |
 | `per_step` | the same divided by `steps` when the input has steps |
 
 `features.py` gives all but the per-config grouping today.
@@ -217,7 +218,10 @@ no DRAM traffic of its own here (empty launches under the same command: 0.000-0.
 kernel's own misses.
 
 What the L2 keeps (`microbench/l2_cache.cu`, B200, 2026-11-10; DRAM bytes by ncu application replay without
-cache control, one process per configuration -- `state` mode; file `build/modeling/platform/l2_state-20261110/`):
+cache control, one process per configuration -- `state` mode; file `build/modeling/platform/l2_state-20261110/`).
+Caveat (2026-11-24): the uploaded host buffer was `malloc + memset(0)`, which GCC turned into calloc, so these
+uploads read lazily zero-filled pages, not a buffer the host wrote; l2_cache.cu now writes a non-zero byte, and
+the table is to be measured again:
 
 | S (MiB) | 1st read after an upload into a fresh L2 (the start of a Level 1 ROI): DRAM share | same, L2 first filled with 1 GiB of other clean / dirty data | 2nd read (re-use): DRAM share |
 |--:|--:|--:|--:|
@@ -238,6 +242,11 @@ cache control, one process per configuration -- `state` mode; file `build/modeli
 - sync copies (`copy_alloc.cu`): pageable H2D 3.7 us + ~14 GB/s (9.5 GB/s at 1 GiB), pinned 55 GB/s; D2H into
   pageable memory never touched before (a result buffer malloc'd for the copy-back) 3.6 GB/s at 1 GiB
   against 13.4 GB/s touched; cudaMalloc ~83 us and cudaFree ~86 us up to 16 MiB (264 / 832 us at 1 GiB).
+  Caveat (2026-11-24): that measurement (schema copy-alloc-1) took its "untouched" and "first" buffers from
+  malloc; below 32 MiB glibc's dynamic mmap threshold handed out heap pages earlier repetitions had touched, and
+  the "first" copy-back's `malloc + memset(0)` became a calloc, so those curves mix touched and untouched pages
+  below 32 MiB (the 1 GiB figures are untouched pages). copy_alloc.cu now uses fresh mmap'd pages per repetition
+  and writes non-zero bytes (schema copy-alloc-2); to be measured again.
   A pageable H2D cudaMemcpy may return before its DMA finishes (CUDA documents this): the next kernel then
   absorbs the tail.
 
@@ -256,7 +265,7 @@ Open points of the method:
 | Block | Produced by | Open |
 |---|---|---|
 | problem | `problem.py`: registry params, NPB class headers, size / repeat params, predictability (first classification, `predictability_checked: false`), workload hash, `data_stats` from input-file headers (pagerank) | per-benchmark working-set formulas; `dynamic` from logs |
-| counter model | `workloads/<benchmark>.py`, checked by `workload_check.py`; since 2026-11-10 also the ROI's copies, allocations and frees (Level 1 rule), the arrays each kernel reads / writes (footprint, checked against the flushed-cache DRAM reads) and host work terms | moving all 50 benchmarks to the Level 1 rule (in progress 2026-11-10); per-shape instruction constants for mg; FP64 division FLOPs |
+| counter model | `workloads/<benchmark>.py`, checked by `workload_check.py`; since 2026-11-10 also the ROI's copies, allocations and frees (Level 1 rule), the arrays each kernel reads / writes (footprint, checked against the flushed-cache DRAM reads) and host work terms | every Level 1 ROI is under the Level 1 rule (f89a2f6), 46 benchmarks since the Kokkos Kernels ports were removed (2026-11-24); counts to be redone on new runs; per-shape instruction constants for mg; FP64 division FLOPs |
 | static | `static.py`: resources per kernel, SASS instruction classes | -- |
 | structure | `features.py`: launches per shape, copies, syncs; `segments.py`: segments between blocking calls | -- |
 | work | `counters.py`: range and kernels passes, weighting, `checks` | -- |

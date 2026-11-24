@@ -48,6 +48,7 @@ def n(p):
 # device buffers (bytes), bwt.cu:76, :83, :92
 ARRAYS = {"table": lambda p: 4 * table_size(p), "sequence": n, "transformed": n}
 ALLOCS = ["table", "sequence", "transformed"]
+FREES = ["table", "sequence"]           # cudaFree d_table, d_sequence inside the ROI (bwt.cu:102-103)
 
 
 KERNELS = {

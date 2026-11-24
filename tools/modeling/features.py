@@ -17,6 +17,9 @@ import sys
 import trace_lib as T
 
 SYNC = re.compile(r"^cu(da)?(DeviceSynchronize|StreamSynchronize|EventSynchronize|CtxSynchronize)")
+# the ROI markers' synchronize (tools/timing/roi/hpcperf_roi.h calls cuCtxSynchronize through dlsym; no Level 1
+# source calls it itself): END_SYNC / EXCLUDE_BEGIN_SYNC inside the window, counted apart as ctx_sync_calls
+CTX_SYNC = re.compile(r"^cuCtxSynchronize")
 LAUNCH = re.compile(r"^cu(da)?(LaunchKernel|LaunchKernelEx|LaunchCooperativeKernel|GraphLaunch)")
 COPY = re.compile(r"^cu(da)?Memcpy")
 # device and pinned host allocations (the runtime call or a driver call the application made itself)
@@ -28,6 +31,7 @@ EVENT_CREATE = re.compile(r"^cu(da)?EventCreate\w*$")
 PINNED_FREE = re.compile(r"^cu(da)?(FreeHost|HostUnregister|MemFreeHost|MemHostUnregister)(_v\d+)?$")
 MEDIAN_ROWS = 1_000_000
 TOP = 6
+FIRST_COPIES = 8    # copies per direction whose sizes are kept in issue order ("first_sizes")
 
 
 def launch_shapes(run, wins=None):
@@ -93,10 +97,22 @@ def features(run, cap_s):
                 a["bytes"] += nb or 0
                 a["s"] += (t or 0) / 1e9
             # the size of every copy (a code property like the count): {bytes: copies} per direction
+            kinds = []
             for kind, nb, c in run.db.execute("select copyKind, bytes, count(*) from CUPTI_ACTIVITY_KIND_MEMCPY "
                                               f"where {inside} group by copyKind, bytes", seg):
                 sz = copies[T.copy_kind(kind)].setdefault("sizes", {})
                 sz[str(nb)] = sz.get(str(nb), 0) + c
+                if kind not in kinds:
+                    kinds.append(kind)
+            # issue order: the sizes of the first FIRST_COPIES copies of each direction, by start time (a
+            # synchronous copy starts in the order its call was issued; over several processes, the earliest of any)
+            for kind in kinds:
+                first = copies[T.copy_kind(kind)].setdefault("_first", [])
+                first += run.db.execute("select start, bytes from CUPTI_ACTIVITY_KIND_MEMCPY "
+                                        f"where {inside} and copyKind = ? order by start limit {FIRST_COPIES}",
+                                        seg + (kind,)).fetchall()
+        for c in copies.values():
+            c["first_sizes"] = [nb for _, nb in sorted(c.pop("_first", []))[:FIRST_COPIES]]
     memset = {"count": 0, "s": 0.0}
     if "CUPTI_ACTIVITY_KIND_MEMSET" in run.tables:
         for seg in segs:
@@ -105,8 +121,8 @@ def features(run, cap_s):
             memset["count"] += c
             memset["s"] += (t or 0) / 1e9
     # host API calls (runtime and driver) issued by the processes inside their windows
-    api = {"launch": 0, "sync": 0, "copy": 0, "alloc": 0, "free": 0, "pinned_alloc": 0, "pinned_free": 0,
-           "stream_create": 0, "event_create": 0, "total": 0}
+    api = {"launch": 0, "sync": 0, "ctx_sync": 0, "copy": 0, "alloc": 0, "free": 0, "pinned_alloc": 0,
+           "pinned_free": 0, "stream_create": 0, "event_create": 0, "total": 0}
     sync_s = 0.0
     if "CUPTI_ACTIVITY_KIND_RUNTIME" in run.tables:
         for seg in segs:
@@ -120,6 +136,8 @@ def features(run, cap_s):
                 if SYNC.match(n):
                     api["sync"] += c
                     sync_s += t / 1e9
+                    if CTX_SYNC.match(n):
+                        api["ctx_sync"] += c
                 if COPY.match(n):
                     api["copy"] += c
                 for key, rx in (("alloc", ALLOC), ("free", FREE), ("pinned_alloc", PINNED_ALLOC),
@@ -146,6 +164,7 @@ def features(run, cap_s):
     copy_bytes = sum(v["bytes"] for v in copies.values())
     per_rank = {"launches": kn / nproc, "kernel_types": len(by), "api_calls": api["total"] / nproc,
                 "launch_calls": api["launch"] / nproc, "sync_calls": api["sync"] / nproc,
+                "ctx_sync_calls": api["ctx_sync"] / nproc,
                 "memcpy_calls": api["copy"] / nproc, "copy_bytes": copy_bytes / nproc,
                 "alloc_calls": api["alloc"] / nproc, "free_calls": api["free"] / nproc,
                 "pinned_alloc_calls": api["pinned_alloc"] / nproc, "pinned_free_calls": api["pinned_free"] / nproc,

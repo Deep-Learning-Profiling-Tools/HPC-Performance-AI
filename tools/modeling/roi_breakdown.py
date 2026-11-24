@@ -2,36 +2,39 @@
 """Per input: the ROI time model's prediction (roi_model.py, level R2) split into its parts, each against the
 same part measured on the input's timeline, with the counter-model formula and unit cost behind each part.
 
-    roi_breakdown.py RECORDS.jsonl --out FILE.jsonl [--csv FILE.csv]
+    roi_breakdown.py RECORDS.jsonl --out FILE.jsonl [--csv FILE.csv] [--no-first-call] [--d2h-untouched-only]
 
 Parts (predicted | measured):
   kernels  max(launches x (host launch cost + loop), sum_k F3_k / eps_k) + the first launch's extra
            | GPU time with a kernel running, plus GPU idle time inside launch calls
-  copies   the copies, size by size, at the fresh-process / long-lived costs (roi_model.copies_time)
+  copies   the copies, size by size in issue order (roi_model.h2d_time / d2h_time)
            | copy activity while no kernel runs, plus GPU idle time inside cudaMemcpy calls
-  setup    cudaMalloc + cudaFree calls x their cost by size
+  setup    cudaMalloc + cudaFree calls at their cost by size (roi_model.setup_sizes)
            | GPU idle time inside allocation / free calls
-  sync     sync_calls x c_sync | GPU idle time inside synchronize calls
+  sync     the markers' syncs x c_end + the others x c_loop | GPU idle time inside synchronize calls
   memset   memsets x t0 | memset activity while no kernel runs + idle time inside memset calls
   other    -- | GPU idle time inside any other CUDA call (stream / event creation, ...)
-  host     sum_j c_j HOST_j (constants from the other inputs) | host time outside CUDA calls, clean-run estimate
-The measured parts come from the profiled run's timeline (every instant counted once: kernel > copy/memset >
-the CUDA call the host was in > outside any call); the host part is replaced by the clean-run estimate
-(clean ROI - (profiled ROI - profiled host time)), so the measured parts add up to the clean ROI median.
+  host     sum_j c_j HOST_j (constants from the other inputs) | time with no device activity and no CUDA call
+The measured parts come from the profiled run's timeline, every instant counted once (kernel > copy/memset >
+the CUDA call the host was in > outside any call), so they partition the profiled window; each is then scaled by
+clean ROI / profiled ROI ("meas_s"; unscaled: "meas_profiled_s"). The host part is thereby the same quantity
+roi_model.py fits its HOST constants on and workload_check.py checks (workload_check.host_time: the profiled run's
+segments.idle_outside_s x the same scale; the row's "host_record_s"). The scaled parts add up to the clean ROI
+when the trace's window equals the profiled ROI the markers logged; a row where they differ by more than 2 %
+carries "closure" and is listed in the summary line (never adjusted silently).
 Formulas are the registry's own source text (workloads/<benchmark>.py) with their value at the input's params;
-"trace" marks a count the registry leaves dynamic (taken from the input's nsys trace).
+"trace" marks a count the registry leaves dynamic (taken from the input's nsys trace). The model options are
+roi_model.py's (--no-first-call, --d2h-untouched-only); records of removed benchmarks are skipped.
 """
 import argparse
 import csv
 import json
-import linecache
 import os
 import re
 import sys
 from collections import defaultdict
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import cache_model as CM  # noqa: E402
 import roi_model as RM  # noqa: E402
 import time_model as TM  # noqa: E402
 import trace_lib as T  # noqa: E402
@@ -48,12 +51,22 @@ CLASSES = [("setup", re.compile(r"^cu(da)?(Malloc|MemAlloc|Free|MemFree|HostAllo
 PARTS = ("kernels", "copies", "setup", "sync", "memset", "other", "host")
 
 
+CLOSURE_TOL = 0.02
+
+
 def measured_parts(run_dir):
-    """{part: seconds} of the profiled run's ROI window, every instant counted once."""
+    """({part: seconds}, window seconds) of the profiled run's ROI window, every instant counted once; ValueError
+    on an empty window."""
     run = T.Run(os.path.join(REPO, run_dir))
     wins, _ = run.windows()
-    acc = defaultdict(float)
+    if not wins or not any(T.length(w) for w in wins.values()):
+        raise ValueError(f"{run_dir}: empty ROI window")
+    acc = {k: 0.0 for k in PARTS}
+    window = 0
     for p, win in wins.items():
+        if not win:
+            continue
+        window += T.length(win)
         lo, hi = win[0][0], win[-1][1]
 
         def act(t):
@@ -81,7 +94,7 @@ def measured_parts(run_dir):
             acc[c] += T.length(T.intersect(rem, m))
             rem = T.subtract(rem, m)
         acc["host"] += T.length(rem)
-    return {k: v / 1e9 for k, v in acc.items()}
+    return {k: v / 1e9 for k, v in acc.items()}, window / 1e9
 
 
 _SEG = {}
@@ -129,7 +142,7 @@ def val(f, p):
     return None if err else v
 
 
-def formula(mod, key, p, kind="ROI"):
+def formula(mod, key, p):
     """(text, value) of a ROI quantity: the registry formula, 'dynamic' or None."""
     if mod is None:
         return None, None
@@ -146,67 +159,54 @@ def main():
     ap.add_argument("records")
     ap.add_argument("--out", required=True)
     ap.add_argument("--csv")
+    RM.add_model_args(ap)
     a = ap.parse_args()
-    with open(RM.newest("copy_alloc-*.json")) as f:
-        cp = json.load(f)
-    cp["_d2h_touched"], d2h_src = RM.d2h_touched_curve(cp)
-    with open(RM.newest("l2_curves-*.json")) as f:
-        curves = json.load(f)
-    fc = RM.first_call_curves()
+    pf = RM.load_platform(a)
     with open(a.records) as f:
         recs = [json.loads(l) for l in f if l.strip()]
-    recs = [r for r in recs if not r["missing"] and r["implementation"].get("work") and r["outcome"]]
-    items = []
-    for rec in recs:
-        mod = W.load(rec["key"]["benchmark"])
-        p = dict(rec["problem"]["params"], **(rec["problem"].get("data_stats") or {}))
-        if mod is not None and getattr(mod, "ALLOCS", None) is not None:
-            al = mod.ALLOCS
-            n_of = (lambda x: 1) if isinstance(al, (list, tuple)) else (lambda x: al[x](p))
-            v, err = WC._safe(lambda pp: sum(n_of(x) * mod.ARRAYS[x](pp) for x in al), p)
-            rec["_alloc_B"] = v if not err else 0
-        ratios = RM.dram_ratios(rec, mod, curves)
-        kern, pk = RM.kernel_times(rec, ratios)
-        for k in kern:
-            k["eps"] = k["F3"] / k["measured_s"] if k["measured_s"] else None
-        seg = (rec["implementation"]["structure"] or {}).get("segments") or {}
-        out_s, oc = seg.get("outside_s"), rec["outcome"]
-        if out_s is not None and oc.get("roi_s") and oc.get("profiled_roi_s"):
-            out_s = max(0.0, oc["roi_s"] - (oc["profiled_roi_s"] - out_s))
-        items.append({"rec": rec, "mod": mod, "p": p, "pk": pk, "kern": kern, "ratios": ratios,
-                      "host": RM.host_terms(mod, rec), "outside_s": out_s})
+    items = RM.prepare(recs, pf)
     by = defaultdict(list)
     for it in items:
         by[it["rec"]["key"]["benchmark"]].append(it)
-    rows = []
+    rows, open_rows = [], []
     for it in items:
-        rec, mod, p, pk, kern = it["rec"], it["mod"], it["p"], it["pk"], it["kern"]
+        rec, mod, p, pk = it["rec"], it["mod"], it["p"], it["pk"]
+        kern = it["variants"]["model"]["kern"]
+        ratios = it["variants"]["model"]["ratios"]
         others = [o for o in by[rec["key"]["benchmark"]] if o is not it]
-        eps = TM.eps_by_kernel([(o["rec"], o["kern"]) for o in others])
-        hc = RM.fit_host([(o["host"], o["outside_s"]) for o in others if o["host"] and o["outside_s"] is not None]) \
-            if it["host"] else None
-        host_pred = sum(c * t for c, t in zip(hc, it["host"])) if hc else (None if it["host"] else 0.0)
-        o = RM.compose(rec, kern, pk, eps, cp, host_pred or 0.0, fc)
+        o = RM.predict(it, others)
+        eps = o.get("eps") or TM.eps_by_kernel([(x["rec"], x["variants"]["model"]["kern"]) for x in others])
         meas_roi = rec["outcome"]["roi_s"]
         row = {"benchmark": rec["key"]["benchmark"], "input_id": rec["key"]["input_id"], "roi_s": meas_roi,
-               "pred_s": o["R2"] if o and host_pred is not None else None,
-               "why_no_prediction": None if o else "a kernel has no eps from another input (single-input benchmark "
-                                                   "or a kernel only this input runs)"}
-        if o and host_pred is None:
-            row["why_no_prediction"] = "HOST terms without constants from other inputs"
-        mp = measured_parts(rec["provenance"]["timing_run"])
-        mp["host"] = it["outside_s"] if it["outside_s"] is not None else mp.get("host", 0.0)
-        mp["kernels"] += 0.0
-        st = rec["implementation"]["structure"]
-        pp = o["parts"] if o else None
+               "pred_s": o.get("R2"), "why_no_prediction": o.get("why"), "complete": not it["dropped"],
+               "kernel_shapes_without_counters": it["dropped"] or None, "fallbacks": it["flags"],
+               "sources": dict(it["sources"]), "host_record_s": it["host_s"], "host_why": it["host_why"]}
+        prof = rec["outcome"].get("profiled_roi_s")
+        try:
+            raw, window = measured_parts(rec["provenance"]["timing_run"])
+        except (ValueError, OSError, KeyError) as exc:
+            raw, window = None, None
+            row["measured_error"] = f"{type(exc).__name__}: {exc}"
+        scale = meas_roi / prof if prof and meas_roi else None
+        mp = {k: v * scale for k, v in raw.items()} if raw and scale else None
+        if raw and scale:
+            row["scale"] = scale
+            row["closure"] = sum(mp.values()) / meas_roi - 1
+            if abs(row["closure"]) > CLOSURE_TOL:
+                open_rows.append(f"{row['benchmark']}/{row['input_id']} {row['closure']:+.3f}")
+        elif raw:
+            row["measured_error"] = "no clean or profiled ROI time: the parts cannot be scaled"
+        pp = o.get("parts")
         pred = None
         if pp:
             pred = {"kernels": max(pp["issue"], pp["kernels"]) + pp["first_launch"], "copies": pp["copies"],
                     "setup": pp["setup"], "sync": pp["sync"], "memset": pp["memset"], "other": 0.0,
                     "host": pp["host"]}
-        row["parts"] = {k: {"pred_s": pred[k] if pred else None, "meas_s": mp.get(k, 0.0),
-                            "err": (pred[k] / mp[k] - 1) if pred and mp.get(k) else None} for k in PARTS}
+        row["parts"] = {k: {"pred_s": pred[k] if pred else None, "meas_s": mp[k] if mp else None,
+                            "meas_profiled_s": raw[k] if raw else None,
+                            "err": (pred[k] / mp[k] - 1) if pred and mp and mp[k] else None} for k in PARTS}
         # formulas and unit costs
+        st = rec["implementation"]["structure"]
         det = {}
         kd = defaultdict(lambda: {"launches": 0, "pred_s": 0.0, "meas_s": 0.0, "bound": defaultdict(float)})
         for k in kern:
@@ -221,7 +221,7 @@ def main():
             spec = (mod.KERNELS.get(name) if mod else None) or {}
             ent = {"kernel": name, "launches": d["launches"], "pred_s": d["pred_s"] if name in eps else None,
                    "meas_s": d["meas_s"], "eps": eps.get(name), "bound": max(d["bound"], key=d["bound"].get),
-                   "dram_ratio": it["ratios"].get(name),
+                   "dram_ratio": ratios.get(name),
                    "launches_formula": "dynamic (trace)" if spec.get("dynamic") else src(mod, "KERNELS", name, "launches")}
             if spec.get("ops") and spec.get("ops") != "compiled":
                 ent["flops_formula"] = {op: src(mod, "KERNELS", name, "ops", op) for op in spec["ops"]}
@@ -235,52 +235,55 @@ def main():
             klist.append(ent)
         det["kernels"] = {"launches": st.get("launches"), "issue_s": pp["issue"] if pp else None,
                           "unit": f"issue {pk['launch_host_s'] * 1e6:.2f} + {RM.LOOP_S * 1e6:.1f} us per launch; "
-                                  f"first launch +{(pp or {}).get('first_launch', 0) * 1e6:.1f} us",
+                                  f"first launch +{pf['first_launch_s'] * 1e6:.1f} us",
                           "per_kernel": klist}
+        fixed = it["fixed"] or {}
         cps = {}
         for d, c in (st.get("copies") or {}).items():
             ftc, vc = formula(mod, f"copy_{d}_count", p)
             ftb, vb = formula(mod, f"copy_{d}_B", p)
-            if d == "d2h" and fc and c.get("count"):
-                pred_d = RM.d2h_time(fc, cp, rec, c)
-                first_touch = RM.d2h_split(rec, c)[1]
-            else:
-                pred_d = RM.copies_time(fc, cp, d, c) if d == "h2d" and fc and c.get("count") else None
-                first_touch = None
             cps[d] = {"count": c.get("count"), "bytes": c.get("bytes"), "count_formula": ftc, "count_value": vc,
-                      "bytes_formula": ftb, "bytes_value": vb, "sizes": c.get("sizes"), "pred_s": pred_d}
-            if first_touch is not None:
-                cps[d]["first_touch_sizes"] = first_touch
+                      "bytes_formula": ftb, "bytes_value": vb, "sizes": c.get("sizes"),
+                      "first_sizes": c.get("first_sizes"),
+                      "pred_s": (fixed.get("copies_by_direction") or {}).get(d)}
+            if d == "d2h" and fixed.get("d2h"):
+                cps[d].update(fixed["d2h"])
         ftm, vm = formula(mod, "memcpy_calls", p)
         det["copies"] = {"memcpy_calls": st.get("memcpy_calls"), "memcpy_calls_formula": ftm, "by_direction": cps,
-                         "unit": "uploads: fresh-process first / second call (first_call.cu), later copies at the "
-                                 "long-lived fresh-buffer cost (copy_alloc.cu), by size; copy-backs: those into "
-                                 "never-touched host pages (module ROI copy_d2h_first_touch) at first_call.cu's "
-                                 f"cost, the others at {d2h_src}"}
+                         "unit": "uploads: the first two at first_call.cu's fresh-process first / second-call cost, "
+                                 "the rest at copy_alloc.cu's long-lived fresh-buffer cost, by size in issue order; "
+                                 "copy-backs: into never-touched host pages (ROI copy_d2h_first_touch) or touched "
+                                 "pages, each as the process's first copy-back or a later one (roi_model.py, copy-back "
+                                 "curves; the curves used are in the row's sources)"}
         fa, va = formula(mod, "alloc_calls", p)
         if fa is None and mod is not None and getattr(mod, "ALLOCS", None) is not None:
-            fa, va = f"ALLOCS: {', '.join(mod.ALLOCS)}", len(mod.ALLOCS) if isinstance(mod.ALLOCS, (list, tuple)) else None
+            fa = f"ALLOCS: {', '.join(mod.ALLOCS)}"
+            va = len(mod.ALLOCS) if isinstance(mod.ALLOCS, (list, tuple)) else val(
+                lambda pp_: sum(f(pp_) for f in mod.ALLOCS.values()), p)
         ff, vf = formula(mod, "free_calls", p)
         det["setup"] = {"alloc_calls": st.get("alloc_calls"), "alloc_formula": fa, "alloc_value": va,
-                        "alloc_B": rec.get("_alloc_B"), "free_calls": st.get("free_calls"), "free_formula": ff,
-                        "free_value": vf,
-                        "unit": "cudaMalloc / cudaFree in a fresh process: first call, then second-call cost, by size"}
+                        "free_calls": st.get("free_calls"), "free_formula": ff, "free_value": vf,
+                        "unit": "the first cudaMalloc / cudaFree at first_call.cu's fresh-process first-call cost, "
+                                "the others at copy_alloc.cu's cost with other allocations alive, by array size"}
         fs, vs = formula(mod, "sync_calls", p)
-        det["sync"] = {"sync_calls": st.get("sync_calls"), "formula": fs, "value": vs, "unit": f"{TM.SYNC_US} us each"}
+        det["sync"] = {"sync_calls": st.get("sync_calls"), "marker_sync_calls": st.get("ctx_sync_calls"),
+                       "formula": fs, "value": vs,
+                       "unit": f"the markers' cuCtxSynchronize {TM.SYNC_IDLE_US} us each, every other synchronize "
+                               f"{TM.SYNC_US} us"}
         fm, vm2 = formula(mod, "memset_calls", p)
         det["memset"] = {"memsets": (st.get("memset") or {}).get("count"), "formula": fm, "value": vm2,
                          "unit": f"t0 = {pk['t0_grid'][0][1] * 1e6:.2f} us each"}
+        hc = o.get("host_constants")
         if it["host"]:
             names = list(getattr(mod, "HOST"))
             det["host"] = {"terms": [{"term": n, "formula": src(mod, "HOST", n), "value": v,
                                       "constant_s": hc[i] if hc else None}
                                      for i, (n, v) in enumerate(zip(names, it["host"]))],
-                           "unit": "constants solved over the other inputs' clean-run host time"}
+                           "unit": "constants solved over the other inputs' host time (workload_check.host_time)"}
         else:
             det["host"] = {"terms": [], "unit": "no HOST terms: host code predicted 0"}
         row["detail"] = det
-        row["counts_from_run"] = bool(mod and (getattr(mod, "ROI_DYNAMIC", None)
-                                              or any(k.get("dynamic") for k in mod.KERNELS.values())))
+        row["counts_from_run"] = RM.counts_from_run(mod)
         rows.append(row)
     with open(a.out, "w") as f:
         for r in rows:
@@ -288,17 +291,22 @@ def main():
     if a.csv:
         with open(a.csv, "w", newline="") as f:
             w = csv.writer(f)
-            w.writerow(["benchmark", "input_id", "roi_ms", "pred_ms", "err"]
+            w.writerow(["benchmark", "input_id", "roi_ms", "pred_ms", "err", "closure"]
                        + [f"{k}_{x}" for k in PARTS for x in ("pred_ms", "meas_ms", "err")])
+            fmt = lambda v, x="{:.4f}": x.format(v) if v is not None else ""
             for r in rows:
                 pr = r["pred_s"]
-                w.writerow([r["benchmark"], r["input_id"], f"{r['roi_s'] * 1e3:.4f}",
-                            f"{pr * 1e3:.4f}" if pr else "", f"{pr / r['roi_s'] - 1:+.3f}" if pr else ""]
+                w.writerow([r["benchmark"], r["input_id"], f"{r['roi_s'] * 1e3:.4f}", fmt(pr * 1e3 if pr else None),
+                            fmt(pr / r["roi_s"] - 1 if pr else None, "{:+.3f}"), fmt(r.get("closure"), "{:+.3f}")]
                            + [x for k in PARTS for x in (
-                               f"{r['parts'][k]['pred_s'] * 1e3:.4f}" if r["parts"][k]["pred_s"] is not None else "",
-                               f"{r['parts'][k]['meas_s'] * 1e3:.4f}",
-                               f"{r['parts'][k]['err']:+.3f}" if r["parts"][k]["err"] is not None else "")])
-    print(f"{len(rows)} inputs -> {a.out}")
+                               fmt(r["parts"][k]["pred_s"] * 1e3 if r["parts"][k]["pred_s"] is not None else None),
+                               fmt(r["parts"][k]["meas_s"] * 1e3 if r["parts"][k]["meas_s"] is not None else None),
+                               fmt(r["parts"][k]["err"], "{:+.3f}"))])
+    print(json.dumps({"inputs": len(rows), "out": a.out,
+                      "measured_unavailable": sum(1 for r in rows if r.get("measured_error")),
+                      "decomposition_open": open_rows,
+                      "note": f"rows whose scaled measured parts differ from the clean ROI by more than "
+                              f"{CLOSURE_TOL:.0%} (the trace's window vs the profiled ROI the markers logged)"}))
     return 0
 
 

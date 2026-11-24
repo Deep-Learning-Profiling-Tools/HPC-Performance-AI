@@ -68,6 +68,22 @@ SPEC = {
                  "(level1/pagerank/cuda/pr_cuda_benchmark.cu:93)"),
     "mg": (["NX_DEFAULT", "NY_DEFAULT", "NZ_DEFAULT", "LM"], ["NIT_DEFAULT"], "params", "V-cycles"),
     "cg": (["NA", "NONZER"], ["NITER"], "params", "fixed 25 inner CG iterations per outer iteration"),
+    # added 2026-11-24 from the registry modules (workloads/<b>.py: the params their formulas take)
+    "aes": (["plaintext_mib"], [], "params", "one thread per 16-byte AES block, fixed 14 rounds"),
+    "background_subtraction": (["width", "height", "merged"], ["repeat"], "params",
+                               "per-pixel update per frame; the still-pixel count (FP64 work) follows the frames "
+                               "of the fixed mt19937 seed"),
+    "backprop": (["input_layer_size"], [], "params", "one training step; hidden and output layers fixed at 16, 1"),
+    "bfs": (["nodes"], [], "dynamic", "frontier passes (BFS depth + 1) decided at run time; edges from the file "
+                                     "header (data_stats)"),
+    "black_scholes": (["options"], [], "params", "one thread per option; launches serialized by stream polling"),
+    "color_histogram": (["pixels"], [], "params", "256 bins; pixels from a fixed seed"),
+    "fir": (["block_size"], ["blocks"], "params", "16 taps per sample; one launch and three copies per signal block"),
+    "hotspot": (["grid", "pyramid_height"], ["sim_time"], "params", "explicit stencil, ghost-zone (pyramid) blocking"),
+    "hotspot_3d": (["grid", "layers"], ["iterations"], "params", "explicit 7-point stencil"),
+    "nearest_neighbor": (["db_files", "k"], [], "data", "record count from the data files; k smallest on the host"),
+    "needleman_wunsch": (["max_rows"], [], "params", "anti-diagonal tile sweep; the host traceback length "
+                                                     "follows the sequences (fixed generator)"),
 }
 # params a benchmark takes from its code when the input does not set them
 DEFAULTS = {"pagerank": {"max_iterations": 500}}   # level1/pagerank/cuda/main.cc:20 (upstream default)

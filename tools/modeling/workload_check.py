@@ -29,18 +29,26 @@ Per input and kernel:
                L2 inside one launch, data-dependent touch) carries "footprint_note" and is INFO; writes are
                INFO (dirty lines can stay in the L2 after the launch)
   allocs       ALLOCS {array: allocations of it inside the ROI} summed against the cudaMalloc-family calls
-               of the nsys trace (ROI "alloc_calls" overrides); the bytes are reported
-  host         HOST {term: f(p)}: host work inside the ROI outside any CUDA call (the profiled run's
-               segments.outside_s) = sum c_i term_i, the constants solved over the inputs (one term: the
-               per-unit time). Host time is a time, not a count: PASS when every input is within
-               --host-spread (default 25 %) of the fit
+               of the nsys trace (ROI "alloc_calls" overrides); the bytes are reported. FREES (the arrays freed
+               inside the ROI) the same against the cudaFree calls, and against ROI "free_calls" when both exist
+  first touch  ROI "copy_d2h_first_touch" (copy-backs into never-touched host pages): each size must be one of the
+               trace's copy-back sizes (INFO when the record has no per-copy sizes)
+  host         HOST {term: f(p)}: host work inside the ROI that adds to it = sum c_i term_i, the constants
+               solved over the inputs (one term: the per-unit time). The measured side is host_time(): the
+               profiled run's time with no device activity and no CUDA call in flight (segments.idle_outside_s),
+               scaled to the clean ROI by clean / profiled ROI -- the same estimate roi_model.py fits and
+               roi_breakdown.py reports. Host time is a time, not a count: PASS when every input is within
+               --host-spread (default 25 %) of the fit; an input without that estimate is an INFO row
 An input whose counters failed counters.py's sampling check (weighted instructions off the range pass by
 more than 1 %, or launches of unprofiled shapes) keeps its nsys checks; its counter checks are skipped
 (SAMPLING).
 FP16 FLOPs of a kernel without FP16 source operations are INFO, not FAIL: nvcc loads constants into
 registers with HFMA2.MMA, which Nsight Compute counts as an fp16 fma (seen first in an integer kernel of
 the Kokkos Kernels spadd port, removed 2026-11-24).
-Kernels that ran but have no formula, and formulas whose kernel did not run, are listed as FAIL.
+Kernels that ran but have no formula, and formulas whose kernel did not run, are listed as FAIL. A registry
+formula that raises (an assertion outside its derivation, or a bug) is a FAIL row with the message; the other
+checks go on. Records of benchmarks that no longer exist (no registry module and no level1/<benchmark>) are
+skipped with a message on stderr.
 Exit 1 when any check fails.
 """
 import argparse
@@ -175,10 +183,29 @@ def _safe(f, p):
         return None, f"{type(exc).__name__}: {exc}"
 
 
+def host_time(rec):
+    """(seconds, None) or (None, why): the host time of the clean runs that adds to the ROI -- wall time with no
+    device activity (kernel, copy, memset) and no CUDA call in flight, from the profiled run
+    (structure.segments.idle_outside_s), scaled by clean ROI / profiled ROI (the profiler's overhead is spread
+    over the window, so the host's share scales with it). Host time that overlaps device work does not add to the
+    ROI and is not part of it. Never clamped: a record without the quantities says why."""
+    seg = ((rec["implementation"].get("structure") or {}).get("segments")) or {}
+    oc = rec.get("outcome") or {}
+    idle = seg.get("idle_outside_s")
+    if idle is None:
+        return None, "record has no segments.idle_outside_s (built before 2026-11-24: rebuild it with record.py)"
+    if not oc.get("roi_s") or not oc.get("profiled_roi_s"):
+        return None, "record has no clean or profiled ROI time"
+    return idle * oc["roi_s"] / oc["profiled_roi_s"], None
+
+
 def check(records, tol, spread_tol, fp_tol=0.05, host_spread=0.25):
     by = defaultdict(list)
     for r in records:
         by[r["key"]["benchmark"]].append(r)
+    for bench in [b for b in by if W.retired(b)]:
+        print(f"skipping {len(by[bench])} record(s) of {bench}: no longer a Level 1 benchmark", file=sys.stderr)
+        del by[bench]
     report, ok = [], True
     for bench, recs in sorted(by.items()):
         mod = W.load(bench)
@@ -210,8 +237,12 @@ def check(records, tol, spread_tol, fp_tol=0.05, host_spread=0.25):
                     row.update(status="INFO", why=f"dynamic, not a formula of the params: {spec['dynamic']}",
                                measured_launches=(m or {}).get("launches"))
                 elif m is None or not m["launches"]:
-                    row.update(status="FAIL" if spec["launches"](p) else "PASS",
-                               why="formula expects launches, none measured" if spec["launches"](p) else "not launched, as expected")
+                    want, err = _safe(spec["launches"], p)
+                    if err:
+                        row.update(status="FAIL", why=f"launches formula: {err}")
+                    else:
+                        row.update(status="FAIL" if want else "PASS",
+                                   why="formula expects launches, none measured" if want else "not launched, as expected")
                 else:
                     errors = {}
                     checks = {}
@@ -270,15 +301,24 @@ def check(records, tol, spread_tol, fp_tol=0.05, host_spread=0.25):
                             bad |= st == "FAIL"
                             row["checks"]["footprint_" + which] = {"measured": m[q], "formula": v, "ratio": r,
                                                                    "code_allowance": code, "status": st}
+                    units, err = _safe(spec["units"], p) if "units" in spec else (m["blocks"], None)
+                    wunits, err2 = _safe(spec["warp_units"], p) if "warp_units" in spec else (units, None)
+                    for q, e in (("units", err), ("warp_units", err2)):
+                        if e:
+                            row["checks"][q] = {"formula": None, "status": "FAIL", "why": e}
+                            bad = True
                     row["status"] = "FAIL" if bad else "PASS"
-                    units = spec["units"](p) if "units" in spec else m["blocks"]
-                    wunits = spec["warp_units"](p) if "warp_units" in spec else units
                     no_smem = not uses_shared_memory(rec, k)
                     for q in PER_BLOCK + CACHE + (("flop_fp32", "flop_fp64") if compiled else ()):
                         terms = spec.get("smem_terms" if q == "smem_wavefronts" else "inst_terms")
                         if terms and q in PER_BLOCK:
                             if m.get(q) is not None:
-                                terms_data[(k, q)].append((inp, [f(p) for f in terms.values()], m[q]))
+                                tv, e = _safe(lambda pp: [f(pp) for f in terms.values()], p)
+                                if e:
+                                    row["checks"][q + "_terms"] = {"formula": None, "status": "FAIL", "why": e}
+                                    row["status"] = "FAIL"
+                                else:
+                                    terms_data[(k, q)].append((inp, tv, m[q]))
                             continue
                         u = wunits if q in PER_BLOCK else units
                         if q == "smem_wavefronts" and no_smem:
@@ -300,21 +340,47 @@ def check(records, tol, spread_tol, fp_tol=0.05, host_spread=0.25):
                 report.append({"benchmark": bench, "input_id": inp, "kernel": "(ROI)", "status": "INFO" if not err else "FAIL",
                                "why": f"alloc_B = {v:.6g} over {len(names)} arrays" if not err else err})
                 ok &= not err
+            frees = getattr(mod, "FREES", None)
+            if frees is not None:
+                arrays = getattr(mod, "ARRAYS", {})
+                fn = (lambda a: 1) if isinstance(frees, (list, tuple)) else (lambda a: frees[a](p))
+                v, err = _safe(lambda pp: (sum(fn(a) for a in frees), sum(fn(a) * arrays[a](pp) for a in frees)), p)
+                if err:
+                    report.append({"benchmark": bench, "input_id": inp, "kernel": "(ROI)", "status": "FAIL",
+                                   "why": f"FREES: {err}"})
+                    ok = False
+                elif "free_calls" not in roi_spec:
+                    roi_spec["free_calls"] = lambda pp, n=v[0]: n
+                else:
+                    want, e2 = _safe(roi_spec["free_calls"], p)
+                    st_ok = not e2 and want == v[0]
+                    report.append({"benchmark": bench, "input_id": inp, "kernel": "(ROI)",
+                                   "status": "INFO" if st_ok else "FAIL",
+                                   "why": f"FREES: {v[0]} frees, {v[1]:.6g} B" + ("" if st_ok else
+                                          f"; ROI free_calls = {want if not e2 else e2}")})
+                    ok &= st_ok
             host = getattr(mod, "HOST", None)
-            seg = st.get("segments") or {}
-            if host and seg.get("outside_s") is not None:
+            if host:
                 vals, err = _safe(lambda pp: [f(pp) for f in host.values()], p)
+                h, why = host_time(rec)
                 if err:
                     report.append({"benchmark": bench, "input_id": inp, "kernel": "(HOST)", "status": "FAIL", "why": err})
                     ok = False
+                elif h is None:
+                    report.append({"benchmark": bench, "input_id": inp, "kernel": "(HOST)", "status": "INFO",
+                                   "why": f"HOST not checked: {why}"})
                 else:
-                    host_data.append((inp, vals, seg["outside_s"]))
+                    host_data.append((inp, vals, h))
             for q, why in getattr(mod, "ROI_DYNAMIC", {}).items():
                 report.append({"benchmark": bench, "input_id": inp, "kernel": "(ROI)", "status": "INFO",
                                "why": f"{q} = {roi_measured(st, q)} (dynamic: {why})"})
             ft_spec = roi_spec.pop("copy_d2h_first_touch", None)
             d2h = (st.get("copies") or {}).get("d2h") or {}
-            if ft_spec and d2h.get("sizes") is not None:
+            if ft_spec and d2h.get("sizes") is None:
+                report.append({"benchmark": bench, "input_id": inp, "kernel": "(ROI)", "status": "INFO",
+                               "why": "copy_d2h_first_touch not checked: the record has no per-copy sizes "
+                                      "(structure.copies.d2h.sizes)"})
+            elif ft_spec:
                 # copy-backs into never-touched host pages (a code property): each size must be one of the trace's
                 # copy-back sizes, as many times as the module lists it
                 ft, err = _safe(ft_spec, p)
@@ -331,8 +397,14 @@ def check(records, tol, spread_tol, fp_tol=0.05, host_spread=0.25):
                                               + (f"; sizes not in the trace: {missing}" if missing else ""))})
                 ok &= status == "PASS"
             for q, f in roi_spec.items():
-                got, want = roi_measured(st, q), f(p)
+                got = roi_measured(st, q)
                 if got is None:
+                    continue
+                want, err = _safe(f, p)
+                if err:
+                    report.append({"benchmark": bench, "input_id": inp, "kernel": "(ROI)", "status": "FAIL",
+                                   "checks": {q: {"measured": got, "formula": None, "status": "FAIL", "why": err}}})
+                    ok = False
                     continue
                 r = got / want if want else (1.0 if not got else float("inf"))
                 row = {"benchmark": bench, "input_id": inp, "kernel": "(ROI)",
@@ -364,7 +436,7 @@ def check(records, tol, spread_tol, fp_tol=0.05, host_spread=0.25):
             report.append(row)
         if host_data:
             names = list(getattr(mod, "HOST"))
-            row = {"benchmark": bench, "kernel": "(HOST)", "per_block": "outside_s", "terms": names, "values": {},
+            row = {"benchmark": bench, "kernel": "(HOST)", "per_block": "host_s", "terms": names, "values": {},
                    "spread": None}
             if len(host_data) < len(names) or (len(names) > 1 and len(host_data) <= len(names)):
                 row["status"] = "TOO-FEW"

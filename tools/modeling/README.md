@@ -12,7 +12,11 @@ earlier per-benchmark flags (run 20261110T080052Z-3860707 and before). Since the
 Kernels ports (graph_coloring, spadd, spgemm, spmv; their registry modules and 13 inputs) are removed
 and every Level 1 benchmark builds with one uniform flag set (`level1/hpcperf_level1_flags.cmake`,
 incl. CUDA `-use_fast_math`), so the counts, fits and error tables are to be redone on new runs of the
-46 benchmarks; statements below that name the removed ports are historical.
+46 benchmarks; statements below that name the removed ports are historical. On 2026-11-24 the ROI model
+(set-up costs, copy issue order, copy-back curves, sync kinds, host-time definition), the selection of platform
+files and the microbenchmarks first_call.cu, copy_alloc.cu and l2_cache.cu (host buffers that GCC had turned into
+calloc, glibc heap reuse) were corrected after a review: their platform files are to be measured again too
+(section "Under the Level 1 rule").
 
 ## Target model
 
@@ -70,31 +74,67 @@ same grid to every kernel (instead of block dispatch as a resource inside the ma
 The record the model reads and predicts -- problem, implementation, platform, outcome, and the stage
 at which each field is known -- is defined in `SCHEMA.md` and assembled by `record.py`.
 
-### Under the Level 1 rule (2026-11-10): `roi_model.py`
+### Under the Level 1 rule (2026-11-10, revised 2026-11-24): `roi_model.py`
 
 Since 2026-11-09 a Level 1 ROI also holds the allocations, uploads and copy-back, so the kernels alone no longer
-make up its time. `roi_model.py` composes, per input, with every count from the counter model (exact against
-the nsys trace) and every constant from a microbenchmark or from the OTHER inputs of the benchmark:
+make up its time. `roi_model.py` composes, per input (its docstring has every term and source):
 
 ```
 T = max(launches x (launch host cost + 0.4 us loop), sum_k F3_k / eps_k)        eps_k from the other inputs
-    + sync_calls x 8.7 us + sum copies t_copy(size) + allocs x t_malloc(size) + frees x t_free(size)
-    + memsets x t0 + sum_j c_j HOST_j                                           c_j from the other inputs
+    + marker syncs x 1.69 us + other syncs x 8.7 us
+    + sum over copies t(direction, size, place in issue order, destination pages)
+    + sum over allocations / frees t(size, first call of the process or not)
+    + memsets x t0 + first launch's extra + sum_j c_j HOST_j                     c_j from the other inputs
 ```
 
-F3's DRAM bytes are the flushed bytes scaled per kernel by the cache model (`cache_model.py`, no run). Copies,
-allocations, frees and the first launch take FRESH-PROCESS costs (`microbench/first_call.cu`: a new process
-per run, context created, then each call twice): every Level 1 ROI runs right after its process created the
-context, and there the first cudaMalloc costs ~145 us more than later small ones, and D2H into a freshly
-written pageable buffer runs at ~1.4 GB/s at 1 MiB and ~3.5 GB/s at 16-256 MiB (hotspot's 1 MiB copy-back:
-0.77 ms). Copies go size by size (the trace's copy sizes, a code property like the counts): the first and
-second at the fresh-process costs, every later one at the long-lived process's fresh-buffer cost
-(`microbench/copy_alloc.cu`), because the copy path keeps speeding up after its first calls. No Level 1
-source uses pinned host memory. HOST constants are fitted on each input's clean-run host time,
-clean ROI - (profiled ROI - profiled host time outside CUDA calls).
+- **Counts** (launches, syncs, copies with their sizes and issue order, allocations, frees, memsets) are the
+  record's structure block, i.e. the input's nsys trace; the counter model reproduces them (workload_check ROI
+  checks) except bfs's run-time frontier passes (`counts_from_run`).
+- **Syncs**: the ROI markers' cuCtxSynchronize (END_SYNC, `structure.ctx_sync_calls`; nothing is relaunched
+  after it) at `sync_cost.cu`'s 1.69 us; every other synchronize at `loop_gap.cu`'s 8.7 us, the per-iteration
+  gap of a launch + synchronize loop (incl. the relaunch).
+- **Set-up**: only the FIRST cudaMalloc / cudaFree of the process takes `microbench/first_call.cu`'s fresh-process
+  first-call cost (~145 us for the first cudaMalloc); every other one takes `copy_alloc.cu`'s cost with other
+  allocations alive (`cudaMalloc_live` / `cudaFree_live`, ~0.7 / ~1.9 us up to 1 MiB), each at its array's size
+  (registry `ALLOCS` / `ARRAYS`; frees: `FREES`, else the last allocations). Until 2026-11-24 every free after the
+  first took first_call's "second" cudaFree, which released the last allocation of its chunk (127-150 us): 600
+  such frees made histogram's set-up 90 ms against 4.2 ms measured. first_call.cu now keeps a third allocation
+  alive so its second free is representative.
+- **Uploads** in issue order (`structure.copies.h2d.first_sizes`): the first two issued at first_call.cu's first /
+  second-call cost, the rest at copy_alloc.cu's cost of one copy of a buffer just written. (Before, the premium went
+  to the most frequent size: cg class A's first two uploads, 8 and 16 MB, took the long-lived rate.)
+- **Copy-backs**: into host pages never touched before (registry ROI `copy_d2h_first_touch`) or into touched pages,
+  each as the process's first copy-back (issue order) or a later one -- four cost curves with fallbacks
+  (docstring). The 2026-11-10 first_call.cu data measured copy-backs into calloc'd buffers (GCC folded
+  `malloc + memset(0)`), i.e. lazily zero-filled pages: ~1.4 GB/s at 1 MiB and ~3.5 GB/s at 16-256 MiB (hotspot's
+  1 MiB copy-back: 0.77 ms) is the FIRST-TOUCH cost, not that of a written buffer, and is used as such. The
+  touched-page curves come from `d2h_dest.cu` (its first sweep, 2026-11-13, left an empty file and is skipped);
+  until it is measured they fall back to copy_alloc.cu's warm buffer (provisional). A curve is never extrapolated
+  flat below its smallest size unless that size is <= 4 KiB (where a copy's cost is flat); beyond its largest it is
+  linear in bytes (tagged "extrapolated" in the row's `sources`).
+- **Host**: the HOST constants are solved over the other inputs' host time `workload_check.host_time`: the
+  profiled run's wall time with no device activity and no CUDA call in flight (`segments.idle_outside_s`), scaled
+  by clean / profiled ROI. The same quantity is roi_breakdown.py's measured host part and workload_check's HOST
+  check. (Before: clean ROI - (profiled ROI - host time outside CUDA calls), clamped at 0 -- negative on 63 / 148
+  inputs, all fir inputs fitted to 0 -- and roi_breakdown's parts did not add up to the clean ROI on 49 / 148 inputs,
+  by up to +24.5 %, because host time overlapping device work was counted.)
+- **What is measured on the evaluated input** (not yet a no-run prediction; rows list it in `measured_from_target`,
+  `prediction_stage: "S+C"`): its nsys structure (counts, copy sizes and order) and its ncu kernels pass (per-launch
+  instructions, pipe counts, L1 / L2 bytes, shared-memory wavefronts, atomics, occupancy limits and grid of every
+  launch shape; flushed DRAM writes; the flushed DRAM reads of kernels the registry gives no footprint). Never its
+  outcome (ROI, kernel or host time), except in the R2_host oracle. Carrying the per-launch counters from other
+  inputs through the registry's per-unit constants is still open. time_model.py (F0-F5) also uses the input's own
+  range pass and, in F4 / F5, its own measured host time (`from_target_run` in its rows).
 
-Result on the 2026-11-10 measurement (143 inputs with an eps from another input; error = predicted / clean
-median - 1):
+A row without a prediction says why (`why_no_prediction`: no eps from another input, a registry formula that
+raised, HOST terms without constants); shapes without per-launch counters are listed and make the row incomplete
+(left out of the error statistics); every approximation is listed in `fallbacks`. `--no-first-call` and
+`--d2h-untouched-only` select the long-lived costs and the pre-2026-11-13 copy-back model in roi_model.py and
+roi_breakdown.py alike.
+
+Result on the 2026-11-10 measurement with the model of 2026-11-13 (historical; the model changed on 2026-11-24
+and every number is to be redone on new runs, see the Status note; 143 inputs with an eps from another input;
+error = predicted / clean median - 1):
 
 | Level | median abs error | within 20 % | within 2x |
 |---|--:|--:|--:|
@@ -123,8 +163,10 @@ against the measured counters of every registered input. Three kinds of quantity
 | form fixed by the code, constant by the compiler | instructions, shared-memory wavefronts, and FLOPs where the compiler decides them (exp / log, mixed FP32 / FP64 expressions): per block or per unit of work | the constant is the same at every input |
 | fixed by the cache | L2 bytes (and DRAM, from the range pass) | reported only |
 
-All 39 modeled benchmarks have a registry module (2026-11-03; 32 of them written in parallel by five
-delegated sessions from the same brief and reviewed here). Over all 117 registered inputs (counters of
+All 46 Level 1 benchmarks have a registry module. The counts that follow are those of 2026-11-03 (historical:
+39 modules then, 32 of them written in parallel by five delegated sessions from the same brief and reviewed
+here, incl. the four Kokkos Kernels ports removed since; to be redone on new runs, see the Status note). Over
+the 117 inputs registered then (counters of
 every one; graph_coloring's two skipped by the sampling gate): 973 / 973 structure checks (launches,
 blocks, synchronizing calls, copies and their bytes), 193 / 193 FLOP checks and 263 / 265 sector-byte
 checks pass at ratio 1.000000 (spmv's gather as an upper bound: measured / bound 0.974-0.9999), and
@@ -157,22 +199,26 @@ x sector, which the random columns break a few times in ten thousand). Facts the
 
 | File | What it gives | Output |
 |---|---|---|
-| `trace_lib.py` | loads a raw run (meta, timers, `prof/trace.sqlite`), finds the measured window, interval arithmetic, `--latest` run selection | library |
-| `features.py` | kernel types, launches / syncs / copies / bytes per step and per rank, kernel median and mean, busy fraction, top 6 kernels with grid, block, registers, shared memory | one JSON line per run |
+| `trace_lib.py` | loads a raw run (meta, timers, `prof/trace.sqlite`), finds the measured window, interval arithmetic, `--latest` run selection; `newest_file`: the newest VALID measurement file of a pattern, ordered by the date stamp in its path (never as text), skipping `.rN` repetition files, empty files and files a validator rejects, each with a message | library |
+| `features.py` | kernel types, launches / syncs (the ROI markers' cuCtxSynchronize apart: `ctx_sync_calls`) / copies / bytes per step and per rank, copy sizes and the first 8 copies per direction in issue order (`first_sizes`), kernel median and mean, busy fraction, top 6 kernels with grid, block, registers, shared memory | one JSON line per run |
 | `breakdown.py` | the GPU timeline split into kernel / copy / launch_sync / mpi / cpu / profiler / unattributed, plus how much copy time hides under kernels | one JSON line per run |
 | `idle_api.py` | which CUDA runtime and driver calls the host was in while the GPU sat idle | one JSON line per run |
 | `counters.py` | Nsight Compute counters of a registered Level 1 input inside its ROI: a range pass (ROI totals in the real cache state, copies included), a real pass (per-kernel DRAM / L2 bytes in the real cache state, no flush) and a per-launch-shape kernel pass (FLOPs per precision, instructions per pipe, L1/L2/shared traffic, atomics, launch shape, occupancy), weighted with the launch counts of the input's nsys trace | `build/modeling/counters/level1/<b>/<input>/<utc>/counters.json` |
-| `segments.py` | the window cut at host-blocking CUDA calls: per run the segments, launches, host time inside / outside CUDA calls, blocking time, device busy time and their critical path, the most frequent segment shapes | one JSON line per run |
+| `segments.py` | the window cut at host-blocking CUDA calls: per run the segments, launches, host time inside / outside CUDA calls, host time with neither a CUDA call nor device activity (`idle_outside_s`: the ROI model's host time), blocking time, device busy time and their critical path, the most frequent segment shapes | one JSON line per run |
 | `static.py` | per kernel: registers, stack, static shared memory, spills (cuobjdump), SASS instruction count by class | one JSON line per executable |
 | `problem.py` | the problem block: registry params (plus the NPB class headers), size and repeat params, predictability class, workload identity hash | one JSON object |
 | `workloads/<benchmark>.py` | counter model: per kernel, the launches, thread blocks, floating-point operations and global sector bytes of a registered input as formulas of its params, read from the code with file:line citations | Python registry |
-| `workload_check.py` | checks every registry formula against the counters of every registered input (exact quantities: ratio 1; per-unit compiled constants: equal across inputs; ROI copies, allocations, frees, syncs against the nsys trace; footprints against the flushed-cache DRAM reads; host work terms as a fit of the host time outside CUDA calls); nothing else is fitted | PASS / FAIL / INFO lines |
-| `roi_model.py` | time model of the Level 1 ROI under the Level 1 rule: `time_model.py`'s kernels plus issue, syncs, copies, allocations, frees, memsets and HOST terms, with oracle variants (measured DRAM, measured host time) | one JSON line per input + summary |
+| `workload_check.py` | checks every registry formula against the counters of every registered input (exact quantities: ratio 1; per-unit compiled constants: equal across inputs; ROI copies, allocations, frees (FREES), syncs against the nsys trace; first-touch copy-back sizes against the trace's; footprints against the flushed-cache DRAM reads; host work terms as a fit of `host_time`, the host time that adds to the ROI); nothing else is fitted. A formula that raises is a FAIL row with its message; skipped checks are INFO rows; records of removed benchmarks are skipped | PASS / FAIL / INFO lines |
+| `roi_model.py` | time model of the Level 1 ROI under the Level 1 rule: `time_model.py`'s kernels plus issue, syncs, copies, allocations, frees, memsets and HOST terms, with oracle variants (measured DRAM, measured host time); per row the curves used, the fallbacks taken and what was measured on the evaluated input | one JSON line per input + summary |
+| `roi_breakdown.py` | per input, roi_model.py's prediction split into parts (kernels, copies, set-up, sync, memset, other, host), each against the same part measured on the profiled timeline (scaled to the clean ROI), with the registry formula and unit cost behind each; rows whose measured parts do not add up to the clean ROI are listed | JSONL (+ CSV) |
 | `cache_model.py` | DRAM reads of the ROI's kernels from the registry's footprints and the measured L2 curves, checked against the real pass (only the profiled launches) | one JSON line per input + summaries |
 | `time_model.py` | time model (step F): kernel and ROI times from a record's counters and the platform peaks, level by level (F0 roofline ... F5 eps carried from the other inputs), with the error of each level | one JSON line per input + summary |
 | `record.py` | one model record (SCHEMA.md) per input from the above, the timing run record and the platform peaks | JSON |
-| `microbench/run.sh` | builds and runs `sync_cost.cu`, `loop_gap.cu`, `roi_vs_event.cu`, `peaks.cu` on the first visible GPU; on request also `first_call.cu` (fresh-process first and second call of cudaMalloc, H2D, launch, D2H, cudaFree; one process per run, `CUDA_MODULE_LOADING=EAGER first_call <bytes>`), `copy_alloc.cu` (cudaMalloc / cudaFree and synchronous H2D / D2H copies, pageable / pinned / untouched pageable, vs size) and `l2_cache.cu` (working-set sweep across the L2, how much of an upload the L2 keeps, copy-back after a write; argument `ncu` for a run under `ncu --replay-mode application --cache-control none`) | printed (`peaks`, `copy_alloc`, `l2_cache`: JSON) |
-| `tests/run_all.sh` | CPU-only self-tests on synthetic traces and synthetic ncu / cuobjdump output | ok / FAIL lines |
+| `microbench/run.sh` | builds and runs `sync_cost.cu`, `loop_gap.cu`, `roi_vs_event.cu`, `peaks.cu` on the first visible GPU, each under the modeling GPU lock (atomic `mkdir build/modeling/.gpu.lock`); on request also `copy_alloc.cu` (cudaMalloc / cudaFree and synchronous H2D / D2H copies, pageable / pinned / never-touched pages, vs size), `l2_cache.cu` (working-set sweep across the L2, how much of an upload the L2 keeps, copy-back after a write; argument `ncu` for a run under `ncu --replay-mode application --cache-control none`), `first_call` (sweep of `first_call.cu`: fresh-process first and second call of cudaMalloc, H2D, launch, D2H, cudaFree, one process per size and copy-back destination mode, 4 B - 256 MiB) and `d2h_dest` (`d2h_dest_sweep.sh`) | printed (`peaks`, `copy_alloc`, `l2_cache`: JSON); sweeps: a new `build/modeling/platform/<name>-<UTC>.jsonl` per run |
+| `microbench/first_call.cu` | `CUDA_MODULE_LOADING=EAGER first_call <bytes> [written\|untouched]`: the first and second cudaMalloc, H2D, launch, D2H, cudaFree of a fresh process (a third allocation stays alive; copy-back destinations written with a non-zero byte, or fresh mmap'd pages) | one JSON line (`hpcperf-model-first-call-2`) |
+| `microbench/d2h_dest.cu` | `CUDA_MODULE_LOADING=EAGER d2h_dest <bytes> <mode>`: the first and second copy-back of a fresh process by the state of the destination (uploaded from, written, zeroed, calloc'd, untouched, read by the host) | one JSON line (`hpcperf-model-d2h-dest-1`) |
+| `microbench/d2h_dest_sweep.sh` | every (size 4 B - 512 MiB, mode) of `d2h_dest.cu` in a fresh process, REPS rounds, under the GPU lock, into a new file; a failed or incomplete run leaves only `<file>.partial` and exits 1 | `build/modeling/platform/d2h_dest-<UTC>.jsonl` |
+| `tests/run_all.sh` | CPU-only self-tests on synthetic traces, synthetic ncu / cuobjdump output, synthetic records and platform files, and the sweep scripts with a fake nvcc | ok / FAIL lines |
 
 ```bash
 python3 tools/modeling/breakdown.py --latest 3                  # newest profiled run of every Level 3 app/case
@@ -302,12 +348,18 @@ Microbenchmark pitfalls found on the way: `__ldca` / `__ldcg` compile to STRONG 
 path, slower), and one dependent sum per load stream caps a bandwidth test at a quarter of L1. `roi_vs_event` also shows the
 case CUDA events miss: work on another non-blocking stream (a 5 ms kernel read as 4-6 us).
 
-## Verification (2026-11-03)
+## Verification (2026-11-03; self-tests 2026-11-24)
 
-- `tests/run_all.sh`: 7 checks on synthetic traces with hand-computed answers (window rules,
-  sampled and unsampled splits, copy overlap, features, idle API, `--latest`). Each of six injected
-  faults (MPI-wins rule, exclude ranges, anchor choice, copy under kernels, status filter, sync
-  classification) makes at least one check fail.
+- `tests/run_all.sh` (2026-11-24): 27 checks with hand-computed answers -- window rules, sampled and unsampled
+  splits, copy overlap, features (copy issue order, marker syncs), idle API, `--latest`, counters weighting,
+  static, segments (idle host time), workload_check (exact, per-unit, footprints, ALLOCS / FREES, HOST, raising
+  formulas, skipped checks, removed benchmarks), file selection (`newest_file`), cost curves and sweep files, the
+  ROI model's set-up / upload / copy-back / sync / host terms and error paths, roi_breakdown's partition and
+  shared host definition, the sweep scripts (lock, partial runs; fake nvcc), problem.py's SPEC. Each of six
+  injected faults of 2026-11-03 (MPI-wins rule, exclude ranges, anchor choice, copy under kernels, status
+  filter, sync classification) and of eight of 2026-11-24 (flat extrapolation below 1 MiB, every free at the
+  first-call cost, issue order ignored, the clamped host estimate, text-ordered file selection, one sync
+  constant, swallowed HOST errors, unclipped calls in the idle host time) makes at least one check fail.
 - Level 3: `breakdown.py --latest 3` reproduces the five-way table of the 2026-10-06
   characterization report to within 0.1 percentage point (QMCPACK launch/sync 55.63, printed
   there as 55.7).

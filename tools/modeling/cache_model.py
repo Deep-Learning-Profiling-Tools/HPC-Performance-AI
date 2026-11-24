@@ -19,8 +19,10 @@ The working set W (the re-use distance) is taken three ways, all reported (--ws 
   kernel     the kernel's own per-launch footprint, reads + writes (a loop of one kernel over the same data)
   iteration  the sum over the ROI's kernels of one launch's reads + writes (a loop of several kernels)
   min        the smaller of arrays and iteration
---fresh reread (default) takes the re-read curve for the first read after the upload too: the
-microbenchmark's first-read curve misses more than the benchmarks' first launches do below ~64 MiB.
+--fresh reread (default, also FRESH when the module is imported: roi_model.py) takes the re-read curve for the
+first read after the upload too: the microbenchmark's first-read curve misses more than the benchmarks' first
+launches do below ~64 MiB. (l2_cache.cu uploaded that curve's data from a calloc'd host buffer until 2026-11-24,
+i.e. from lazily zero-filled pages; to be measured again with the written buffer of the fixed source.)
 Result 2026-11-10 (145 inputs, the first 150 ROI launches each; inputs moving >= 1 MB): arrays + reread is
 best -- C1 within 1.5x of the measured DRAM reads on 51 / 83 inputs, median 1.06x, p75 3.5x; no reuse (C0)
 48 / 83, p75 10x; C2 57 / 83. kernel / iteration under-state the loop's working set (p75 13-27x).
@@ -38,7 +40,6 @@ launches x the mean of the profiled launches):
       no-run prediction: it shows how much of C1's error those kernels carry)
 """
 import argparse
-import glob
 import json
 import math
 import os
@@ -46,6 +47,7 @@ import statistics
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import trace_lib as T  # noqa: E402
 import workloads as W  # noqa: E402
 import workload_check as WC  # noqa: E402
 
@@ -98,7 +100,10 @@ def profiled_real(rec):
     return out
 
 
-FRESH = "first_read_after_upload_fresh_l2"
+# the curve of the first read after the upload, by --fresh: one default for the CLI, the module and roi_model.py
+FRESH_CURVES = {"upload": "first_read_after_upload_fresh_l2", "reread": "reread_clean"}
+FRESH_DEFAULT = "reread"
+FRESH = FRESH_CURVES[FRESH_DEFAULT]
 
 
 def predict(rec, mod, curves, ws_mode):
@@ -145,16 +150,18 @@ def main():
     ap.add_argument("--curves", default=None, help="default: the newest build/modeling/platform/l2_curves-*.json")
     ap.add_argument("--detail", action="store_true")
     ap.add_argument("--ws", choices=("arrays", "kernel", "iteration", "min"), default="arrays")
-    ap.add_argument("--fresh", choices=("upload", "reread"), default="reread",
-                    help="curve of the first read after the upload (default: the re-read curve)")
+    ap.add_argument("--fresh", choices=tuple(FRESH_CURVES), default=FRESH_DEFAULT,
+                    help=f"curve of the first read after the upload (default: {FRESH_DEFAULT}, the re-read curve)")
     a = ap.parse_args()
-    cpath = a.curves or sorted(glob.glob(os.path.join(REPO, "build", "modeling", "platform", "l2_curves-*.json")))[-1]
+    cpath = a.curves or T.newest_file(os.path.join(REPO, "build", "modeling", "platform", "l2_curves-*.json"))
+    if not cpath:
+        raise SystemExit("no valid build/modeling/platform/l2_curves-*.json (microbench/l2_cache.cu state mode)")
     with open(cpath) as f:
         curves = json.load(f)
     with open(a.records) as f:
         recs = [json.loads(l) for l in f if l.strip()]
     global FRESH
-    FRESH = "first_read_after_upload_fresh_l2" if a.fresh == "upload" else "reread_clean"
+    FRESH = FRESH_CURVES[a.fresh]
     results = {}
     for mode in ("arrays", "kernel", "iteration", "min"):
         rows = []
