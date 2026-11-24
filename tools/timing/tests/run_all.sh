@@ -920,6 +920,15 @@ res="$(. "$TOOLS/lib/collectors.sh"; collector_wrap amd_rocprofv3 /tmp/x 2>/dev/
        echo "$a $b $c ${#COLLECTOR_ARGV[@]} $(backend_env_allow XLA | tr -s ' \n' ' ')")"
 case "$res" in "2 2 0 0 TPU_NAME"*) ok "8b: the measurement side refuses interface-only collectors; XLA allow-list defined" ;;
                *) bad "8b: collector_wrap / backend_env_allow: $res" ;; esac
+res="$(. "$TOOLS/lib/collectors.sh"; unset HPCPERF_NSYS_TRACE HPCPERF_NSYS_SAMPLE
+       collector_wrap nvidia_nsys /tmp/x; echo "${COLLECTOR_ARGV[*]}"
+       HPCPERF_NSYS_SAMPLE=process-tree HPCPERF_NSYS_TRACE=cuda,nvtx,mpi collector_wrap nvidia_nsys /tmp/x
+       echo "${COLLECTOR_ARGV[*]}")"
+case "$res" in
+    *"-t cuda,nvtx -s none --cpuctxsw=none"*"-t cuda,nvtx,mpi --mpi-impl=openmpi -s process-tree --cpuctxsw=none"*)
+        ok "8c: nsys defaults unchanged (-t cuda,nvtx -s none); HPCPERF_NSYS_SAMPLE / HPCPERF_NSYS_TRACE (mpi -> --mpi-impl) override them" ;;
+    *)  bad "8c: collector_wrap nvidia_nsys: $res" ;;
+esac
 
 echo
 echo "=== 9: Level 1 CPU reference is off by default (tools/golden)"
