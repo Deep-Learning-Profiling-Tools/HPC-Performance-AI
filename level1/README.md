@@ -1,9 +1,9 @@
 # Level 1: Standalone GPU Benchmarks
 
-50 selected small GPU benchmarks extracted from six upstream suites and
-repackaged so each one can be configured, built, run, and validated
-independently of its original suite framework. Extraction preserves upstream
-algorithms and workloads; the deliberate exceptions (each documented in the benchmark's README and
+46 selected small GPU benchmarks extracted from five upstream suites (HeCBench,
+RAJAPerf, NPB-GPU, Hetero-Mark, Rodinia) and repackaged so each one can be
+configured, built, run, and validated independently of its original suite
+framework. Extraction preserves upstream algorithms and workloads; the deliberate exceptions (each documented in the benchmark's README and
 commit) are bug fixes -- srad_v1's reduction index (class D), binary_search's query range at
 2^27 elements, bezier_surface's kernel guard and input handling, hotspot_3d's final iterate (the output is
 now the temperature after N steps, upstream returned step N-1), nearest_neighbor's k-nearest selection
@@ -29,9 +29,6 @@ Status legend:
 - `HIP pending` -- upstream has no HIP implementation; porting is deferred.
 - `Borderline Level 1` -- standalone source exceeds the ~2000 LOC guideline;
   flagged for review, not removed.
-- `Working (ported, ...)` -- Kokkos Kernels entries rebuilt as faithful
-  manual ports of the upstream algorithm to plain CUDA/HIP (Option 2); see
-  the benchmark README for port provenance and documented deviations.
 - `Blocked` -- cannot be delivered as specified; see the benchmark README.
 
 LOC measured with cloc over the benchmark's `cuda/` + `common/` (CUDA) and
@@ -53,18 +50,17 @@ tools/timing/measure_level1.sh --build-root build/gcc13 all   # 1 warm-up + 5 cl
 python3 tools/timing/summarize.py                             # JSON per run + summary_level1.csv
 ```
 
-**Correctness.** 41 benchmarks compare their captured outputs with a frozen B200 golden reference
+**Correctness.** 38 benchmarks compare their captured outputs with a frozen B200 golden reference
 (`reference/<input>.json`, raw bytes in the content-addressed golden store; `tools/golden/README.md`);
 several also have correctness-only probe inputs (`purpose: correctness-probe`, never timed). The CPU
 reference implementations stay in the sources and run only with `HPCPERF_CPU_REFERENCE=1`
 (`hpcperf_golden.py make`, once per input) -- no plain run, ctest, registry check or measurement runs
 them. The others: NPB `cg ep ft is mg` (official class values), ao_bench (frozen image hash), lud (the
-residual max|A - L*U| of the captured factors, post-run), gaussian_elimination and graph_coloring
-(property checks). **A fresh clone has no golden store**: until the bundles are published, the
+residual max|A - L*U| of the captured factors, post-run), gaussian_elimination (property check). **A fresh clone has no golden store**: until the bundles are published, the
 tolerance-rule golden checks (most ctests) FAIL with "golden blob ... missing" -- restore it with
 `python3 tools/golden/golden_artifacts.py fetch --from <staging dir>` (tools/golden/DISTRIBUTION.md).
 Measurement sets `HPCPERF_SKIP_VERIFY=1`, which now only switches off the remaining property checks
-(graph_coloring, binary_search's `verify()`); they lie outside the ROI either way. NPB `is` verifies
+(binary_search's `verify()`); they lie outside the ROI either way. NPB `is` verifies
 inside its timed kernels and is recorded as such. See [tools/timing/README.md](../tools/timing/README.md) and
 [tools/timing/roi/README.md](../tools/timing/roi/README.md).
 
@@ -118,17 +114,13 @@ inside its timed kernels and is recorded as such. See [tools/timing/README.md](.
 | needleman_wunsch | Rodinia | Performs global sequence alignment with dynamic programming. | working | pending | 305 | - | Working |
 | pathfinder | Rodinia | Finds minimum-cost paths through a grid. | working | pending | 172 | - | Working |
 | srad_v1 | Rodinia | Applies speckle-reducing anisotropic diffusion. | working | pending | 628 | - | Working |
-| graph_coloring | Kokkos Kernels | Assigns colors to graph vertices without conflicts. | working | untested | 244 | 244 | Working (ported, VBBIT) |
-| spadd | Kokkos Kernels | Adds two sparse matrices. | working | untested | 312 | 312 | Working (ported, sorted) |
-| spgemm | Kokkos Kernels | Multiplies two sparse matrices. | working | untested | 393 | 393 | Working (ported, KKMEM numeric) |
-| spmv | Kokkos Kernels | Multiplies a sparse matrix by a dense vector. | working | untested | 200 | 200 | Working (ported, perf_test kk) |
 
-Summary: 50/50 Working (CUDA validated): 16 HeCBench, 10 RAJAPerf, 5 NPB-GPU,
-5 Hetero-Mark, 10 Rodinia, 4 Kokkos Kernels. The four Kokkos Kernels entries
-marked "ported" are faithful manual ports of the upstream algorithms to plain
-CUDA/HIP (per-benchmark READMEs list exactly what was ported verbatim and any
-documented deviations). Selection change (2026-08-31): triangle_counting
-(Kokkos Kernels) was removed and replaced by murmurhash3 (HeCBench) because
-upstream Kokkos Kernels has no GPU triangle-counting implementation to
-extract (its GPU functor is an empty stub). One Working benchmark (mg) is
+Summary: 46/46 Working (CUDA validated): 16 HeCBench, 10 RAJAPerf, 5 NPB-GPU, 5 Hetero-Mark,
+10 Rodinia. Selection changes: (2026-11-24) the four Kokkos Kernels entries (graph_coloring, spadd,
+spgemm, spmv) were removed -- they were manual CUDA/HIP ports written for this repository, not
+extractions of upstream code, and a provenance audit against Kokkos Kernels 23a699f found their
+workloads, defaults and parts of their algorithms to be the port's own (their sources remain in the
+git history); (2026-08-31) triangle_counting (Kokkos Kernels) was removed and replaced by murmurhash3
+(HeCBench) because upstream Kokkos Kernels has no GPU triangle-counting implementation to extract
+(its GPU functor is an empty stub). One Working benchmark (mg) is
 flagged Borderline Level 1 (~2.2k LOC).

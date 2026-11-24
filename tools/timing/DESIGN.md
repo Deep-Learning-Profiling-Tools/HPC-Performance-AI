@@ -105,7 +105,7 @@ their schema (`hpcperf-timing-1`).
 
 ### 4.2 Level 1 (`level1/`, commit `e6f9a44` and earlier)
 
-* All 50 benchmarks: `#include "hpcperf_roi.h"` and `HPCPERF_ROI_*` markers in the CUDA
+* All Level 1 benchmarks (50 then, 46 since the Kokkos Kernels ports were removed 2026-11-24): `#include "hpcperf_roi.h"` and `HPCPERF_ROI_*` markers in the CUDA
   sources and in the 40 HIP ports (Hetero-Mark's shared `common/benchmark_runner.cc`
   covers both), a 3-line `target_include_directories` block in each `CMakeLists.txt`,
   and a "Measurement markers" paragraph in each benchmark README. Pure insertions;

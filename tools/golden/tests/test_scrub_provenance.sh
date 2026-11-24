@@ -185,13 +185,15 @@ print(f"   committed references: {n['scrub']} would change, {n['clean']} already
 PY
 [ "$rc" = 0 ] && ok "4a: every committed reference of a known schema scrubs without refusal, idempotently, nothing outside the provenance changes" || bad "4a: rc=$rc"
 "$PY" - "$REPO" "$TOOLS" <<'PY'; rc=$?
-import subprocess, sys
+import os, subprocess, sys
 R, T = sys.argv[1:3]
 sys.path.insert(0, T); import scrub_provenance as sp
 files = [l for l in subprocess.run(["git", "-C", R, "ls-files", "level*/*/reference/*.json", "level*/*/reference/*/*.json"],
                                    capture_output=True, text=True).stdout.split() if l]
 n = {"fixed point": 0, "no rule": 0}
 for f in files:
+    if not os.path.exists(f"{R}/{f}"):      # deleted in the working tree, the deletion not yet committed
+        continue
     raw = open(f"{R}/{f}").read()
     try:
         out = sp.scrub_text(raw, f, [])[0]

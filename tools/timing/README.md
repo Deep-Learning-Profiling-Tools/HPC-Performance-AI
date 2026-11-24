@@ -68,7 +68,7 @@ result in host memory -- device allocation, uploads and the result copy-back ins
 context (`cudaFree(0)` + `CUDA_MODULE_LOADING=EAGER`) outside, no in-process warm-up. The markers are a no-op
 unless measuring, so builds, ctest and `validate.sh` are unchanged. The API
 (C/C++, Fortran, Python), the placement rule and how to onboard an application:
-[roi/README.md](roi/README.md). All 50 Level 1 benchmarks (CUDA and HIP sources)
+[roi/README.md](roi/README.md). All 46 Level 1 benchmarks (CUDA and HIP sources)
 and all 26 Level 2 applications carry markers; where each ROI sits is recorded at
 the markers, in each Level 2 README and in `cases/level*_apps.tsv`.
 
@@ -81,7 +81,7 @@ One set of markers serves two measurements:
 
 | | Level 1 | Level 2 | Level 3 |
 |---|---|---|---|
-| unit | 51 cases of 50 benchmark binaries | 28 cases of 24 `level2/<app>/run.sh` | 10 cases of 10 `level3/<app>/run.sh`, 2 GPUs each |
+| unit | 47 cases of 46 benchmark binaries | 28 cases of 24 `level2/<app>/run.sh` | 10 cases of 10 `level3/<app>/run.sh`, 2 GPUs each |
 | region | ROI markers | ROI markers | **the application's own loop timer** (no markers, see below) |
 | runs per case | 1 warm-up + 5 clean + 1 profiled | 1 warm-up (discarded) + 3 clean + 1 profiled | 0 whole-process warm-up + 3 fixed clean + 1 separate profiled (QMCPACK: 3 clean, no profiled run by default); headline = median of the 3, spread (max - min) / median <= 10 % or UNSTABLE, no adaptive extension (final, 2026-10-03; the campaigns before it had 1 clean run) |
 | verification | outside the ROI; no CPU reference runs (default off, `tools/golden`); `HPCPERF_SKIP_VERIFY=1` also skips the remaining property checks | outside the ROI; `validate.sh` is never called | outside; `validate.sh` is never called, and only 2 of the 10 timing inputs are ones it checks |
@@ -293,7 +293,7 @@ first, then `$HPCPERF_CTEST`, then a `PATH` ctest only if `ctest --version` work
 (ao_bench, gaussian_elimination, lud; nine before 2026-10-26) are wrapped by a
 repo-authored `verify.py`; their inner argv is obtained by importing the wrapper
 with `subprocess.run` intercepted, so the binary is measured directly and no
-wrapper is modified. The 41 benchmarks whose ctest runs the golden runner
+wrapper is modified. The 38 benchmarks whose ctest runs the golden runner
 (`tools/golden/hpcperf_golden.py run`) record the binary with the registry
 input's arguments (wrapper `golden`); the rest run their binary directly.
 
@@ -555,7 +555,7 @@ their captured outputs with the frozen B200 golden reference (`tools/golden/READ
 `hpcperf_golden.py make` is the only caller of the switch, once per input). The clean
 environment of a measurement never passes `HPCPERF_CPU_REFERENCE` and cases cannot set it
 (reserved name). `measure_level1.sh` still sets `HPCPERF_SKIP_VERIFY=1`, which now only
-switches off the checks that are not CPU references (graph_coloring's validity scan, binary_search's
+switches off the checks that are not CPU references (binary_search's
 `verify()` property check -- on by default since 2026-10-27 -- and lud's upstream host recomposition, which
 since 2026-10-27 runs only with `HPCPERF_CPU_REFERENCE=1`: lud's default check is the post-run residual of the
 captured factors, `level1/lud/lud_residual_check.py`, which a measurement never runs); `--keep-verify` leaves

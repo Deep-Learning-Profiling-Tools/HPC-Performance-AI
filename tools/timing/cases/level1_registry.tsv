@@ -79,8 +79,6 @@ ft	class-c	class-c	1	{REPO}/build/ft/cuda-classC/ft_cuda	-	{REPO}/build/ft/cuda-
 gaussian_elimination	matrix208	matrix208	1	{REPO}/build/gaussian_elimination/cuda/gaussian_elimination_cuda	-f '{REPO}/level1/gaussian_elimination/data/matrix208.txt'	{REPO}/build/gaussian_elimination/cuda	-	1800
 gaussian_elimination	s1024	s1024	1	{REPO}/build/gaussian_elimination/cuda/gaussian_elimination_cuda	-s 1024	{REPO}/build/gaussian_elimination/cuda	-	1800
 gaussian_elimination	s4096	s4096	1	{REPO}/build/gaussian_elimination/cuda/gaussian_elimination_cuda	-s 4096	{REPO}/build/gaussian_elimination/cuda	-	1800
-graph_coloring	nv200000	nv200000	1	{REPO}/build/graph_coloring/cuda/graph_coloring_cuda	-	{REPO}/build/graph_coloring/cuda	-	1800
-graph_coloring	nv1000000	nv1000000	1	{REPO}/build/graph_coloring/cuda/graph_coloring_cuda	--nv 1000000	{REPO}/build/graph_coloring/cuda	-	1800
 histogram	w1920-h1080	w1920-h1080	1	{REPO}/build/histogram/cuda/histogram_cuda	--i=100	{REPO}/build/histogram/cuda	-	1800
 histogram	w3840-h2160	w3840-h2160	1	{REPO}/build/histogram/cuda/histogram_cuda	--i=100 --width=3840 --height=2160	{REPO}/build/histogram/cuda	-	1800
 histogram	w7680-h4320	w7680-h4320	1	{REPO}/build/histogram/cuda/histogram_cuda	--i=100 --width=7680 --height=4320	{REPO}/build/histogram/cuda	-	1800
@@ -135,17 +133,6 @@ pathfinder	c2000000-r250-p20	c2000000-r250-p20	1	{REPO}/build/pathfinder/cuda/pa
 pressure	size1000000	size1000000	1	{REPO}/build/pressure/cuda/pressure_cuda	-	{REPO}/build/pressure/cuda	-	1800
 pressure	size4000000	size4000000	1	{REPO}/build/pressure/cuda/pressure_cuda	4000000 700	{REPO}/build/pressure/cuda	-	1800
 pressure	size16000000	size16000000	1	{REPO}/build/pressure/cuda/pressure_cuda	16000000 700	{REPO}/build/pressure/cuda	-	1800
-spadd	m10000	m10000	1	{REPO}/build/spadd/cuda/spadd_cuda	-	{REPO}/build/spadd/cuda	-	1800
-spadd	m100000	m100000	1	{REPO}/build/spadd/cuda/spadd_cuda	--m 100000 --n 100000	{REPO}/build/spadd/cuda	-	1800
-spadd	m100000-r100	m100000-r100	1	{REPO}/build/spadd/cuda/spadd_cuda	--m 100000 --n 100000 --repeat 100	{REPO}/build/spadd/cuda	-	1800
-spadd	m1000000-r20	m1000000-r20	1	{REPO}/build/spadd/cuda/spadd_cuda	--m 1000000 --n 1000000 --repeat 20	{REPO}/build/spadd/cuda	-	1800
-spgemm	m10000	m10000	1	{REPO}/build/spgemm/cuda/spgemm_cuda	-	{REPO}/build/spgemm/cuda	-	1800
-spgemm	m100000	m100000	1	{REPO}/build/spgemm/cuda/spgemm_cuda	--m 100000	{REPO}/build/spgemm/cuda	-	1800
-spmv	s110503	s110503	1	{REPO}/build/spmv/cuda/spmv_cuda	-	{REPO}/build/spmv/cuda	-	1800
-spmv	s442012	s442012	1	{REPO}/build/spmv/cuda/spmv_cuda	-s 442012	{REPO}/build/spmv/cuda	-	1800
-spmv	s1768048	s1768048	1	{REPO}/build/spmv/cuda/spmv_cuda	-s 1768048	{REPO}/build/spmv/cuda	-	1800
-spmv	s7072192	s7072192	1	{REPO}/build/spmv/cuda/spmv_cuda	-s 7072192	{REPO}/build/spmv/cuda	-	1800
-spmv	s28288768	s28288768	1	{REPO}/build/spmv/cuda/spmv_cuda	-s 28288768	{REPO}/build/spmv/cuda	-	1800
 srad_v1	iter100	iter100	1	{REPO}/build/srad_v1/cuda/srad_v1_cuda	100 0.5 502 458 '{REPO}/level1/srad_v1/data/image.pgm'	{REPO}/build/srad_v1/cuda	-	1800
 srad_v1	iter500	iter500	1	{REPO}/build/srad_v1/cuda/srad_v1_cuda	500 0.5 502 458 '{REPO}/level1/srad_v1/data/image.pgm'	{REPO}/build/srad_v1/cuda	-	1800
 srad_v1	iter2000	iter2000	1	{REPO}/build/srad_v1/cuda/srad_v1_cuda	2000 0.5 502 458 '{REPO}/level1/srad_v1/data/image.pgm'	{REPO}/build/srad_v1/cuda	-	1800

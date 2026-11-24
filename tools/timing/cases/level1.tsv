@@ -34,7 +34,6 @@ fir	default	{BUILD}/level1/fir/fir_cuda	-y 1024 -x 4096	{BUILD}/level1/fir	600	g
 floyd_warshall	default	{BUILD}/level1/floyd_warshall/floyd_warshall_cuda	-	{BUILD}/level1/floyd_warshall	1200	golden	PASS: golden check
 ft	default	{BUILD}/level1/ft/ft_cuda	-	{BUILD}/level1/ft	1200	direct	Verification    =               SUCCESSFUL
 gaussian_elimination	default	{BUILD}/level1/gaussian_elimination/gaussian_elimination_cuda	-f {REPO}/level1/gaussian_elimination/data/matrix208.txt	{BUILD}/level1/gaussian_elimination	900	verify.py	PASS
-graph_coloring	default	{BUILD}/level1/graph_coloring/graph_coloring_cuda	-	{BUILD}/level1/graph_coloring	900	direct	PASS
 histogram	default	{BUILD}/level1/histogram/histogram_cuda	--i=100	{BUILD}/level1/histogram	600	golden	PASS: golden check
 hotspot	default	{BUILD}/level1/hotspot/hotspot_cuda	512 2 2 {REPO}/level1/hotspot/data/temp_512 {REPO}/level1/hotspot/data/power_512 output.out	{BUILD}/level1/hotspot	900	golden	PASS: golden check
 hotspot_3d	default	{BUILD}/level1/hotspot_3d/hotspot_3d_cuda	64 8 100 {REPO}/level1/hotspot_3d/data/power_64x8 {REPO}/level1/hotspot_3d/data/temp_64x8 output.out	{BUILD}/level1/hotspot_3d	900	golden	PASS: golden check
@@ -52,7 +51,4 @@ needleman_wunsch	default	{BUILD}/level1/needleman_wunsch/needleman_wunsch_cuda	2
 pagerank	default	{BUILD}/level1/pagerank/pagerank_cuda	-i {BUILD}/level1/pagerank/data/16384.data	{BUILD}/level1/pagerank	600	golden	PASS: golden check
 pathfinder	default	{BUILD}/level1/pathfinder/pathfinder_cuda	100000 100 20	{BUILD}/level1/pathfinder	900	golden	PASS: golden check
 pressure	default	{BUILD}/level1/pressure/pressure_cuda	-	{BUILD}/level1/pressure	900	golden	PASS: golden check
-spadd	default	{BUILD}/level1/spadd/spadd_cuda	-	{BUILD}/level1/spadd	900	golden	PASS: golden check
-spgemm	default	{BUILD}/level1/spgemm/spgemm_cuda	-	{BUILD}/level1/spgemm	900	golden	PASS: golden check
-spmv	default	{BUILD}/level1/spmv/spmv_cuda	-	{BUILD}/level1/spmv	900	golden	PASS: golden check
 srad_v1	default	{BUILD}/level1/srad_v1/srad_v1_cuda	100 0.5 502 458 {REPO}/level1/srad_v1/data/image.pgm	{BUILD}/level1/srad_v1	900	golden	PASS: golden check

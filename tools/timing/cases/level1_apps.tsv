@@ -43,7 +43,6 @@ fir	Hetero-Mark	cuda,hip	-	outside	-	-
 floyd_warshall	RAJAPerf	cuda,hip	-	outside	-	-
 ft	NPB-GPU	cuda,hip	-	outside	-	-
 gaussian_elimination	Rodinia	cuda	device clean-up (cudaFree) before the host back substitution; verbose printing of the eliminated matrices	none	-	checked outside the binary by verify.py (ctest wrapper)
-graph_coloring	Kokkos-Kernels	cuda,hip	-	outside	-	-
 histogram	HeCBench	cuda,hip	-	outside	-	-
 hotspot	Rodinia	cuda	-	none	-	output captured after the ROI and compared with the frozen golden reference (tools/golden; ctest runs hpcperf_golden.py run); verify.py is only the one-time CPU validation of that reference
 hotspot_3d	Rodinia	cuda	-	outside	-	-
@@ -61,7 +60,4 @@ needleman_wunsch	Rodinia	cuda	-	none	-	output captured after the ROI and compare
 pagerank	Hetero-Mark	cuda,hip	-	outside	-	-
 pathfinder	Rodinia	cuda	-	none	-	output captured after the ROI and compared with the frozen golden reference (tools/golden; ctest runs hpcperf_golden.py run); verify.py is only the one-time CPU validation of that reference
 pressure	RAJAPerf	cuda,hip	-	outside	-	-
-spadd	Kokkos-Kernels	cuda,hip	-	outside	-	-
-spgemm	Kokkos-Kernels	cuda,hip	-	outside	-	-
-spmv	Kokkos-Kernels	cuda,hip	golden output poison (tools/golden) before the timed loop	outside	-	-
 srad_v1	Rodinia	cuda	-	none	-	output captured after the ROI and compared with the frozen golden reference (tools/golden; ctest runs hpcperf_golden.py run); verify.py is only the one-time CPU validation of that reference

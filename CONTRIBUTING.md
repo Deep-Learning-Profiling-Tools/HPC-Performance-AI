@@ -37,7 +37,7 @@ Adding or updating a Level 1 benchmark:
 
 ```text
 level1/bfs
-level1/spmv
+level1/lud
 level1/murmurhash3
 level1/hotspot-hip
 ```
@@ -74,7 +74,7 @@ Bug fixes:
 
 ```text
 fix/bfs-validation
-fix/spgemm-input
+fix/pathfinder-input
 ```
 
 Documentation:
@@ -165,7 +165,7 @@ level1/bfs-hip
 ```
 
 for adding HIP support to BFS rather than combining unrelated changes to BFS,
-SpMV, the environment setup, and documentation in the same pull request.
+LUD, the environment setup, and documentation in the same pull request.
 
 A pull request should briefly describe:
 

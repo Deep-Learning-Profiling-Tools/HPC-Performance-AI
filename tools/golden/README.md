@@ -14,7 +14,7 @@ checks -- upstream's where upstream defines one; where upstream's check was miss
 see a wrong result, or did not observe the output, a project criterion fixed from measured
 legitimate vs wrong implementations and documented in the benchmark's README and `basis` (nbody
 positions / velocities and kinetic energy, pagerank, hotspot_3d's max_abs gate, the correctness
-probes, e.g. spmv's probe-real and srad_v1's probe-edges-n20). A legitimate implementation on another
+probes, e.g. srad_v1's probe-edges-n20). A legitimate implementation on another
 architecture (another FMA contraction, libm, summation order) therefore passes exactly when it
 would have passed the CPU comparison at that tolerance (see "Tolerance budget").
 
@@ -36,7 +36,7 @@ would have passed the CPU comparison at that tolerance (see "Tolerance budget").
 | `HPCPERF_CPU_REFERENCE=1` | the benchmark runs its own CPU reference and prints its pass line; also enables the offline CPU cross-check scripts of Level 2 (`check_sequential.sh`, `check_reference.sh`, `validate.sh` offline mode) | **only** `hpcperf_golden.py make` (or a person, explicitly). `tools/inputs` measure/check and `tools/timing` drop it from the environment; `tools/timing` cases cannot set it |
 | `HPCPERF_GOLDEN_DUMP=<dir>` | the program writes each declared output to `<dir>/<name>.bin` plus one line in `<dir>/manifest.jsonl` (name, dtype, count, bytes, sha256) | the `check:` block (`run_env`), `make`, `run` |
 | `HPCPERF_GOLDEN_MODE=hash` | record the sha256 only (huge outputs compared exactly, e.g. channel_shuffle's 23-30 GB) | the benchmark's `golden.mode` |
-| `HPCPERF_SKIP_VERIFY=1` | unchanged meaning for the remaining property checks of the GPU output (lud, graph_coloring, binary_search's `verify()`, which runs by default next to the golden comparison); for every other converted benchmark it is implied | `tools/timing` |
+| `HPCPERF_SKIP_VERIFY=1` | unchanged meaning for the remaining property checks of the GPU output (lud, binary_search's `verify()`, which runs by default next to the golden comparison); for every other converted benchmark it is implied | `tools/timing` |
 | `HPCPERF_RANDOM_SEED=time\|<n>` | fir / color_histogram only: a non-registered random input (the registered inputs use seed 1); such a run FAILs the golden check, and tools/inputs, tools/golden run and tools/timing never pass it on | a person, explicitly |
 | `HPCPERF_GOLDEN_STORE=<dir>` | where the raw bytes of tolerance-compared outputs live (default `<repo>/.golden-store`) | the environment |
 
@@ -81,11 +81,11 @@ Rules (each reproduces the benchmark's existing check -- metric and tolerance --
 |---|---|---|
 | `exact` | sha256 equality | integers, permutations, bitwise-checked outputs (memcmp / ==) |
 | `max_abs` | max \|a - g\| | e.g. adam, bilateral_filter, black_scholes, burgers_equation, nbody positions / velocities, hotspot_3d's gate |
-| `max_rel1p` | max \|a - g\| / (1 + \|g\|) | RAJAPerf `compareArrays`, spadd, spgemm, backprop, hotspot, nearest_neighbor |
+| `max_rel1p` | max \|a - g\| / (1 + \|g\|) | RAJAPerf `compareArrays`, backprop, hotspot, nearest_neighbor |
 | `max_rel` | max \|a - g\| / \|g\| | pagerank, Kripke, nbody kinetic energy |
 | `max_relabs` | max \|a - g\| / (rtol \|g\| + atol), tol 1 | ExaCMech |
 | `l1_rel` | Σ\|a - g\| / Σ\|g\| | bezier_surface |
-| `l2_rel_sq` | Σ(a - g)² / Σg² | spmv |
+| `l2_rel_sq` | Σ(a - g)² / Σg² | none since spmv's removal (2026-11-24) |
 | `rmse` | sqrt(mean (a - g)²) | hotspot_3d |
 | `trunc_int` | max \|trunc a - trunc g\| and the share of pixels that differ by >= 1 | srad_v1 (an (int)-written image) |
 
@@ -211,8 +211,7 @@ without the CPU reference, capturing, then checks.
 * `lud`: reference-free, the captured factors' residual max |A - L*U| <= 1e-4 (upstream's criterion, evaluated in
   float64 after the run by `level1/lud/lud_residual_check.py`, ~2 s at -s 8192; upstream's single-thread O(n^3)
   host recomposition runs only with `HPCPERF_CPU_REFERENCE=1`). `gaussian_elimination` (residual of the printed
-  solution), `graph_coloring` (validity; its valid colorings are not unique and differ run to run): property
-  checks, unchanged.
+  solution): a property check, unchanged.
 * `ao_bench`: already a frozen B200 image hash (`reference/iter100.sha256`), unchanged.
 
 ## Known limitations (2026-10-28)

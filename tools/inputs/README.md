@@ -349,7 +349,7 @@ analytic or upstream-published results (p3_heat3d's closed-form `L2_norm`).
 
 **No CPU reference at run time (2026-10-26, decision of the project owner).** No measurement, no
 check and no optimization candidate runs a benchmark's CPU reference implementation. Where the
-correctness criterion used to be "recompute on the CPU and compare" (Level 1 -- 41 benchmarks carry
+correctness criterion used to be "recompute on the CPU and compare" (Level 1 -- 38 benchmarks carry
 golden references now --, Level 2 Kripke and ExaCMech), the oracle is the frozen B200 golden reference
 of the input (`tools/golden`): the outputs of the unmodified build, frozen once after that CPU
 reference validated them, compared with the benchmark's metric and tolerance minus the golden's own
@@ -357,7 +357,7 @@ measured deviation from the CPU reference (so the criterion is not loosened by t
 and tolerance are upstream's where upstream defines one; where upstream's check was missing or did not
 observe the output, they are project criteria fixed from measured legitimate vs wrong envelopes and
 documented per benchmark (nbody positions/velocities and KE relative 1e-4, pagerank 3e-5 / 1e-5,
-hotspot_3d's max_abs gate, spmv's probe-real, srad_v1's probe, the correctness-probe inputs). The
+hotspot_3d's max_abs gate, srad_v1's probe, the correctness-probe inputs). The
 validate.sh default paths of Level 2 Branson, Remhos, hipBone and Nekbone and of Level 3 Nyx (check [3])
 changed the same way: frozen references instead of a CPU/Serial rerun (per-application README,
 "Modes"). The CPU references stay in the sources for that one-time validation and run only with an

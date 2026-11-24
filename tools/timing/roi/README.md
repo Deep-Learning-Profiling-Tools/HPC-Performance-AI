@@ -146,8 +146,7 @@ only what no implementation of the task can change stays outside.
   measured) and module loading never fall inside. `HPCPERF_ROI_BEGIN_SYNC` itself does not
   create a context (`cuCtxSynchronize` of an already-loaded runtime only).
 * **Inside:** everything derived from the input -- device allocation, uploads, tables that
-  depend only on parameters, data-dependent preprocessing (row sorts, key packing, the spgemm
-  host symbolic phase), the computation with all its repetitions, host steps of the algorithm,
+  depend only on parameters, data-dependent preprocessing (key packing), the computation with all its repetitions, host steps of the algorithm,
   the copy of the result to the host, and host work that produces the checked result
   (gaussian back substitution, the ep reduction, the needleman_wunsch traceback).
 * **After `END`:** what only consumes the result -- checks, golden capture, printing, files,
@@ -158,7 +157,7 @@ only what no implementation of the task can change stays outside.
   printing, and clean-up between computation steps (gaussian's `cudaFree`).
 * **No in-process warm-up.** The task is measured once, cold except for the context and the
   modules. Upstream warm-ups are removed (aes, black_scholes, color_histogram, fir, pagerank:
-  the warm-up `Run()`; atomic_reduction, block_scan, histogram, spmv, cg, ft, is, mg); a check
+  the warm-up `Run()`; atomic_reduction, block_scan, histogram, cg, ft, is, mg); a check
   that compared a warm-up result now compares the timed result, after the ROI. The measurement's
   whole-process warm-up run is a separate process: nothing in device memory survives it (a new
   process's allocations are zeroed, checked on dgx003), so it only warms file and JIT caches.

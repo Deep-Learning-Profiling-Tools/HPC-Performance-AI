@@ -933,14 +933,14 @@ esac
 echo
 echo "=== 9: Level 1 CPU reference is off by default (tools/golden)"
 # Every skip switch of a CPU reference is the golden gate (hpcperf_cpu_reference_enabled: off unless
-# HPCPERF_CPU_REFERENCE=1). lud (L*U residual) and graph_coloring (validity scan) keep the plain
+# HPCPERF_CPU_REFERENCE=1). lud (L*U residual) and binary_search (verify()) keep the plain
 # HPCPERF_SKIP_VERIFY switch: their checks are property checks, not CPU references. No source enables
 # the CPU reference by itself.
 res="$(python3 - "$REPO" <<'PY'
 import glob, os, re, sys
 repo = sys.argv[1]
 defn = re.compile(r"\bhpcperf_skip_verify\s*\(\s*(void)?\s*\)\s*\{")
-keep_old = ("lud", "graph_coloring", "binary_search")   # property checks of the GPU output, not CPU references
+keep_old = ("lud", "binary_search")   # property checks of the GPU output, not CPU references
 defs = bad = 0; notes = []
 for f in sorted(glob.glob(os.path.join(repo, "level1", "*", "*", "*"))):
     if not os.path.isfile(f) or f.split(os.sep)[-2] not in ("cuda", "common", "hip"):
@@ -961,7 +961,7 @@ print(defs, bad, " ".join(notes[:6]))
 PY
 )"
 set -- $res; patched="$1"; nbad="$2"; shift 2; badlog="$*"
-[ "$patched" -ge 20 ] && [ "$nbad" = 0 ] && ok "9a: $patched definitions of the switch; every CPU-reference one is the golden gate (off by default), lud / graph_coloring keep their property-check switch" \
+[ "$patched" -ge 20 ] && [ "$nbad" = 0 ] && ok "9a: $patched definitions of the switch; every CPU-reference one is the golden gate (off by default), lud / binary_search keep their property-check switch" \
                                        || bad "9a: $patched definitions, $nbad not gated by hpcperf_cpu_reference_enabled: $badlog"
 
 echo
@@ -1094,7 +1094,7 @@ if not amg or sorted(x["case"] for x in amg["cases"]) != ["default", "n128", "n1
 b = [x for x in apps2.get("appb", {}).get("cases", []) if x["case"] == "default"]
 if not b or (b[0]["cells"].get("test-platform") or {}).get("run", {}).get("status") != "roi_missing":
     bad.append("a combination without a successful run does not carry its status")
-if len(D["levels"]["1"]) < 50:
+if len(D["levels"]["1"]) < 46:
     bad.append("Level 1 benchmarks from the case tables are missing")
 if "</script><script>alert" in h or "alert(1)" not in h:
     bad.append("an operation name was not kept as inert JSON text")
