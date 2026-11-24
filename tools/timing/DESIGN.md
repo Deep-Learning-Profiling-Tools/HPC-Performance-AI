@@ -26,7 +26,12 @@ computation:
 
 The requirements that shaped the design:
 
-1. Time **only the computation** -- no start-up, set-up, warm-up or verification.
+1. Time **the work the benchmark does for its result, and nothing else** -- no start-up, warm-up or
+   verification. Level 2/3: the time loop / solve, without one-time set-up. **Level 1 since 2026-11-09**
+   (the Level 1 rule of `roi/README.md`): the whole task for one input, from the input in host memory to
+   the checked result in host memory -- device allocation, uploads and the result copy-back are inside,
+   the device context (`cudaFree(0)` + `CUDA_MODULE_LOADING=EAGER`) is outside, there is no in-process
+   warm-up.
 2. **Many inputs per application**, and applications added later, without changing
    the method.
 3. **Hardware neutrality**: other GPUs (AMD) and TPUs must fit without rewriting the
@@ -38,7 +43,7 @@ The requirements that shaped the design:
 
 | decision | why | consequence |
 |---|---|---|
-| The **region of interest (ROI)** is declared in each benchmark's source with markers (`HPCPERF_ROI_BEGIN/END`, `..._EXCLUDE_...`) | Only the source knows where the computation starts and ends; inferring it from a trace or from printed timers is guesswork | Every Level 1/2 source carries markers, inserted without changing any upstream line; ctest/validate.sh are unchanged because the markers are a no-op unless measuring |
+| The **region of interest (ROI)** is declared in each benchmark's source with markers (`HPCPERF_ROI_BEGIN/END`, `..._EXCLUDE_...`) | Only the source knows where the computation starts and ends; inferring it from a trace or from printed timers is guesswork | Every Level 1/2 source carries markers; ctest/validate.sh are unchanged because the markers are a no-op unless measuring. Level 2: pure insertions (no upstream line changed). Level 1 since 2026-11-09: not pure insertions -- the in-process warm-ups were removed and the checks that compared a warm-up result now compare the timed one (driver code, never a kernel or a number; commented where made) |
 | **One set of markers, two runs**: clean runs (markers log their own timestamps, no profiler) give the headline `roi_wall_s`; a profiled run gives the device picture clipped to the same markers | The profiler inflates host time but not device timestamps | The headline carries no profiler overhead; the inflation is reported (`roi_profiler_inflation`), not hidden |
 | **Placement rule**: per-step work, copies and scalar diagnostics inside; one-time set-up, warm-up, final checks and output outside; bulk output and in-loop checks excluded; upstream's own timed region is the anchor | Makes the ROI of different applications comparable and reviewable | `tools/timing/roi/README.md`; each placement is described at the markers, in each Level 2 README and in `cases/*_apps.tsv` |
 | **Vendor code only in collector adapters**; analysis works on a canonical model (markers + device intervals in 8 neutral categories) | A new platform must not touch the analysis | NVIDIA adapter done; AMD and TPU adapters are contracts that refuse; a `none` collector gives ROI time and FOM on any hardware |
@@ -93,11 +98,12 @@ The requirements that shaped the design:
 | `probes/device.py` | neutral device descriptor and `platform_id`; AMD / TPU probes refuse |
 | `probes/conformance/` | admission test: `probe.cu`, `expected.json`, `check.py`, `run_conformance.sh` |
 | `platforms/nvidia-b200.cuda13.2.json` | the conformance record of the one platform measured so far |
-| `cases.py`, `cases/*.tsv` | case tables and their resolver (identity, inputs, sweeps, refusal rules) |
+| `cases.py`, `cases/*.tsv` | case tables and their resolver (identity, inputs, sweeps, refusal rules); `check` also holds the Level 1 sources against `level1_apps.tsv` (verify_vs_roi values, roi_excludes vs EXCLUDE markers, the device context created before the ROI) |
+| `buildcheck.py` | Level 1: is an executable built from the current sources (`stale`: the stale-binary refusal, incl. an NPB class build's copy and manifest), and the build provenance of a record (`provenance`: flag-file hash, dirty-tree hash) |
 | `gen_cases.py` | generates `cases/level1.tsv` from ctest (one case per ctest test) |
 | `summarize.py` | raw data -> JSON per run, CSV per level, then the page |
 | `report.py`, `report_assets/` | the interactive page and its Markdown twin |
-| `tests/run_all.sh` | 54 CPU-only checks |
+| `tests/run_all.sh` | the CPU-only self-tests (102 checks + 1 that needs `node`, 2026-11-24) |
 | `README.md`, `SCHEMA.md`, `roi/README.md`, this file | documentation |
 
 Removed: the first-generation whole-process tables `cases.tsv` / `cases_l2.tsv` and
@@ -108,8 +114,11 @@ their schema (`hpcperf-timing-1`).
 * All Level 1 benchmarks (50 then, 46 since the Kokkos Kernels ports were removed 2026-11-24): `#include "hpcperf_roi.h"` and `HPCPERF_ROI_*` markers in the CUDA
   sources and in the 40 HIP ports (Hetero-Mark's shared `common/benchmark_runner.cc`
   covers both), a 3-line `target_include_directories` block in each `CMakeLists.txt`,
-  and a "Measurement markers" paragraph in each benchmark README. Pure insertions;
-  Rodinia's CRLF line endings preserved.
+  and a "Measurement markers" paragraph in each benchmark README. Pure insertions then;
+  Rodinia's CRLF line endings preserved. Since the Level 1 rule of 2026-11-09 (commit `f89a2f6`) no
+  longer pure insertions: the ROI spans input in host memory to checked result in host memory, every
+  benchmark creates its context (`cudaFree(0)` / `hipFree(0)`) right before `BEGIN`, and the in-process
+  warm-ups are removed (`roi/README.md`, "Level 1 rule").
 * Earlier on the branch: the `HPCPERF_SKIP_VERIFY=1` switch (41 benchmarks skip their
   CPU reference while measuring; default off, ctest unchanged; commit `8daa974` -- since
   2026-10-26 the CPU reference is off by default everywhere, `tools/golden`), and two
@@ -243,7 +252,7 @@ hardware; the page then shows the platform as a column and its device values as 
 
 | command | purpose |
 |---|---|
-| `tools/timing/measure_level1.sh --build-root build/gcc13 all\|<bm>\|<bm>/<case>` | Level 1: 1 warm-up + 5 clean + 1 profiled per case; options `--clean-runs`, `--warmup`, `--no-profile`, `--collector`, `--backend`, `--keep-verify`, `--raw-root`, `--results-root`, `--no-summary`, `--dry-run` |
+| `tools/timing/measure_level1.sh --registry all\|<bm>\|<bm>/<input>` (or `--build-root <tree> ...` for the case tables; no default tree) | Level 1: 1 warm-up + 5 clean + 1 profiled per case; options `--clean-runs`, `--warmup`, `--no-profile`, `--collector`, `--backend` (CUDA only), `--keep-verify`, `--raw-root`, `--results-root`, `--no-summary`, `--lock-wait`, `--dry-run` (prints each executable's build check); stale executables are refused (`stale_binary`), every run holds a per-GPU lock and starts only without a foreign compute process (`gpu_busy`) |
 | `tools/timing/measure_level2.sh all\|<app>\|<app>/<case>` | Level 2: 1 clean + 1 profiled per case; `--env-script` (or `HPCPERF_TIMING_ENV_SCRIPT`) and the same options |
 | `tools/timing/measure_level3.sh all\|<app>\|<app>/<case>` | Level 3: the same protocol and options; the region is the application's own timer; QMCPACK is not profiled unless `--profile-all` |
 | `python3 tools/timing/apptimers.py describe\|extract <app> <dir>` | Level 3 timer definitions / extraction from one run's evidence |
@@ -251,8 +260,9 @@ hardware; the page then shows the platform as a column and its device values as 
 | `python3 tools/timing/report.py [--publish \| --out DIR]` | the page; `--publish` writes `docs/timing/` |
 | `python3 tools/timing/cases.py check \| resolve --level N ... \| allowed-env <app>` | validate / resolve the case tables |
 | `python3 tools/timing/gen_cases.py --build-root DIR [--check]` | regenerate / check the Level 1 case table against ctest |
+| `python3 tools/timing/buildcheck.py stale <bm> <exe> \| provenance --level N <app>` | is a Level 1 executable fresh (exit 0 / 1 stale / 3 missing); the build-flag and dirty-tree hashes of a record |
 | `tools/timing/probes/conformance/run_conformance.sh` | the platform admission test |
-| `bash tools/timing/tests/run_all.sh` | 44 CPU-only checks |
+| `bash tools/timing/tests/run_all.sh` | the CPU-only self-tests |
 
 ### 5.6 Data formats (all versioned; details in `SCHEMA.md`)
 
@@ -288,6 +298,10 @@ hardware; the page then shows the platform as a column and its device values as 
   UNSTABLE, no adaptive extension; the 2026-10-02 campaign had one), and the scientific
   correctness of each input is the registry's own check (PASS / INCOMPLETE / none per input, no
   invented tolerance -- see the page).
+* **Isolation is Level 1 only**: the per-GPU lock and the foreign compute-process check (2026-11-24)
+  guard every Level 1 run; Level 2/3 runs go through the common launcher (its nvidia-smi audit checks the
+  binding, not other users of the GPU) and are not locked. The locks live in the checkout's
+  `build/timing/.locks`: another checkout's measurement is seen only as a foreign process.
 * **Decisions for the maintainers**:
   - Level 2 uses one clean run per case; quicksilver's ROI varies 4-7% run to run (its
     own timers agree), so `--clean-runs 3` or `5` may be worth the cost.

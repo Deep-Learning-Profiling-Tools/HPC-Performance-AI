@@ -13,6 +13,12 @@
 # -DCMAKE_BUILD_TYPE=Release). The registered class inputs point at the
 # resulting binary (inputs.yaml: binary: build/<bench>/cuda-class<X>/<bench>_cuda).
 # The vendored source tree and the default build directory are not touched.
+#
+# Next to the build it writes materialize_manifest.json (schema hpcperf-npb-class-manifest-1): the sha256
+# of every copied file (src/CMakeLists.txt, src/common/**, src/cuda/** with its level1/<bench> source) and of
+# the class header that replaced cuda/npbparams.hpp. tools/timing/buildcheck.py (the stale-binary refusal of
+# measure_level1.sh) compares the copy against level1/<bench> and this manifest: a copy that differs from the
+# sources is stale even when its binary is newer.
 set -euo pipefail
 B="${1:?benchmark (cg|ep|ft|is|mg)}"; X="${2:?class letter}"
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"; R="$(cd "$HERE/../.." && pwd)"
@@ -28,10 +34,40 @@ OUT="$R/build/$B/cuda-class$X"; mkdir -p "$OUT/src"
 # copy's include paths (tools/timing/roi, tools/golden) point into this repository. Every materialization
 # configures afresh (--fresh): a cache from an earlier configure keeps that configure's compiler detection,
 # e.g. implicit include directories taken from a CPATH of that time, which CMake then drops from -I.
-rm -rf "$OUT/src/cuda" "$OUT/src/common"
+rm -rf "$OUT/src/cuda" "$OUT/src/common" "$OUT/materialize_manifest.json"
 cp -r "$SRC/CMakeLists.txt" "$SRC/common" "$SRC/cuda" "$OUT/src/"
 cp "$HDR" "$OUT/src/cuda/npbparams.hpp"
 echo "== NPB $B class $X: header $HDR -> $OUT/src/cuda/npbparams.hpp; build dir $OUT"
+# the manifest of the copy (written before the build: it describes what the build compiles)
+python3 - "$R" "$B" "$X" "$OUT" <<'PY'
+import hashlib, json, os, sys
+r, b, x, out = sys.argv[1:5]
+def sha(p):
+    h = hashlib.sha256()
+    with open(p, "rb") as f:
+        for c in iter(lambda: f.read(1 << 20), b""):
+            h.update(c)
+    return h.hexdigest()
+src, hdr = os.path.join(r, "level1", b), os.path.join(r, "level1", b, "inputs", f"npbparams.{x}.hpp")
+files = []
+for root, dirs, names in os.walk(os.path.join(out, "src")):
+    # hidden files and __pycache__ are not sources (tools/timing/buildcheck.py skips them the same way)
+    dirs[:] = sorted(d for d in dirs if not d.startswith(".") and d != "__pycache__")
+    for n in sorted(x for x in names if not x.startswith(".")):
+        p = os.path.join(root, n)
+        rel = os.path.relpath(p, os.path.join(out, "src"))
+        if rel != "CMakeLists.txt" and rel.split(os.sep)[0] not in ("common", "cuda"):
+            continue
+        source = hdr if rel == os.path.join("cuda", "npbparams.hpp") else os.path.join(src, rel)
+        files.append({"copy": "src/" + rel.replace(os.sep, "/"), "source": os.path.relpath(source, r), "sha256": sha(p)})
+doc = {"schema": "hpcperf-npb-class-manifest-1", "benchmark": b, "class": x,
+       "header": {"path": os.path.relpath(hdr, r), "sha256": sha(hdr)},
+       "files": sorted(files, key=lambda f: f["copy"])}
+with open(os.path.join(out, "materialize_manifest.json"), "w") as f:
+    json.dump(doc, f, indent=1, sort_keys=True)
+    f.write("\n")
+PY
+echo "== manifest: $OUT/materialize_manifest.json"
 cmake --fresh -S "$OUT/src" -B "$OUT" -DBACKEND=CUDA -DCMAKE_BUILD_TYPE=Release -DCMAKE_MODULE_PATH="$R/level1" ${CMAKE_GENERATOR:+-G "$CMAKE_GENERATOR"} >"$OUT/configure.log" 2>&1 || { tail -20 "$OUT/configure.log" >&2; exit 1; }
 cmake --build "$OUT" -j"${MAKE_JOBS:-4}" --target "${B}_cuda" >"$OUT/build.log" 2>&1 || { tail -20 "$OUT/build.log" >&2; exit 1; }
 echo "== built: $OUT/${B}_cuda"

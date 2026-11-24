@@ -36,7 +36,11 @@ unmatched_end <n>                        END without BEGIN
 
 The ROI wall time of a process is `sum(E - B) - sum(x.excluded)` over its entries,
 on the monotonic clock. The realtime stamps place the ROI inside the process
-(`pre_roi_s`, `post_roi_s`). An unterminated entry is not counted and is caveated.
+(`pre_roi_s`, `post_roi_s`). An entry that began and never ended (a `U` line, or a `B` without its
+`E`) means the program left the ROI without its END: that clean run is no sample (its unended entry
+would read 0 s) -- the engine stops the case with status `roi_unterminated`, `summarize.py` leaves the run
+out of `runs_s` and the headline and sets the same status for older raw data; a warm-up run with one
+records `null`.
 A job's ROI is the slowest process's; the spread is `imbalance_s`.
 
 ## Raw run directory (`hpcperf-timing-raw-2`)
@@ -49,12 +53,36 @@ run_meta.txt        key=value: schema, run_id, utc, level, app, case, backend, g
                     roi_where, warmup_runs, clean_runs, profiled_runs, skip_verify, collector,
                     collector_version, env_script, env_allow, env_deny_regex, platform_id,
                     device_json, git_commit, git_dirty, exe_sha256 (Level 1), status
+                    since 2026-11-24 also:
+                    collector_options   the collector's effective settings (nvidia_nsys: trace=<list>
+                                        sample=<mode>), "-" without a collector
+                    collector_overrides NAME=VALUE of HPCPERF_NSYS_TRACE / HPCPERF_NSYS_SAMPLE when the
+                                        caller set them, "-" otherwise
+                    engine_env          NAME=VALUE;... the engine's own additions to every run of the case
+                                        (HPCPERF_SKIP_VERIFY, CUDA_MODULE_LOADING=EAGER for Level 1 CUDA,
+                                        HPCPERF_GPUS, the Level 2 binding variables) -- not the case's inputs
+                                        (case_env), not per-run paths (HPCPERF_ROI_LOG, LD_PRELOAD)
+                    roi_rule            the ROI rule of the region: level1-2026-11-09 (the Level 1 rule of
+                                        roi/README.md), placement-rule (Level 2), app-timer (Level 3)
+                    isolation           Level 1: device-lock+foreign-process-check; none otherwise
+                    lock_dir            Level 1: the lock directory (build/timing/.locks)
+                    build_check         Level 1: tools/timing/buildcheck.py's verdict line for the executable
+                    build_flags_sha256  Level 1: sha256 of level1/hpcperf_level1_flags.cmake; "-" otherwise
+                    git_dirty_hash      sha256 of `git diff HEAD --binary` plus every untracked, not ignored
+                                        file (name + content hash) under the case's paths -- Level 1:
+                                        level1/<b>, tools/timing/roi, tools/golden/hpcperf_golden.h, the flag
+                                        file; Level 2/3: level<N>/<app>, tools/timing/roi -- "clean" when there
+                                        is no such change, "-" when git cannot tell
 warmup.<i>/{run.log,run.txt,roi.<pid>}  discarded (ROI time kept as roi.warmup_runs_s only)
 clean.<i>/run.log   stdout+stderr (the FOM and the launcher audit are read from clean.0)
 clean.<i>/run.txt   start_ns= end_ns= rc=
 clean.<i>/roi.<pid> ROI logs, one per process
 prof/               the same for the profiled run, plus the collector's files
                     (nvidia_nsys: trace.nsys-rep, trace.sqlite, export.log)
+<run>/isolation.txt Level 1, in every warmup.<i>/, clean.<i>/ and prof/ the engine started (or refused):
+                    devices= the visible GPUs (UUIDs when nvidia-smi resolved them), devices_note=,
+                    lock=held|refused, lock_wait_s=, lock_note= (who held it), foreign_check=ok|busy|
+                    unavailable|not_run, foreign=<pid>@<gpu uuid> ..., foreign_note= (why unavailable)
 ```
 
 Level 3 (no markers) replaces the ROI logs with the application's own timer:
@@ -75,9 +103,15 @@ case table) and `profile_skipped` (that reason when the profiled run was skipped
 `-` otherwise; `profiled_runs` is then 0 and `collector` none).
 
 `status`: `ok`, `clean_failed`, `clean_timeout`, `roi_missing` (a clean run wrote no
-ROI record), `app_timer_missing` (Level 3: the clean run does not contain the
-application's timer), `prof_failed`, `export_failed`; `summarize.py` adds
-`roi_missing_in_trace` (the profiler did not see the markers). Only `ok` is a result.
+ROI record), `roi_unterminated` (a clean run's ROI began and never ended), `app_timer_missing`
+(Level 3: the clean run does not contain the application's timer), `prof_failed`, `export_failed`;
+refused before any run: `identity_failed` / `identity_incomplete` (a registry input's workload identity),
+`build_not_materialized` (Level 1: the executable does not exist), `stale_binary` (Level 1: a build input
+is newer than the executable, or an NPB class build's copy differs from its sources -- `build_check` says
+which); refused before a run (Level 1, the case stops there): `gpu_busy` (a foreign compute process on a
+visible GPU, or another measurement held the device lock longer than `--lock-wait`), `lock_failed` (no
+lock directory); `summarize.py` adds `roi_missing_in_trace` (the profiler did not see the markers). Only
+`ok` is a result.
 
 ## Canonical activity model
 
@@ -142,7 +176,7 @@ the collector must reproduce it exactly (`expected.json`).
 | block | content |
 |---|---|
 | identity | `level`, `app`, `case`, `platform`, `run_id`, `utc`, `status` |
-| `measurement` | tool, protocol (warm-up / clean / profiled runs), collector (name, version, verified, capabilities), `skip_verify`, `verify_vs_roi` (`outside` / `inside` / `excluded`, or `none` when nothing checks this input numerically -- Level 3 inputs without acceptance), `roi_where` (marker source lines), `roi_excludes`, backend, gpus, timeout, env script, env allow-list and deny rule, notes, `region` (`markers` / `app_timer`), `nvtx_roi`, `profile_skipped` (the case table's reason for not profiling, or null) |
+| `measurement` | tool, protocol (warm-up / clean / profiled runs), collector (name, version, verified, capabilities, `options`, `overrides`), `roi_rule` (null before 2026-11-24), `engine_env` (list of NAME=VALUE, null before 2026-11-24), `isolation` (Level 1, below; null otherwise), `build_check` (Level 1), `skip_verify`, `verify_vs_roi` (`outside` / `inside` / `excluded`, or `none` when nothing checks this input numerically -- Level 3 inputs without acceptance), `roi_where` (marker source lines), `roi_excludes`, backend, gpus, timeout, env script, env allow-list and deny rule, notes, `region` (`markers` / `app_timer`), `nvtx_roi`, `profile_skipped` (the case table's reason for not profiling, or null) |
 | `inputs` | `declared_env`, `declared_argv`, and per process the argv / exe / cwd / host / rank the ROI log recorded, `exe_sha256` and `exe_sha256_when` (`measurement`: hashed by the engine right after the clean runs -- Level 1 up front, Level 2 from the ROI processes' own `exe` line; `summarize`: hashed later from the path, older runs only); Level 3: the executable and its sha256 from run.sh's `run_manifest.txt`, and `run_manifest` (case, mode, ranks, profile, input / binary / fingerprint hashes) |
 | `roi` | `wall_s` (median of the clean runs), `runs_s`, min / max / stddev, `entries`, `excluded_s`, `processes`, `imbalance_s`, `profiled_wall_s` (the same region in the trace), `profiled_marker_wall_s` (the profiled run's own ROI log), `profiler_inflation`, `source` (`markers`, or `app_timer` for Level 3); `warmup_runs_s`: the ROI time of each discarded warm-up run (null when it left no ROI log or failed) -- never part of any statistic, kept so the cost of the first contact with the input is visible |
 | `roi`, Level 3 only | `definition`, `where` (source lines, relative to `level3/<app>/src/`), `reduction` (how ranks are combined), `device_sync` (whether the timer waits for the device), `steps`, `setup_s` (set-up the application reports), `parts` (its own sub-timers of the region, seconds), `evidence` (files read). `wall_s` is the application's timer; `excluded_s` what it reports inside the loop and the region leaves out (checkpoints, plotfiles); `profiled_wall_s` the same timer in the profiled run |
@@ -157,13 +191,20 @@ the collector must reproduce it exactly (`expected.json`).
 | `placement` | where the measured processes actually ran, from `probes/bindprobe.c` (injected through `LD_PRELOAD`, read at process start and exit -- nothing inside the ROI): per clean run and for the profiled run, one entry per process that held a GPU open or wrote an ROI log: `cpus_allowed` / `mems_allowed` (the sets at exit, `cpus_allowed_at_start` too), `threads`, `thread_cpusets` (distinct per-thread CPU sets with counts), `last_cpus` (the CPU each thread last ran on), `cpu_start` / `cpu_end`, context-switch counts, `gpus` (PCI bus ids of the `/dev/nvidia<N>` devices held open), the placement environment (`CUDA_VISIBLE_DEVICES`, `OMP_*`, MPI/Slurm rank variables). `summary`: the distinct sets over all clean-run processes and `consistent` (one CPU set, one memory set, one GPU set throughout). `probe` names the probe source hash, `none` when it was off or did not build. `policy`: the CPU-binding policy the engine applied -- `kind` `explicit` (Level 2 default since 2026-09-30: `cases/level2_binding.tsv` through the launcher's `HPCPERF_CPUS_PER_RANK` interface; with `launcher`, `host_threads`, `cpus_per_rank`, `omp_pin` and `env`, the NAME=VALUE pairs added to the run), `runtime` (the MPI runtime's default binding: the campaigns before 2026-09-30), `application` (Level 3 since 2026-10-02: no engine policy -- each `run.sh` binds as its application prescribes, e.g. CP2K / QMCPACK `--cpus-per-rank 8`, DFT-FE 4 cores, LAMMPS one Kokkos host thread; what the process was actually allowed is in the placement entries), `none` (Level 1; Level 3 before 2026-10-02) or `not recorded` (older records). Diagnostic context only, never a metric |
 | `platform_info` | device descriptor (`vendor_extras.selected_by` says how the described GPU was chosen when `CUDA_VISIBLE_DEVICES` is set; `visible_pci_bus_ids` lists all enumerated GPUs), host, conformance record |
 | `profiler` | collector metadata; `recorded_env_name_count` (names only -- values are never read); `gpus_visible` / `gpus_used` (PCI bus ids from the trace: the GPUs the profiled run's kernels ran on) |
-| `provenance` | git commit, dirty flag, raw directory |
+| `provenance` | git commit, dirty flag, `git_dirty_hash` (fingerprint of the uncommitted changes of the case's paths, `clean` when none), `build_flags_sha256` (Level 1), raw directory |
+| `measurement.isolation` | Level 1 (null otherwise and before 2026-11-24): `kind`, `lock_dir`, `devices`, `foreign_process_check` -- `ok` (every run's check passed), `busy` (one found a foreign process; the run was refused), **null** when nvidia-smi could not be asked before at least one run (never `ok` then; caveated) -- `unavailable_runs`, `unavailable_reason`, and `runs` (each run's isolation.txt) |
 | `caveats` | every condition that limits how a number may be read, in words |
 
 `summary_level<L>.csv` flattens one record per row with a fixed column list
 (`summarize.py: COLUMNS`, new columns are only ever appended: `app_timer_s`,
 `roi_vs_app_timer`, then `roi_source`, `roi_steps`, `roi_setup_s`, `ops_scope`,
 `whole_compute_s`, `whole_copy_{h2d,d2h,d2d}_s`, `whole_fill_s`,
-`whole_runtime_api_calls`); `ops_level<L>.csv` has one row per (run, operation).
+`whole_runtime_api_calls`, then `roi_rule`, `build_flags_sha256`, `git_dirty_hash`,
+`foreign_process_check`); `ops_level<L>.csv` has one row per (run, operation).
+
+**Comparison key.** "vs previous" (report.py, both views) and the pooling of a measurement group
+(registry_view.py, `CONFIG_FIELDS`) never join records of another ROI rule or another build-flag file:
+`roi_rule` and `build_flags_sha256` are part of the key (with the warm-up count, the binding policy and the
+GPU; records before 2026-11-24 carry neither and read "not recorded", so they start their own chain).
 Levels are separate files so runs under different protocols are never averaged
 together. Both are regenerated from the JSONs, never appended.

@@ -29,8 +29,8 @@ that ctest does not know about go in cases/level1_extra.tsv (hand-written).
 Paths are stored with {REPO} / {BUILD} placeholders so the table is diffable in
 review and portable across build trees.
 
-    ./gen_cases.py --build-root build/all                # write cases/level1.tsv
-    ./gen_cases.py --build-root build/all --check        # fail on drift
+    ./gen_cases.py --build-root <tree>                   # write cases/level1.tsv (<tree>: a Level 1 ctest build tree)
+    ./gen_cases.py --build-root <tree> --check           # fail on drift
 """
 
 import argparse

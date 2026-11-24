@@ -255,6 +255,14 @@ Design, changed files and extension interfaces: `tools/timing/DESIGN.md`.
   The headline `roi_wall_s` comes from the CLEAN runs (the markers' own log, no
   profiler); the profiled run only gives device activity clipped to the same
   markers. FOMs (16 of 26 Level 2 apps; the other 10 BLANK) are read from the clean run.
+- Level 1 refusals (since 2026-11-24, tools/timing/README.md "Level 1: what is refused before a run"):
+  a binary older than any of its build inputs (sources, `level1/hpcperf_level1_flags.cmake`, the ROI /
+  golden headers; NPB class copies also against their `materialize_manifest.json`) is `stale_binary`,
+  never measured (`tools/timing/buildcheck.py`); the case-table mode needs `--build-root` (the old
+  default `build/all` held pre-rule binaries); `--registry` + `--build-root` and `--backend HIP` are
+  refused; every run takes a per-GPU lock (`build/timing/.locks`) and refuses a foreign compute process
+  (`gpu_busy`); an ROI that never ends is `roi_unterminated`, not a 0 s sample. Records carry `roi_rule`,
+  `build_flags_sha256` and `git_dirty_hash`, and "vs previous" never chains runs of different rules or flags.
 - Cases: `tools/timing/cases/*.tsv` via `cases.py`; identity (level, app, case,
   platform); sweeps `NAME=a|b`; an input variable set in your shell but not declared
   by the case is REFUSED. Hardware neutrality: collector adapters

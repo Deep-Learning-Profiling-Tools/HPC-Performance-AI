@@ -81,7 +81,8 @@ def stability(samples):
     return spread is not None and spread <= STABLE_SPREAD, f"(max-min)/median <= {STABLE_SPREAD:.0%} (n < {LARGE_N})", iqr, two
 ANNOTATIONS = "annotations.json"   # optional, per results root: correctness evidence and blockers (see load_annotations)
 GROUPS = "measurement_groups.json"  # optional, per results root: explicit measurement groups (see measurements)
-CONFIG_FIELDS = ("platform", "workload identity", "executable sha256", "source commit", "warm-up runs", "profiled runs", "collector")
+CONFIG_FIELDS = ("platform", "workload identity", "executable sha256", "source commit", "warm-up runs", "profiled runs", "collector",
+                 "ROI rule", "build flags")
 
 
 def workload_key(workload):
@@ -137,9 +138,12 @@ def _config(r):
     m = r.get("measurement") or {}
     p = m.get("protocol") or {}
     reg = r.get("registry") or {}
+    # the ROI rule and the build-flag file (None before 2026-11-24): records measured under another rule or other
+    # flags are another configuration -- never pooled together, never chained as "vs previous" (report.py)
     return (r.get("platform") or "-", reg.get("identity_sha256") or "-", (r.get("inputs") or {}).get("exe_sha256") or "-",
             (r.get("provenance") or {}).get("git_commit") or "-", p.get("warmup_runs"), p.get("profiled_runs"),
-            (m.get("collector") or {}).get("name"))
+            (m.get("collector") or {}).get("name"), m.get("roi_rule") or "not recorded",
+            (r.get("provenance") or {}).get("build_flags_sha256") or "not recorded")
 
 
 def _make_set(rs, group=None):

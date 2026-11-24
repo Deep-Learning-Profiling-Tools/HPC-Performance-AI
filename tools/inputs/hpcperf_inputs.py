@@ -1187,6 +1187,15 @@ def measure(doc, inp, root: Path, bench_dir: Path, out: Path, warmup: int, reps:
     cmd, env, entry_path = build_command(doc, inp, root, bench_dir, gpus)
     for k in CPU_REFERENCE_VARS:            # a measured run never runs the CPU reference nor captures outputs
         env.pop(k, None)
+    # Level 1 ROI rule (tools/timing/roi/README.md): the benchmarks create the device context before their timed
+    # region (cudaFree(0)) and have no in-process warm-up any more, so with lazy module loading the first launch of
+    # every kernel would load its module inside the benchmark's own timer (NPB is / ft time their kernels from the
+    # first launch). The Level 1 executables are CUDA builds: EAGER, as tools/timing/lib/engine.sh runs them,
+    # whatever the caller's shell says.
+    engine_env = {}
+    if doc["level"] == 1:
+        engine_env["CUDA_MODULE_LOADING"] = "EAGER"
+    env.update(engine_env)
     e2e_boundary = ("process wall of the benchmark binary (fork/exec to exit; includes CUDA context creation)"
                     if doc["entry"]["kind"] == "binary" else
                     "wrapper wall of run.sh (env sourcing, launcher, mpirun, binding audit, application)")
@@ -1196,6 +1205,7 @@ def measure(doc, inp, root: Path, bench_dir: Path, out: Path, warmup: int, reps:
             "selector": {doc.get("selector"): inp["id"]} if doc.get("selector") else None,
             "host": socket.gethostname(), "gpu": gpu_info(), "git": git_head(root),
             "warmup_runs": warmup, "measured_runs": reps, "timeout_s": timeout,
+            "engine_env": engine_env,
             "e2e_boundary": e2e_boundary, "timing_scope": timing_of(doc, inp).get("scope") or timing_of(doc, inp).get("reason"),
             "timing_override": bool(inp.get("timing")),
             "secondary_timer_scopes": {s["name"]: s["scope"] for s in (timing_of(doc, inp).get("secondary") or [])},

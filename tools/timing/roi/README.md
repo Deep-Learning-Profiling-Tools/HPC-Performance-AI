@@ -142,7 +142,8 @@ only what no implementation of the task can change stays outside.
   untimed: CG `makea`, MG `zran3`, IS `create_seq`; FT times its initial conditions, so they
   are inside) -- and the device context: every benchmark calls `cudaFree(0)` (`hipFree(0)`)
   right before `HPCPERF_ROI_BEGIN_SYNC()`, and `measure_level1.sh` runs CUDA with
-  `CUDA_MODULE_LOADING=EAGER` (`lib/engine.sh`), so context creation (444-642 ms on dgx003,
+  `CUDA_MODULE_LOADING=EAGER` (`lib/engine.sh`; `tools/inputs/hpcperf_inputs.py measure` too, and
+  `cases.py check` verifies the context call precedes the ROI), so context creation (444-642 ms on dgx003,
   measured) and module loading never fall inside. `HPCPERF_ROI_BEGIN_SYNC` itself does not
   create a context (`cuCtxSynchronize` of an already-loaded runtime only).
 * **Inside:** everything derived from the input -- device allocation, uploads, tables that

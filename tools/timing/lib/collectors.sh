@@ -53,6 +53,27 @@ collector_wrap() {
     esac
 }
 
+# What a record says about the collector's settings: the effective options, and the caller's overrides
+# (NAME=VALUE of HPCPERF_NSYS_TRACE / HPCPERF_NSYS_SAMPLE when set) -- "-" for a collector without settings.
+collector_options() {
+    case "$1" in
+        nvidia_nsys) echo "trace=${HPCPERF_NSYS_TRACE:-cuda,nvtx} sample=${HPCPERF_NSYS_SAMPLE:-none}" ;;
+        *)           echo "-" ;;
+    esac
+}
+collector_overrides() {
+    local out="" n
+    case "$1" in
+        nvidia_nsys)
+            for n in HPCPERF_NSYS_TRACE HPCPERF_NSYS_SAMPLE; do
+                [ -n "${!n+x}" ] && out="${out:+$out;}$n=${!n}"
+            done ;;
+    esac
+    echo "${out:--}"
+}
+# How the collector is named in a dry run, where `auto` is not resolved (the platform is not probed).
+collector_shown() { [ "$1" = auto ] && echo "auto (resolved at run time)" || echo "$1"; }
+
 collector_export() {
     case "$1" in
         nvidia_nsys)

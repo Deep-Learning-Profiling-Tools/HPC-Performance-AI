@@ -1560,5 +1560,59 @@ out="$(python3 "$TOOL" validate "$TMP/probe2" 2>&1 | noise)"; rc=$?
 out="$(python3 "$R/level1/lud/test_lud_residual_check.py" 2>&1)"; rc=$?
 [ $rc -eq 0 ] && grep -q 'ALL PASSED' <<<"$out" && ok "lud residual checker: $(grep -c '^ok' <<<"$out") unit checks (PASS/FAIL/refusal, NaN, manifest)" || bad "lud residual checker: $(grep -v '^ok' <<<"$out" | head -3)"
 
+# ---- 21. Level 1 `measure` runs CUDA with CUDA_MODULE_LOADING=EAGER; the NPB class materializer writes a manifest (2026-11-24) ----
+# 21a. a fake Level 1 binary reports the module-loading mode it got: EAGER whatever the caller's shell says (the Level 1
+#      ROI rule: no in-process warm-up any more, so a lazy module load would land in the benchmark's own timer); a Level 2
+#      run.sh entry is left as the caller set it
+FE="$TMP/eager"; mkdir -p "$FE/level1/eager" "$FE/build/fake"; : > "$FE/hpcperf_env.sh"
+printf '#!/bin/sh\necho "loading=${CUDA_MODULE_LOADING:-unset}"\necho "time 1.0 s"\necho PASS\n' > "$FE/build/fake/eager_bin"; chmod +x "$FE/build/fake/eager_bin"
+sed -e 's/benchmark: relarg/benchmark: eager/' -e 's#build/fake/fake_bin#build/fake/eager_bin#' -e 's/args: \[.*\], files: \[data\/in.txt\], /args: [], /' \
+    "$TMP/relarg/level1/relarg/inputs.yaml" > "$FE/level1/eager/inputs.yaml"
+CUDA_MODULE_LOADING=LAZY python3 "$TOOL" measure "$FE/level1/eager" a --out "$TMP/eager_out" --warmup 0 --reps 1 --timeout 30 >/dev/null 2>&1
+printf '#!/bin/bash\necho "loading=${CUDA_MODULE_LOADING:-unset}"\necho "time 1.0 s"\necho PASS\n' > "$TMP/sel/level2/selapp/run.sh"
+CUDA_MODULE_LOADING=LAZY python3 "$TOOL" measure "$TMP/sel/level2/selapp" big --out "$TMP/eager_l2" --warmup 0 --reps 1 --timeout 30 >/dev/null 2>&1
+if /usr/bin/grep -q '^loading=EAGER$' "$TMP/eager_out/rep1/stdout.log" 2>/dev/null \
+   && python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); sys.exit(d.get("engine_env") != {"CUDA_MODULE_LOADING": "EAGER"})' "$TMP/eager_out/measurement.json" 2>/dev/null \
+   && /usr/bin/grep -q '^loading=LAZY$' "$TMP/eager_l2/rep1/stdout.log" 2>/dev/null; then
+    ok "measure: Level 1 runs with CUDA_MODULE_LOADING=EAGER (caller LAZY), recorded as engine_env; a Level 2 run.sh keeps the caller's value"
+else
+    bad "measure EAGER: L1 $(head -1 "$TMP/eager_out/rep1/stdout.log" 2>/dev/null) / L2 $(head -1 "$TMP/eager_l2/rep1/stdout.log" 2>/dev/null)"
+fi
+# 21b. npb_materialize_class.sh (cmake shim, no compiler): the manifest names every copied file with its sha256 and source, and the
+#      class header; hidden files are not sources; the vendored tree is untouched; a re-materialization after a source change rewrites it
+NP="$TMP/npbm"; mkdir -p "$NP/tools/inputs" "$NP/level1/cg/cuda" "$NP/level1/cg/common" "$NP/level1/cg/inputs" "$NP/shim"
+cp "$R/tools/inputs/npb_materialize_class.sh" "$NP/tools/inputs/"
+echo 'project(cg)' > "$NP/level1/cg/CMakeLists.txt"; echo 'int main(){}' > "$NP/level1/cg/cuda/cg.cu"; echo 'x' > "$NP/level1/cg/cuda/.hidden"
+echo '#define CLASS B' > "$NP/level1/cg/cuda/npbparams.hpp"; echo 'c' > "$NP/level1/cg/common/c.cpp"; echo '#define CLASS C' > "$NP/level1/cg/inputs/npbparams.C.hpp"
+cat > "$NP/shim/cmake" <<'EOF'
+#!/bin/sh
+# cmake shim: configure does nothing, --build writes a fake executable named by --target
+if [ "$1" = --build ]; then t="$(echo "$*" | sed 's/.*--target //')"; printf '#!/bin/sh\n' > "$2/$t"; chmod +x "$2/$t"; fi
+exit 0
+EOF
+chmod +x "$NP/shim/cmake"
+PATH="$NP/shim:$PATH" bash "$NP/tools/inputs/npb_materialize_class.sh" cg C >/dev/null 2>&1; rc1=$?
+cp "$NP/build/cg/cuda-classC/materialize_manifest.json" "$TMP/npbm1.json" 2>/dev/null
+echo '// changed' >> "$NP/level1/cg/cuda/cg.cu"
+PATH="$NP/shim:$PATH" bash "$NP/tools/inputs/npb_materialize_class.sh" cg C >/dev/null 2>&1; rc2=$?
+python3 - "$NP" "$TMP/npbm1.json" "$rc1" "$rc2" <<'PY' && ok "npb_materialize_class: materialize_manifest.json lists every copied file (sha256 + source) and the class header; hidden files left out; vendored tree untouched; rewritten after a source change" || bad "npb_materialize_class manifest"
+import hashlib, json, os, sys
+root, first, rc1, rc2 = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
+sha = lambda p: hashlib.sha256(open(p, "rb").read()).hexdigest()
+cx = os.path.join(root, "build/cg/cuda-classC")
+m = json.load(open(os.path.join(cx, "materialize_manifest.json"))); m1 = json.load(open(first))
+assert rc1 == "0" and rc2 == "0", (rc1, rc2)
+assert m["schema"] == "hpcperf-npb-class-manifest-1" and m["benchmark"] == "cg" and m["class"] == "C", m
+assert m["header"] == {"path": "level1/cg/inputs/npbparams.C.hpp", "sha256": sha(os.path.join(root, "level1/cg/inputs/npbparams.C.hpp"))}, m["header"]
+files = {f["copy"]: f for f in m["files"]}
+assert sorted(files) == ["src/CMakeLists.txt", "src/common/c.cpp", "src/cuda/cg.cu", "src/cuda/npbparams.hpp"], sorted(files)
+for c, f in files.items():
+    assert f["sha256"] == sha(os.path.join(cx, c)), c
+    assert f["sha256"] == sha(os.path.join(root, f["source"])), c
+assert files["src/cuda/npbparams.hpp"]["source"] == "level1/cg/inputs/npbparams.C.hpp"
+assert open(os.path.join(root, "level1/cg/cuda/npbparams.hpp")).read() == "#define CLASS B\n"       # vendored tree untouched
+assert {f["copy"]: f["sha256"] for f in m1["files"]}["src/cuda/cg.cu"] != files["src/cuda/cg.cu"]["sha256"]
+PY
+
 echo; echo "inputs tests: $pass passed, $failn failed, $skip skipped"
 [ $failn -eq 0 ]

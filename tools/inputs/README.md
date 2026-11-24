@@ -125,6 +125,14 @@ default build directory; classes A and C are materialized by
 `tools/inputs/npb_materialize_class.sh <bench> <class>` (the vendored sources with
 `level1/<bench>/inputs/npbparams.<class>.hpp` -- the class-B header with upstream's
 setparams table values for the class -- built into `build/<bench>/cuda-class<X>`).
+Next to each class build the materializer writes `materialize_manifest.json` (schema
+`hpcperf-npb-class-manifest-1`, since 2026-11-24): the sha256 of every copied file
+(`src/CMakeLists.txt`, `src/common/**`, `src/cuda/**`, hidden files left out) with its `level1/<bench>`
+source, and of the class header that replaced `cuda/npbparams.hpp`. `measure_level1.sh` refuses a class
+binary as `stale_binary` when a build input is newer than it, when the copy differs from `level1/<bench>`
+(a file missing, extra or changed -- even if the binary is newer) or when the manifest disagrees with the
+copy or the class header (`tools/timing/buildcheck.py`); a class build materialized before the manifest
+existed is judged by the direct comparison alone. Re-materialize a class after changing its sources.
 miniWeather's grid / initial condition / simulated time are build variables:
 `HPCPERF_MINIWEATHER_BUILD_TAG=<tag> level2/miniweather/build.sh CUDA` builds a
 tagged directory and the registered input sets the same tag for run.sh.
@@ -211,7 +219,12 @@ print resolution). `baseline.json` stores the quantities of the first measured
 run that exited 0 and passed the benchmark's own baseline-free checks, plus the
 rules to compare a later run against them. Level 3 runs get
 `HPCPERF_L3_RUN_SUBDIR=run.inputs.<id>.<label>` so application-written results
-never overlap.
+never overlap. Level 1 runs get `CUDA_MODULE_LOADING=EAGER` whatever the caller's shell says (since
+2026-11-24; recorded in `measurement.json` as `engine_env`), as `tools/timing` runs them: under the Level 1
+ROI rule (`tools/timing/roi/README.md`) the benchmarks have no in-process warm-up any more, so with lazy
+module loading the first launch of each kernel would load its module inside the benchmark's own timer (NPB
+`is` / `ft` time their kernels from the first launch). Level 2 / 3 `run.sh` entries keep the caller's
+value.
 
 The summary keeps these statuses apart on purpose (a benchmark can complete
 without anything having been verified):
@@ -281,7 +294,8 @@ an input because a measurement changed, and never touches `level3/<app>/src`.
 Tests: `tools/inputs/tests/run_all.sh` (no GPU; fixtures under `tests/fixtures/`,
 run.sh guards through `HPCPERF_DRY_RUN=1`, and a fake benchmark under a temporary
 repository root for the `measure` negative cases: nonzero exit, exit 0 with a FAIL
-marker, NaN, missing timer line, stale log, record-only rules).
+marker, NaN, missing timer line, stale log, record-only rules; the Level 1 `CUDA_MODULE_LOADING=EAGER`
+of `measure` and the NPB class manifest, with a cmake shim, in group 21).
 
 ## Correctness checks (`check:`)
 
