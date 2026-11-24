@@ -38,6 +38,7 @@
  * DEALINGS WITH THE SOFTWARE.
  */
 
+#include "hpcperf_roi.h"  // tools/timing ROI: the exclude around the per-Run summary print
 #include "bs_hip_benchmark.h"
 
 #include <hip/hip_runtime.h>
@@ -168,7 +169,9 @@ void BsHipBenchmark::Run() {
             done_tiles_ * tile_size_ * sizeof(float), hipMemcpyDeviceToHost);
   hipMemcpy(put_price_, d_put_price_, done_tiles_ * tile_size_ * sizeof(float),
             hipMemcpyDeviceToHost);
+  HPCPERF_ROI_EXCLUDE_BEGIN();  // tools/timing ROI: upstream's per-Run CPU/GPU activity line (stderr) is printing, excluded
   cpu_gpu_logger_->Summarize();
+  HPCPERF_ROI_EXCLUDE_END();
 }
 
 bool BsHipBenchmark::IsGpuCompleted() {
@@ -177,7 +180,27 @@ bool BsHipBenchmark::IsGpuCompleted() {
     cpu_gpu_logger_->GPUOff();
     return true;
   }
+  // [HPC-Performance-AI fix] upstream took every non-success status for "still busy" and polled forever on a
+  // sticky device error: only hipErrorNotReady means busy, any other status fails the run
+  if (ret != hipErrorNotReady) {
+    fprintf(stderr, "HIP error while polling the stream: %s\n", hipGetErrorString(ret));
+    exit(1);
+  }
   return false;
+}
+
+// [HPC-Performance-AI fix] a failed run must never exit 0 (common/benchmark.h): a device error left pending by
+// the timed Run() (allocation, copy, launch or a sticky fault, all unchecked upstream) fails the run
+void BsHipBenchmark::CheckDeviceErrors() {
+  hipError_t err = hipDeviceSynchronize();
+  if (err == hipSuccess) {
+    err = hipGetLastError();
+    if (err == hipErrorNotReady) err = hipSuccess;  // a "still running" status of the stream polling, not a failure
+  }
+  if (err != hipSuccess) {
+    fprintf(stderr, "HIP error after the timed run: %s\n", hipGetErrorString(err));
+    exit(1);
+  }
 }
 
 void BsHipBenchmark::Cleanup() {

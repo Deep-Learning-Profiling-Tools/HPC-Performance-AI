@@ -315,6 +315,7 @@ __device__ void ipow46_device(double a,
 __device__ double randlc_device(double* x, 
 		double a);
 static void release_gpu();
+static void setup_gpu_device();
 static void setup();
 static void setup_gpu();
 static void verify (int d1, 
@@ -345,6 +346,7 @@ int main(int argc, char** argv){
 	 * "to make sure all data is touched") is removed -- no in-process
 	 * warm-up; the measurement's whole-process warm-up run replaces it. */
 	setup();
+	setup_gpu_device();  // tools/timing: the input-independent device query/selection of NPB's setup_gpu, before the context and the ROI
 	cudaFree(0);  // tools/timing: create the device context (+ EAGER module load) before the ROI, input-independent
 	HPCPERF_ROI_BEGIN_SYNC();  // tools/timing ROI (Level 1 rule): NPB FT times all of its operations (input = the class): GPU set-up (allocation), index map, initial conditions, FFT tables, forward FFT, the evolve/FFT/checksum iterations, the checksums copied back
 	setup_gpu();
@@ -390,6 +392,16 @@ int main(int argc, char** argv){
 
 	cudaMemcpy(sums, sums_device, size_sums_device, cudaMemcpyDeviceToHost);
 	HPCPERF_ROI_END_SYNC();  // tools/timing ROI: the result (the checksums) is on the host
+	/* [HPC-Performance-AI fix] a failed run must not exit 0 (main always returns 0): an error of the unchecked
+	 * allocations, copies or launches inside the ROI (pending or sticky) fails the run here */
+	{
+		cudaError_t hpcperf_err = cudaDeviceSynchronize();
+		if(hpcperf_err == cudaSuccess){hpcperf_err = cudaGetLastError();}
+		if(hpcperf_err != cudaSuccess){
+			fprintf(stderr, "CUDA error after the computation: %s\n", cudaGetErrorString(hpcperf_err));
+			exit(1);
+		}
+	}
 	for(iter=1; iter<=niter; iter++){
 		printf("T = %5d     Checksum = %22.12e %22.12e\n", iter, sums[iter].real, sums[iter].imag);
 	}		
@@ -1447,6 +1459,26 @@ static void setup(){
 	printf("\n");
 }
 
+/* tools/timing (Level 1 ROI rule): the input-independent device part of upstream's setup_gpu (device count,
+ * selection, properties), unchanged; main runs it before the context creation and the ROI */
+static void setup_gpu_device(){
+	/* amount of available devices */ 
+	cudaGetDeviceCount(&total_devices);
+
+	/* define gpu_device */
+	if(total_devices==0){
+		printf("\n\n\nNo Nvidia GPU found!\n\n\n");
+		exit(-1);
+	}else if((GPU_DEVICE>=0)&&
+			(GPU_DEVICE<total_devices)){
+		gpu_device_id = GPU_DEVICE;
+	}else{
+		gpu_device_id = 0;
+	}
+	cudaSetDevice(gpu_device_id);	
+	cudaGetDeviceProperties(&gpu_device_properties, gpu_device_id);
+}
+
 static void setup_gpu(){
 	/*
 	 * struct cudaDeviceProp{
@@ -1477,21 +1509,8 @@ static void setup_gpu(){
 	 *  int tccDriver;
 	 * }
 	 */
-	/* amount of available devices */ 
-	cudaGetDeviceCount(&total_devices);
-
-	/* define gpu_device */
-	if(total_devices==0){
-		printf("\n\n\nNo Nvidia GPU found!\n\n\n");
-		exit(-1);
-	}else if((GPU_DEVICE>=0)&&
-			(GPU_DEVICE<total_devices)){
-		gpu_device_id = GPU_DEVICE;
-	}else{
-		gpu_device_id = 0;
-	}
-	cudaSetDevice(gpu_device_id);	
-	cudaGetDeviceProperties(&gpu_device_properties, gpu_device_id);
+	/* tools/timing (Level 1 ROI rule): the device query/selection moved unchanged to setup_gpu_device(), which main
+	 * calls before the context creation and the ROI; it sets gpu_device_id and gpu_device_properties used below */
 
 	/* define threads_per_block */
 	if((FT_THREADS_PER_BLOCK_ON_COMPUTE_INDEXMAP>=1)&&
@@ -1605,6 +1624,7 @@ static void setup_gpu(){
 	size_shared_data=threads_per_block_on_checksum*sizeof(dcomplex);
 
 	cudaMalloc(&sums_device, size_sums_device);
+	cudaMemset(sums_device, 0, size_sums_device);  // [HPC-Performance-AI fix] checksum_gpu_kernel atomicAdds into sums_device: start from zero (upstream relied on a fresh allocation reading 0)
 	cudaMalloc(&starts_device, size_starts_device);
 	cudaMalloc(&twiddle_device, size_twiddle_device);
 	cudaMalloc(&u_device, size_u_device);

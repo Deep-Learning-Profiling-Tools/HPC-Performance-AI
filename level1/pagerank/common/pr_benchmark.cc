@@ -49,6 +49,15 @@
 void PrBenchmark::Initialize() {
   LoadInputFile();
 
+  // [HPC-Performance-AI fix] size guard, before the ROI: the backends launch num_nodes_ / 64 blocks of 64 threads
+  // (truncating) and the kernel has no bound, one node per thread: a node count that is not a non-zero multiple of
+  // 64 would leave the last nodes' ranks uncomputed without any error -- refuse it
+  if (num_nodes_ == 0 || num_nodes_ % 64 != 0) {
+    fprintf(stderr, "error: the graph has %u nodes; it must be a non-zero multiple of 64 (the kernel's thread "
+                    "block)\n", num_nodes_);
+    exit(2);
+  }
+
   HPCPERF_ROI_BEGIN_SYNC();  // tools/timing ROI (Level 1 rule): from the input (the graph) loaded above: output buffers, the backend's device set-up, the timed Run() repetitions; closed in BenchmarkRunner::Run
 
   page_rank_ = new float[num_nodes_];

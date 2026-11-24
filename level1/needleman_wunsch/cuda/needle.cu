@@ -126,9 +126,14 @@ void runTest( int argc, char** argv)
        input_itemsets[j] = rand() % 10 + 1;
 	}
 	cudaFree(0);  // tools/timing: CUDA context (+ EAGER module load) before the ROI, input-independent
-	HPCPERF_ROI_BEGIN_SYNC();  // tools/timing ROI (Level 1 rule): from the two generated sequences: the BLOSUM62 reference matrix, the gap boundary, allocation, uploads, both anti-diagonal sweeps, the DP matrix copied back, the host traceback (result.txt is written inside the traceback loop)
+	HPCPERF_ROI_BEGIN_SYNC();  // tools/timing ROI (Level 1 rule): from the two generated sequences: the BLOSUM62 reference matrix, the gap boundary, allocation, uploads, both anti-diagonal sweeps, the DP matrix copied back, the host traceback into a host buffer (result.txt and the golden capture are written from it after the ROI)
 
 
+	// [HPC-Performance-AI fix] row 0 and column 0 of the reference matrix were never written (malloc), but the traceback
+	// reads them when it reaches i == 0 or j == 0 (the kernels never do). They are 0 now: the value a fresh allocation held
+	// in every run and the one verify.py's CPU traceback assumes (np.zeros), so the registered outputs are unchanged
+	for (int j = 0 ; j < max_cols; j++) referrence[j] = 0;
+	for (int i = 1 ; i < max_rows; i++) referrence[i*max_cols] = 0;
 	for (int i = 1 ; i < max_cols; i++){
 		for (int j = 1 ; j < max_rows; j++){
 		referrence[i*max_cols+j] = blosum62[input_itemsets[i*max_cols]][input_itemsets[j]];
@@ -171,10 +176,6 @@ void runTest( int argc, char** argv)
 
 
     cudaMemcpy(output_itemsets, matrix_cuda, sizeof(int) * size, cudaMemcpyDeviceToHost);
-	// tools/golden: the global alignment score of the two sequences, the DP cell (max_rows - 1, max_cols - 1). The
-	// upstream traceback below starts one row and one column earlier (max_rows - 2), so without this value the last DP
-	// row and column -- computed by the kernels -- would not be observed by any checked output (i32, one value)
-	hpcperf_golden_output("score", &output_itemsets[(max_rows - 1) * max_cols + (max_cols - 1)], 1, "i32");
 
 // tools/build: the traceback (and its result.txt) is the checked output of this benchmark; upstream enabled it
 // with -DTRACEBACK, Level 1 builds every benchmark with one uniform flag set (level1/hpcperf_level1_flags.cmake),
@@ -182,18 +183,20 @@ void runTest( int argc, char** argv)
 #define TRACEBACK
 #ifdef TRACEBACK
 	
-	FILE *fpo = fopen("result.txt","w");
-	fprintf(fpo, "print traceback value GPU:\n");
-	// tools/golden: the checked output = the traceback values written to result.txt (i32, in file order)
-	hpcperf_golden_stream hpcperf_tb;
-	hpcperf_golden_begin(&hpcperf_tb, "traceback", "i32");
+	// [HPC-Performance-AI fix] the traceback values (the checked result) go to a host buffer inside the ROI; result.txt
+	// and the golden capture are written from it after the ROI, in the same order (upstream printed inside this loop).
+	// The path from (max_rows-2, max_rows-2) to (0, 0) moves i, j or both by one per step: at most 2*max_rows-3 values.
+	int hpcperf_tb_cap = 2 * max_rows, hpcperf_tb_n = 0;
+	int *hpcperf_tb_vals = (int *)malloc(sizeof(int) * hpcperf_tb_cap);
+	if (hpcperf_tb_vals == NULL) { fprintf(stderr, "error: cannot allocate the traceback buffer\n"); exit(1); }
+#define HPCPERF_TB_PUSH(v) do { if (hpcperf_tb_n == hpcperf_tb_cap) { fprintf(stderr, "error: traceback longer than %d values\n", hpcperf_tb_cap); exit(1); } hpcperf_tb_vals[hpcperf_tb_n++] = (v); } while (0)
     
-	for (int i = max_rows - 2,  j = max_rows - 2; i>=0, j>=0;){
+	// [HPC-Performance-AI fix] the condition was `i>=0, j>=0` (comma operator: i < 0 did not end the loop, which then read
+	// referrence[-max_cols + j] and uninitialized nw/w/n); no registered input reaches i < 0 (CPU replay of all three)
+	for (int i = max_rows - 2,  j = max_rows - 2; i>=0 && j>=0;){
 		int nw, n, w, traceback;
 		if ( i == max_rows - 2 && j == max_rows - 2 )
-			fprintf(fpo, "%d ", output_itemsets[ i * max_cols + j]); //print the first element
-		if ( i == max_rows - 2 && j == max_rows - 2 )
-			hpcperf_golden_append(&hpcperf_tb, &output_itemsets[ i * max_cols + j], 1);
+			HPCPERF_TB_PUSH(output_itemsets[ i * max_cols + j]); //print the first element
 		if ( i == 0 && j == 0 )
            break;
 		if ( i > 0 && j > 0 ){
@@ -226,8 +229,7 @@ void runTest( int argc, char** argv)
 		if(traceback == new_n)
             traceback = n;
 			
-		fprintf(fpo, "%d ", traceback);
-		hpcperf_golden_append(&hpcperf_tb, &traceback, 1);
+		HPCPERF_TB_PUSH(traceback);
 
 		if(traceback == nw )
 		{i--; j--; continue;}
@@ -242,12 +244,31 @@ void runTest( int argc, char** argv)
 		;
 	}
 	
-	hpcperf_golden_end(&hpcperf_tb);
-	fclose(fpo);
+#undef HPCPERF_TB_PUSH
 
 #endif
 
 	HPCPERF_ROI_END_SYNC();  // tools/timing ROI: the checked result (the score and the traceback) is in host memory
+	// [HPC-Performance-AI fix] a failed run must not exit 0: the device calls inside the ROI are unchecked (as upstream),
+	// so an allocation, launch or copy error is still pending here
+	{ cudaError_t hpcperf_err = cudaDeviceSynchronize();
+	  if (hpcperf_err == cudaSuccess) hpcperf_err = cudaGetLastError();
+	  if (hpcperf_err != cudaSuccess) { fprintf(stderr, "CUDA error: %s\n", cudaGetErrorString(hpcperf_err)); exit(1); } }
+	// tools/golden: the global alignment score of the two sequences, the DP cell (max_rows - 1, max_cols - 1). The
+	// upstream traceback starts one row and one column earlier (max_rows - 2), so without this value the last DP
+	// row and column -- computed by the kernels -- would not be observed by any checked output (i32, one value)
+	hpcperf_golden_output("score", &output_itemsets[(max_rows - 1) * max_cols + (max_cols - 1)], 1, "i32");
+#ifdef TRACEBACK
+	// result.txt exactly as upstream wrote it (the header line, then "%d " per traceback value), from the buffer;
+	// tools/golden: the checked output = the traceback values written to result.txt (i32, in file order)
+	FILE *fpo = fopen("result.txt","w");
+	fprintf(fpo, "print traceback value GPU:\n");
+	for (int t = 0; t < hpcperf_tb_n; t++)
+		fprintf(fpo, "%d ", hpcperf_tb_vals[t]);
+	fclose(fpo);
+	hpcperf_golden_output("traceback", hpcperf_tb_vals, hpcperf_tb_n, "i32");
+	free(hpcperf_tb_vals);
+#endif
 	cudaFree(referrence_cuda);
 	cudaFree(matrix_cuda);
 

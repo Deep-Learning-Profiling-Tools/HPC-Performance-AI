@@ -251,6 +251,11 @@ void Test()
   // copy is the last step of the ROI
   GPU_CHECK(hipMemcpy(h_gpu, d_out, sizeof(int) * (TILE_SIZE + 1), hipMemcpyDeviceToHost));
   HPCPERF_ROI_END_SYNC();  // tools/timing ROI: this variant's result is in host memory
+  // [HPC-Performance-AI fix] a failed run must not exit 0: every runtime call above is GPU_CHECKed, but a launch
+  // error of the timed kernels (unchecked, as upstream) is not returned by them and is still pending here
+  { hipError_t hpcperf_err = hipDeviceSynchronize();
+    if (hpcperf_err == hipSuccess) hpcperf_err = hipGetLastError();
+    if (hpcperf_err != hipSuccess) { fprintf(stderr, "HIP error: %s\n", hipGetErrorString(hpcperf_err)); exit(1); } }
   // Check results (HPCPERF_CPU_REFERENCE=1 only, golden make) -- since the Level 1 ROI rule on the
   // timed launches' output, after the ROI (upstream checked the first of its 100 warm-up launches)
   if (!hpcperf_cpu_reference_enabled()) {

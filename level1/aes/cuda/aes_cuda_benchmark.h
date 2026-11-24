@@ -53,6 +53,7 @@ class AesCudaBenchmark : public AesBenchmark {
   void Initialize() override;
   void Run() override;
   void Cleanup() override;
+  void CheckDeviceErrors() override;  // [HPC-Performance-AI fix] a failed run must never exit 0
 };
 
 #endif  // SRC_AES_CUDA_AES_CUDA_BENCHMARK_H_

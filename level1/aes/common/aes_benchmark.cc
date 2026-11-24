@@ -43,6 +43,16 @@ void AesBenchmark::Initialize() {
 
   LoadKey();
 
+  // [HPC-Performance-AI fix] size guard, before the ROI: the backends launch (text_length_ / 16) / 64 blocks
+  // (truncating) of 64 threads, one 16-byte AES block per thread, with 32-bit byte offsets (tid * 16 + i). A
+  // plaintext that is empty, not a multiple of 64 * 16 = 1024 bytes, or longer than 4 GiB would be encrypted only
+  // in part (or not launch at all) without any error -- refuse it.
+  if (text_length_ == 0 || text_length_ % (16 * 64) != 0 || text_length_ > (uint64_t{1} << 32)) {
+    fprintf(stderr, "error: the plaintext has %" PRIu64 " bytes; it must be a non-zero multiple of 1024 bytes "
+                    "(64 threads x 16-byte AES blocks per thread block) of at most 4 GiB\n", text_length_);
+    exit(2);
+  }
+
   HPCPERF_ROI_BEGIN_SYNC();  // tools/timing ROI (Level 1 rule): from the input (plaintext, key) loaded above: output buffers, the backend's device set-up, the timed Run() repetitions; closed in BenchmarkRunner::Run
   InitiateCiphertext(&ciphertext_);
 }

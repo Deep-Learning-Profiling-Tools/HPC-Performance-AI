@@ -263,6 +263,11 @@ void Test()
   // copy is the last step of the ROI
   GPU_CHECK(cudaMemcpy(h_gpu, d_out, sizeof(int) * (TILE_SIZE + 1), cudaMemcpyDeviceToHost));
   HPCPERF_ROI_END_SYNC();  // tools/timing ROI: this variant's result is in host memory
+  // [HPC-Performance-AI fix] a failed run must not exit 0: every runtime call above is GPU_CHECKed, but a launch
+  // error of the timed kernels (unchecked, as upstream) is not returned by them and is still pending here
+  { cudaError_t hpcperf_err = cudaDeviceSynchronize();
+    if (hpcperf_err == cudaSuccess) hpcperf_err = cudaGetLastError();
+    if (hpcperf_err != cudaSuccess) { fprintf(stderr, "CUDA error: %s\n", cudaGetErrorString(hpcperf_err)); exit(1); } }
   // Check results (HPCPERF_CPU_REFERENCE=1 only, golden make) -- since the Level 1 ROI rule on the
   // timed launches' output, after the ROI (upstream checked the first of its 100 warm-up launches)
   if (hpcperf_skip_verify()) {

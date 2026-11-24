@@ -330,6 +330,7 @@ __global__ void rank_gpu_kernel_7(INT_TYPE* partial_verify_vals,
 		INT_TYPE number_of_blocks,
 		INT_TYPE amount_of_work);
 static void release_gpu();
+static void setup_gpu_device();
 static void setup_gpu();
 
 /* is */
@@ -389,6 +390,7 @@ int main(int argc, char** argv){
 	printf(" Size:  %ld  (class %c)\n", (long)TOTAL_KEYS, CLASS);
 	printf(" Iterations:   %d\n", MAX_ITERATIONS);
 
+	setup_gpu_device();  // tools/timing: the input-independent device query/selection of NPB's setup_gpu, before the context and the ROI
 	hipFree(0);  // tools/timing: create the device context (+ EAGER module load) before the ROI, input-independent
 	HPCPERF_ROI_BEGIN_SYNC();  // tools/timing ROI (Level 1 rule): GPU set-up (allocation), the ranking iterations, the partial-verification count copied back; the key generation (untimed in NPB) is excluded
 	setup_gpu();
@@ -413,7 +415,9 @@ int main(int argc, char** argv){
 
 	hipMemcpy(passed_verification_device, &passed_verification, size_passed_verification_device, hipMemcpyHostToDevice);
 
+	HPCPERF_ROI_EXCLUDE_BEGIN();  // tools/timing ROI: the iteration report (printing) is excluded
 	if(CLASS != 'S')printf( "\n   iteration\n");
+	HPCPERF_ROI_EXCLUDE_END();
 
 #if defined(PROFILING)
 	timer_start(PROFILING_RANK);
@@ -422,7 +426,9 @@ int main(int argc, char** argv){
 #endif
 	/* this is the main iteration */
 	for(iteration=1; iteration<=MAX_ITERATIONS; iteration++){
+		HPCPERF_ROI_EXCLUDE_BEGIN();  // tools/timing ROI: the per-iteration report (printing) is excluded; the ranking launches keep running on the device
 		if(CLASS != 'S')printf( "        %ld\n", (long)iteration);		
+		HPCPERF_ROI_EXCLUDE_END();
 		rank_gpu(iteration);
 	}
 #if defined(PROFILING)
@@ -433,6 +439,16 @@ int main(int argc, char** argv){
 
 	hipMemcpy(&passed_verification, passed_verification_device, size_passed_verification_device, hipMemcpyDeviceToHost);	
 	HPCPERF_ROI_END_SYNC();  // tools/timing ROI: the result (the partial-verification count) is on the host; full_verify is NPB's untimed check
+	/* [HPC-Performance-AI fix] a failed run must not exit 0 (main always returns 0): an error of the unchecked
+	 * allocations, copies or launches inside the ROI (pending or sticky) fails the run here */
+	{
+		hipError_t hpcperf_err = hipDeviceSynchronize();
+		if(hpcperf_err == hipSuccess){hpcperf_err = hipGetLastError();}
+		if(hpcperf_err != hipSuccess){
+			fprintf(stderr, "HIP error after the computation: %s\n", hipGetErrorString(hpcperf_err));
+			exit(1);
+		}
+	}
 
 	/* 
 	 * this tests that keys are in sequence: sorting of last ranked key seq
@@ -442,6 +458,16 @@ int main(int argc, char** argv){
 	timer_start(PROFILING_VERIFY);
 #endif
 	full_verify_gpu();
+	/* [HPC-Performance-AI fix] a failed run must not exit 0 (main always returns 0): an error of the unchecked
+	 * allocations, copies or launches of the full verification (pending or sticky) fails the run here */
+	{
+		hipError_t hpcperf_err = hipDeviceSynchronize();
+		if(hpcperf_err == hipSuccess){hpcperf_err = hipGetLastError();}
+		if(hpcperf_err != hipSuccess){
+			fprintf(stderr, "HIP error in the full verification: %s\n", hipGetErrorString(hpcperf_err));
+			exit(1);
+		}
+	}
 #if defined(PROFILING)
 	timer_stop(PROFILING_VERIFY);
 #endif
@@ -1020,6 +1046,26 @@ static void release_gpu(){
 	hipFree(sum_device);
 }
 
+/* tools/timing (Level 1 ROI rule): the input-independent device part of upstream's setup_gpu (device count,
+ * selection, properties), unchanged; main runs it before the context creation and the ROI */
+static void setup_gpu_device(){
+	/* amount of available devices */ 
+	hipGetDeviceCount(&total_devices);
+
+	/* define gpu_device */
+	if(total_devices==0){
+		printf("\n\n\nNo GPU found!\n\n\n");
+		exit(-1);
+	}else if((GPU_DEVICE>=0)&&
+			(GPU_DEVICE<total_devices)){
+		gpu_device_id = GPU_DEVICE;
+	}else{
+		gpu_device_id = 0;
+	}
+	hipSetDevice(gpu_device_id);	
+	hipGetDeviceProperties(&gpu_device_properties, gpu_device_id);
+}
+
 static void setup_gpu(){
 	/*
 	 * struct hipDeviceProp{
@@ -1050,21 +1096,8 @@ static void setup_gpu(){
 	 *  int tccDriver;
 	 * }
 	 */
-	/* amount of available devices */ 
-	hipGetDeviceCount(&total_devices);
-
-	/* define gpu_device */
-	if(total_devices==0){
-		printf("\n\n\nNo GPU found!\n\n\n");
-		exit(-1);
-	}else if((GPU_DEVICE>=0)&&
-			(GPU_DEVICE<total_devices)){
-		gpu_device_id = GPU_DEVICE;
-	}else{
-		gpu_device_id = 0;
-	}
-	hipSetDevice(gpu_device_id);	
-	hipGetDeviceProperties(&gpu_device_properties, gpu_device_id);
+	/* tools/timing (Level 1 ROI rule): the device query/selection moved unchanged to setup_gpu_device(), which main
+	 * calls before the context creation and the ROI; it sets gpu_device_id and gpu_device_properties used below */
 
 	/* define threads_per_block */
 	if((IS_THREADS_PER_BLOCK_ON_CREATE_SEQ>=1)&&

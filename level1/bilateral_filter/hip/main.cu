@@ -7,6 +7,17 @@
 #include <chrono>
 #include "reference.h"
 
+// [HPC-Performance-AI fix] a failed run must not exit 0: the device calls inside the ROI are unchecked (as upstream),
+// so an allocation, launch or copy error is still pending after an entry's END; checked there, outside the ROI
+static void hpcperf_check_device(const char *where) {
+  hipError_t hpcperf_err = hipDeviceSynchronize();
+  if (hpcperf_err == hipSuccess) hpcperf_err = hipGetLastError();
+  if (hpcperf_err != hipSuccess) {
+    fprintf(stderr, "HIP error after %s: %s\n", where, hipGetErrorString(hpcperf_err));
+    exit(1);
+  }
+}
+
 template<int R>
 __global__ void bilateralFilter(
     const float *__restrict__ in,
@@ -116,6 +127,7 @@ int main(int argc, char *argv[]) {
 
   hipMemcpy(d_src, h_src, img_size * sizeof(float), hipMemcpyHostToDevice); 
   HPCPERF_ROI_END_SYNC();  // tools/timing ROI: the shared set-up entry
+  hpcperf_check_device("the set-up entry");  // [HPC-Performance-AI fix] a failed run must not exit 0
 
   dim3 threads (16, 16);
   dim3 blocks ((w+15)/16, (h+15)/16);
@@ -135,6 +147,7 @@ int main(int argc, char *argv[]) {
 
   hipMemcpy(h_dst, d_dst, img_size * sizeof(float), hipMemcpyDeviceToHost); 
   HPCPERF_ROI_END_SYNC();  // tools/timing ROI: this variant's result is in host memory
+  hpcperf_check_device("the 3x3 filter");  // [HPC-Performance-AI fix] a failed run must not exit 0
   hpcperf_golden_output("dst.r3", h_dst, img_size, "f32");   // tools/golden: the checked output of the 3x3 filter
 
   // verify (HPCPERF_CPU_REFERENCE=1 only, golden make; default: the captured outputs against the
@@ -166,6 +179,7 @@ int main(int argc, char *argv[]) {
 
   hipMemcpy(h_dst, d_dst, img_size * sizeof(float), hipMemcpyDeviceToHost); 
   HPCPERF_ROI_END_SYNC();  // tools/timing ROI: this variant's result is in host memory
+  hpcperf_check_device("the 6x6 filter");  // [HPC-Performance-AI fix] a failed run must not exit 0
   hpcperf_golden_output("dst.r6", h_dst, img_size, "f32");   // tools/golden: the checked output of the 6x6 filter
 
   if (hpcperf_cpu_reference_enabled()) {   // HPCPERF_CPU_REFERENCE=1 only (golden make)
@@ -194,6 +208,7 @@ int main(int argc, char *argv[]) {
 
   hipMemcpy(h_dst, d_dst, img_size * sizeof(float), hipMemcpyDeviceToHost); 
   HPCPERF_ROI_END_SYNC();  // tools/timing ROI: this variant's result is in host memory
+  hpcperf_check_device("the 9x9 filter");  // [HPC-Performance-AI fix] a failed run must not exit 0
   hpcperf_golden_output("dst.r9", h_dst, img_size, "f32");   // tools/golden: the checked output of the 9x9 filter
 
   if (hpcperf_cpu_reference_enabled()) {   // HPCPERF_CPU_REFERENCE=1 only (golden make)

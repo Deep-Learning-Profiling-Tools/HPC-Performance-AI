@@ -107,6 +107,15 @@ class Benchmark {
   virtual void CaptureGoldenOutputs() {}
 
   /**
+   * [HPC-Performance-AI fix] a failed run must never exit 0: the backend
+   * synchronizes the device and exits 1 if an error is pending (a failed
+   * allocation or copy, a launch error, a sticky device fault -- all unchecked
+   * upstream). Called by BenchmarkRunner right after the ROI, before
+   * CaptureGoldenOutputs(); outside every timed phase.
+   */
+  virtual void CheckDeviceErrors() {}
+
+  /**
    * Set timer object
    */
   virtual void SetTimer(TimeMeasurement *timer) { timer_ = timer; }

@@ -29,6 +29,10 @@ elseif(BACKEND STREQUAL "HIP")
     add_executable(color_histogram_hip hip/main.cc hip/hist_hip_benchmark.hip ${COMMON_SRCS})
     target_include_directories(color_histogram_hip PRIVATE common hip)
     set_source_files_properties(hip/hist_hip_benchmark.hip PROPERTIES LANGUAGE HIP)
+    # tools/timing ROI: the files with the ROI markers are compiled as HIP like the backend's own source, so that
+    # hpcperf_roi.h selects ROCTX (__HIP_PLATFORM_AMD__ is defined for HIP sources only); as CXX they would annotate
+    # with NVTX, invisible to rocprof (UNTESTED: no ROCm)
+    set_source_files_properties(common/hist_benchmark.cc common/benchmark_runner.cc PROPERTIES LANGUAGE HIP)
     set(_hpcperf_target color_histogram_hip)
 else()
     message(FATAL_ERROR "Unknown BACKEND '${BACKEND}'; expected CUDA or HIP")

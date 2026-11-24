@@ -101,20 +101,8 @@ int main(int argc, char* argv[])
 
     int numRecords = loadData(filename,records,locations);
     if (resultsCount > numRecords) resultsCount = numRecords;
-    cudaFree(0);  // tools/timing: CUDA context (+ EAGER module load) before the ROI, input-independent
-    HPCPERF_ROI_BEGIN_SYNC();  // tools/timing ROI (Level 1 rule): from the records loaded from the file: launch configuration, allocation, upload, distance kernel, distances copied back, host k-nearest selection
-
-    //for(i=0;i<numRecords;i++)
-    //  printf("%s, %f, %f\n",(records[i].recString),locations[i].lat,locations[i].lng);
-
-
-    //Pointers to host memory
-	float *distances;
-	//Pointers to device memory
-	LatLong *d_locations;
-	float *d_distances;
-
-
+    // tools/timing: the input-independent device queries of upstream's scaling calculations (device properties, free
+    // device memory) before the context and the ROI; their uses (the input-size check, the launch geometry) stay inside
 	// Scaling calculations - added by Sam Kauffman
 	cudaDeviceProp deviceProp;
 	NN_CUDA_CHECK(cudaGetDeviceProperties( &deviceProp, 0 ));
@@ -127,6 +115,21 @@ int main(int argc, char* argv[])
 	cudaDeviceSynchronize();
 	unsigned long usableDeviceMemory = freeDeviceMemory * 85 / 100; // 85% arbitrary throttle to compensate for known CUDA bug
 	unsigned long maxThreads = usableDeviceMemory / 12; // 4 bytes in 3 vectors per thread
+    cudaFree(0);  // tools/timing: CUDA context (+ EAGER module load) before the ROI, input-independent
+    HPCPERF_ROI_BEGIN_SYNC();  // tools/timing ROI (Level 1 rule): from the records loaded from the file: input-size check, launch configuration, allocation, upload, distance kernel, distances copied back, host k-nearest selection
+
+    //for(i=0;i<numRecords;i++)
+    //  printf("%s, %f, %f\n",(records[i].recString),locations[i].lat,locations[i].lng);
+
+
+    //Pointers to host memory
+	float *distances;
+	//Pointers to device memory
+	LatLong *d_locations;
+	float *d_distances;
+
+
+	// Scaling calculations - added by Sam Kauffman (the input-independent device queries: before the ROI, above)
 	if ( numRecords > maxThreads )
 	{
 		fprintf( stderr, "Error: Input too large.\n" );

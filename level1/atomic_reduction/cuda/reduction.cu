@@ -24,6 +24,7 @@
 #include "hpcperf_golden.h"
 #include <cstdio>
 #include <cstdlib>
+#include <climits>
 #include <iostream>
 #include <chrono>
 #include <cuda.h>
@@ -40,6 +41,15 @@ static bool hpcperf_skip_verify() {
 }
 
 
+// [HPC-Performance-AI fix] a failed run must not exit 0: the device calls inside the ROI are unchecked (as upstream);
+// called after each ROI entry (outside it, before the golden capture), it fails the run on a pending allocation,
+// launch or copy error
+static void hpcperf_check_device(const char *where) {
+  cudaError_t err = cudaDeviceSynchronize();
+  if (err == cudaSuccess) err = cudaGetLastError();
+  if (err != cudaSuccess) { fprintf(stderr, "CUDA error after %s: %s\n", where, cudaGetErrorString(err)); exit(1); }
+}
+
 int main(int argc, char** argv)
 {
   int arrayLength = 52428800;
@@ -49,6 +59,15 @@ int main(int argc, char** argv)
   if (argc == 3) {
     arrayLength=atoi(argv[1]);
     N=atoi(argv[2]);
+  }
+  // [HPC-Performance-AI fix] refuse sizes the kernels cannot handle instead of computing a wrong sum: _v2.._v16 read
+  // 2..16 consecutive elements per step without a tail guard (arrayLength % 16 != 0 reads past the array), _v16 runs
+  // blocks/16 blocks (0 = an invalid launch for arrayLength < 16*1024 at block size 1024), and the int loop index
+  // i += blockDim.x*gridDim.x*k (at most 1024*2048) must not overflow. The default 52428800 satisfies all three.
+  if (arrayLength < 16 * 1024 || arrayLength % 16 != 0 || arrayLength > INT_MAX - 1024 * 2048) {
+    fprintf(stderr, "error: array length %d must be a multiple of 16 in [%d, %d]\n", arrayLength, 16 * 1024,
+            (INT_MAX - 1024 * 2048) / 16 * 16);
+    exit(2);
   }
 
   std::cout << "Array size: " << arrayLength*sizeof(int)/1024.0/1024.0 << " MB"<<std::endl;
@@ -60,18 +79,19 @@ int main(int argc, char** argv)
     array[i]=rand()%2;
     checksum+=array[i];
   }
+  // tools/timing: the input-independent device query (and its print, in the same stdout order) before the context
+  // and the ROI
+  // Get device properties
+  cudaDeviceProp props;
+  cudaGetDeviceProperties(&props, 0);
+  std::cout << "Device name: " << props.name << std::endl;
   cudaFree(0);  // tools/timing: CUDA context (+ EAGER module load) before the ROI, input-independent
-  HPCPERF_ROI_BEGIN_SYNC();  // tools/timing ROI (Level 1 rule): first entry = the shared set-up from the generated array: device query, allocation, upload; then one entry per kernel variant and block size (the timed launches + its sum copied back)
+  HPCPERF_ROI_BEGIN_SYNC();  // tools/timing ROI (Level 1 rule): first entry = the shared set-up from the generated array: allocation, upload; then one entry per kernel variant and block size (the timed launches + its sum copied back)
 
   // Declare timers
   std::chrono::high_resolution_clock::time_point t1, t2;
 
   size_t size=sizeof(int)*arrayLength;
-
-  // Get device properties
-  cudaDeviceProp props;
-  cudaGetDeviceProperties(&props, 0);
-  std::cout << "Device name: " << props.name << std::endl;
 
   int *in, *out;
   cudaMalloc(&in,size);
@@ -108,6 +128,7 @@ int main(int argc, char** argv)
     std::cout << "The average performance of reduction is "<< 1.0E-09 * GB/times<<" GBytes/sec"<<std::endl; \
     cudaMemcpy(&sum,out,sizeof(int),cudaMemcpyDeviceToHost); \
     HPCPERF_ROI_END_SYNC();  /* tools/timing ROI: this variant's sum is in host memory */ \
+    hpcperf_check_device(#kernel_name);  /* [HPC-Performance-AI fix] fail the run on a device error */ \
     { /* tools/golden: the checked output (one int per kernel variant and block size) */ \
       char hpcperf_name[96]; \
       snprintf(hpcperf_name, sizeof(hpcperf_name), "sum.%s.b%d", #kernel_name, block_size); \

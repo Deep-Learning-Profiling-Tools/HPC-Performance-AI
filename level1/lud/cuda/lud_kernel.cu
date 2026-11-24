@@ -194,7 +194,7 @@ void lud_cuda(float *m, int matrix_dim)
 {
   int i=0;
   dim3 dimBlock(BLOCK_SIZE, BLOCK_SIZE);
-  float *m_debug = (float*)malloc(matrix_dim*matrix_dim*sizeof(float));
+  // [HPC-Performance-AI fix] removed upstream's unused (and never freed) n*n host buffer m_debug, allocated inside the ROI
 
   for (i=0; i < matrix_dim-BLOCK_SIZE; i += BLOCK_SIZE) {
       lud_diagonal<<<1, BLOCK_SIZE>>>(m, matrix_dim, i);

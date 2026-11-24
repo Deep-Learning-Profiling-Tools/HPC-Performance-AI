@@ -83,6 +83,9 @@ void GSimulation::Start() {
   RealType dt = get_tstep();
   int n = get_npart();
   std::vector<RealType> energy(n, 0.f);
+  // [HPC-Performance-AI fix] host buffer of the final particle state (positions, velocities: checked outputs), filled
+  // by the copy-back at the end of the ROI below
+  std::vector<Particle> state(n);
   // allocate particles
   particles_.resize(n);
 
@@ -91,7 +94,7 @@ void GSimulation::Start() {
   InitAcc();
   InitMass();
   hipFree(0);  // tools/timing: device context before the ROI, input-independent
-  HPCPERF_ROI_BEGIN_SYNC();  // tools/timing ROI (Level 1 rule): from the initialized particles in host memory: allocation, uploads, all integration steps (the per-step energy copied back); the result (the kinetic energy of the last step) is on the host at the END below
+  HPCPERF_ROI_BEGIN_SYNC();  // tools/timing ROI (Level 1 rule): from the initialized particles in host memory: allocation, uploads, all integration steps (the per-step energy copied back), the final particle state copied back; the result (the kinetic energy of the last step, the final positions and velocities) is on the host at the END below
 
 #ifdef DEBUG
   PrintHeader();
@@ -151,8 +154,16 @@ void GSimulation::Start() {
       }
     }
   }  // end of the time step loop
+  total_time_ = t0.Elapsed();  // upstream's timer, read before the copy-back below as before
+  // [HPC-Performance-AI fix] the final particle state is part of the checked result: copied back unconditionally,
+  // inside the ROI (it was copied only when capturing, after the ROI)
+  hipMemcpy(state.data(), p, sizeof(Particle) * n, hipMemcpyDeviceToHost);
   HPCPERF_ROI_END_SYNC();
-  total_time_ = t0.Elapsed();
+  // [HPC-Performance-AI fix] a failed run must not exit 0: the device calls inside the ROI are unchecked (as upstream),
+  // so an allocation, launch or copy error is still pending here
+  { hipError_t hpcperf_err = hipDeviceSynchronize();
+    if (hpcperf_err == hipSuccess) hpcperf_err = hipGetLastError();
+    if (hpcperf_err != hipSuccess) { fprintf(stderr, "HIP error: %s\n", hipGetErrorString(hpcperf_err)); exit(1); } }
   total_flops_ = gflops * get_nsteps();
   av /= (double)(nf - 2);
   // when nf = 3, deviation is 0 (N/A)
@@ -166,13 +177,9 @@ void GSimulation::Start() {
   // tools/golden: the checked output -- the kinetic energy of the last step (the only quantity
   // Verify() compares), after the timed loop
   hpcperf_golden_output("kenergy", &kenergy_, 1, "f32");
-  // tools/golden: the final particle state (positions, velocities), copied back from the device only when
-  // capturing (HPCPERF_GOLDEN_DUMP), after the timed loop and its timer
-  if (hpcperf_golden_active()) {
-    std::vector<Particle> state(n);
-    hipMemcpy(state.data(), p, sizeof(Particle) * n, hipMemcpyDeviceToHost);
+  // tools/golden: the final particle state (positions, velocities), from its host copy made at the end of the ROI
+  if (hpcperf_golden_active())
     hpcperf_capture_particle_state(state.data(), n, "pos", "vel");
-  }
 
   hipFree(p);
   hipFree(e);

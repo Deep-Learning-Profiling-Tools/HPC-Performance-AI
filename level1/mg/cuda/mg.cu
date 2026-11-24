@@ -262,6 +262,7 @@ __global__ void psinv_gpu_kernel(double* r,
 		int n3,
 		int amount_of_work);
 static void release_gpu();
+static void setup_gpu_device();
 static void rep_nrm(void* pointer_u, 
 		int n1, 
 		int n2, 
@@ -460,13 +461,11 @@ int main(int argc, char** argv){
 	printf(" Iterations: %3d\n", nit);
 
 	/* tools/timing (Level 1 ROI rule): NPB's untimed start-up sequence (host norms, resid and one host mg3P iteration) is removed -- no in-process
-	 * warm-up; the measurement's whole-process warm-up run replaces it. */
+	 * warm-up; the measurement's whole-process warm-up run replaces it. Upstream's second setup/zero3/zran3 only
+	 * re-initialized u and v after that iteration: without it they still hold exactly the values generated above
+	 * (setup is idempotent, zran3 deterministic), so the repeated generation is removed too. */
 
-	setup(&n1,&n2,&n3,k);
-
-	zero3(u,n1,n2,n3);
-	zran3(v,n1,n2,n3,nx[lt],ny[lt],k);
-
+	setup_gpu_device();  // tools/timing: the input-independent device query/selection of NPB's setup_gpu, before the context and the ROI
 	cudaFree(0);  // tools/timing: create the device context (+ EAGER module load) before the ROI, input-independent
 	HPCPERF_ROI_BEGIN_SYNC();  // tools/timing ROI (Level 1 rule): from the generated input (zran3, untimed in NPB) in host memory: GPU set-up (allocation, upload), the V-cycle iterations, the final norm on the host
 	setup_gpu(a,c);
@@ -494,6 +493,16 @@ int main(int argc, char** argv){
 
 	HPCPERF_ROI_END_SYNC();  // tools/timing ROI: the result (the residual norm rnm2) is on the host
 	timer_stop(PROFILING_TOTAL_TIME);
+	/* [HPC-Performance-AI fix] a failed run must not exit 0 (main always returns 0): an error of the unchecked
+	 * allocations, copies or launches inside the ROI (pending or sticky) fails the run here */
+	{
+		cudaError_t hpcperf_err = cudaDeviceSynchronize();
+		if(hpcperf_err == cudaSuccess){hpcperf_err = cudaGetLastError();}
+		if(hpcperf_err != cudaSuccess){
+			fprintf(stderr, "CUDA error after the computation: %s\n", cudaGetErrorString(hpcperf_err));
+			exit(1);
+		}
+	}
 	t = timer_read(PROFILING_TOTAL_TIME);  	
 
 	verified = FALSE;
@@ -1969,6 +1978,24 @@ static void setup(int* n1,
 	}
 }
 
+/* tools/timing (Level 1 ROI rule): the input-independent device part of upstream's setup_gpu (device count,
+ * selection, properties), unchanged; main runs it before the context creation and the ROI */
+static void setup_gpu_device(){
+	/* define gpu_device */
+	cudaGetDeviceCount(&total_devices);
+	if(total_devices==0){
+		printf("\n\n\n No Nvidia GPU found!!! \n\n\n");
+		exit(-1);
+	}else if((GPU_DEVICE>=0)&&
+			(GPU_DEVICE<total_devices)){
+		gpu_device_id = GPU_DEVICE;
+	}else{
+		gpu_device_id = 0;
+	}
+	cudaSetDevice(gpu_device_id);	
+	cudaGetDeviceProperties(&gpu_device_properties, gpu_device_id);
+}
+
 static void setup_gpu(double* a, 
 		double* c){
 	/*
@@ -2000,19 +2027,8 @@ static void setup_gpu(double* a,
 	 *  int tccDriver;
 	 * }
 	 */
-	/* define gpu_device */
-	cudaGetDeviceCount(&total_devices);
-	if(total_devices==0){
-		printf("\n\n\n No Nvidia GPU found!!! \n\n\n");
-		exit(-1);
-	}else if((GPU_DEVICE>=0)&&
-			(GPU_DEVICE<total_devices)){
-		gpu_device_id = GPU_DEVICE;
-	}else{
-		gpu_device_id = 0;
-	}
-	cudaSetDevice(gpu_device_id);	
-	cudaGetDeviceProperties(&gpu_device_properties, gpu_device_id);
+	/* tools/timing (Level 1 ROI rule): the device query/selection moved unchanged to setup_gpu_device(), which main
+	 * calls before the context creation and the ROI; it sets gpu_device_id and gpu_device_properties used below */
 
 	/* define threads_per_block */
 	if((MG_THREADS_PER_BLOCK_ON_COMM3>=1)&&

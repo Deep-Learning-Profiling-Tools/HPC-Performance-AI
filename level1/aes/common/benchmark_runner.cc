@@ -59,6 +59,10 @@ void BenchmarkRunner::Run() {
   HPCPERF_ROI_END_SYNC();  // tools/timing ROI: the result of the last repetition is in host memory (Run() copies it back)
   time_measurement_->End({"Run"});
 
+  // [HPC-Performance-AI fix] after the ROI, before the golden capture: a device error left pending by the timed
+  // repetitions (upstream checks none) exits 1 instead of capturing a wrong result and exiting 0
+  benchmark_->CheckDeviceErrors();
+
   // tools/golden: the outputs of the last timed repetition, captured after the ROI and
   // before Verify/Cleanup (a no-op unless HPCPERF_GOLDEN_DUMP is set)
   benchmark_->CaptureGoldenOutputs();

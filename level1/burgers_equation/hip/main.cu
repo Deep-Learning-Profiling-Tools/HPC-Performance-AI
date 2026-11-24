@@ -2,6 +2,7 @@
 #include "hpcperf_golden.h"
 #include <stdio.h>
 #include <stdlib.h>
+#include <limits.h>
 #include <string.h>
 #include <math.h>
 #include <chrono>
@@ -50,8 +51,18 @@ int main(int argc, char* argv[])
   const double del_x = x_len/(x_points-1);
   const double del_y = y_len/(y_points-1);
 
-  const int grid_elems = x_points * y_points;
-  const int grid_size = sizeof(double) * grid_elems;
+  // [HPC-Performance-AI fix] the element count and the byte size were int products (16400 x 16200 already needs
+  // 2125440000 bytes, 99% of INT_MAX): compute them in 64 bits and refuse grids the int kernels cannot index
+  // (idx(i,j), the update kernel's (grid_elems+255)/256 blocks) or whose launch grids would be empty (dim < 3) or
+  // taller than 65535 blocks; every registered input passes unchanged
+  const long long hpcperf_elems = (long long)x_points * (long long)y_points;
+  if (x_points < 3 || y_points < 3 || hpcperf_elems > (long long)INT_MAX - 255 || (y_points - 2 + 15) / 16 > 65535) {
+    fprintf(stderr, "error: grid %d x %d refused: need dim_x >= 3, 3 <= dim_y <= 1048562 and dim_x * dim_y <= %d\n",
+            x_points, y_points, INT_MAX - 255);
+    exit(2);
+  }
+  const int grid_elems = (int)hpcperf_elems;
+  const size_t grid_size = sizeof(double) * (size_t)grid_elems;
 
   double *x = (double*) malloc (sizeof(double) * x_points);
   double *y = (double*) malloc (sizeof(double) * y_points);
@@ -147,6 +158,11 @@ int main(int argc, char* argv[])
   hipMemcpy(du, d_u, grid_size, hipMemcpyDeviceToHost);
   hipMemcpy(dv, d_v, grid_size, hipMemcpyDeviceToHost);
   HPCPERF_ROI_END_SYNC();  // tools/timing ROI: the checked result (u, v) is in host memory
+  // [HPC-Performance-AI fix] a failed run must not exit 0: the device calls inside the ROI are unchecked (as upstream),
+  // so an allocation, launch or copy error is still pending here
+  { hipError_t hpcperf_err = hipDeviceSynchronize();
+    if (hpcperf_err == hipSuccess) hpcperf_err = hipGetLastError();
+    if (hpcperf_err != hipSuccess) { fprintf(stderr, "HIP error: %s\n", hipGetErrorString(hpcperf_err)); exit(1); } }
   hpcperf_golden_output("du", du, (size_t)grid_elems, "f64");   // tools/golden: the checked outputs
   hpcperf_golden_output("dv", dv, (size_t)grid_elems, "f64");
 

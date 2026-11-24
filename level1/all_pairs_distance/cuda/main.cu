@@ -187,6 +187,17 @@ static void hpcperf_poison_distance(int *d, int *h, size_t bytes) {
   cudaDeviceSynchronize();
 }
 
+// [HPC-Performance-AI fix] a failed run must not exit 0: the device calls inside the ROI are unchecked (as upstream),
+// so an allocation, launch or copy error is still pending after an entry's END; checked there, outside the ROI
+static void hpcperf_check_device(const char *where) {
+  cudaError_t hpcperf_err = cudaDeviceSynchronize();
+  if (hpcperf_err == cudaSuccess) hpcperf_err = cudaGetLastError();
+  if (hpcperf_err != cudaSuccess) {
+    fprintf(stderr, "CUDA error after %s: %s\n", where, cudaGetErrorString(hpcperf_err));
+    exit(1);
+  }
+}
+
 int main(int argc, char **argv) {
 
   if (argc != 2) {
@@ -251,6 +262,7 @@ int main(int argc, char **argv) {
 
 
   HPCPERF_ROI_END_SYNC();  // tools/timing ROI: the shared set-up entry
+  hpcperf_check_device("the set-up entry");  // [HPC-Performance-AI fix] a failed run must not exit 0
   /* CPU reference for the three memcmp checks below; runs only with HPCPERF_CPU_REFERENCE=1 (golden make) */
   auto start = std::chrono::steady_clock::now();
   auto end = start;
@@ -278,6 +290,7 @@ int main(int argc, char **argv) {
   cudaMemcpy(gpu_distance, distance_device,
              INSTANCES * INSTANCES * sizeof(int), cudaMemcpyDeviceToHost);
   HPCPERF_ROI_END_SYNC();  // tools/timing ROI: this variant's result is in host memory
+  hpcperf_check_device("k1");  // [HPC-Performance-AI fix] a failed run must not exit 0
   hpcperf_golden_output("distance.k1", gpu_distance, INSTANCES * INSTANCES, "i32");   // tools/golden: the checked output of k1
 
   printf("Average kernel execution time: %f (us)\n", elapsedTime / iterations);
@@ -303,6 +316,7 @@ int main(int argc, char **argv) {
   cudaMemcpy(gpu_distance, distance_device,
              INSTANCES * INSTANCES * sizeof(int), cudaMemcpyDeviceToHost);
   HPCPERF_ROI_END_SYNC();  // tools/timing ROI: this variant's result is in host memory
+  hpcperf_check_device("k2");  // [HPC-Performance-AI fix] a failed run must not exit 0
   hpcperf_golden_output("distance.k2", gpu_distance, INSTANCES * INSTANCES, "i32");   // tools/golden: the checked output of k2
 
   printf("Average kernel execution time: %f (us)\n", elapsedTime / iterations);
@@ -328,6 +342,7 @@ int main(int argc, char **argv) {
   cudaMemcpy(gpu_distance, distance_device,
              INSTANCES * INSTANCES * sizeof(int), cudaMemcpyDeviceToHost);
   HPCPERF_ROI_END_SYNC();  // tools/timing ROI: this variant's result is in host memory
+  hpcperf_check_device("k3");  // [HPC-Performance-AI fix] a failed run must not exit 0
   hpcperf_golden_output("distance.k3", gpu_distance, INSTANCES * INSTANCES, "i32");   // tools/golden: the checked output of k3
 
   printf("Average kernel execution time: %f (us)\n", elapsedTime / iterations);

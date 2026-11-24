@@ -8,6 +8,7 @@
 #include "bwt.hpp"
 #include "hpcperf_golden.h"
 void hpcperf_device_init();  // tools/timing: cuda/bwt.cu or hip/bwt.cu (the device context before the ROI)
+void hpcperf_device_check();  // [HPC-Performance-AI fix] cuda/bwt.cu or hip/bwt.cu: exit 1 on a pending device error
 
 // HPC-Performance-AI correctness switch. The host-side CPU reference below runs ONLY on an
 // explicit offline request (HPCPERF_CPU_REFERENCE=1; tools/golden/hpcperf_golden.py make uses it
@@ -81,6 +82,7 @@ int main(int argc, char const *argv[])
   auto gpu_seq = bwt(sequence);
   HPCPERF_ROI_END_SYNC();  // tools/timing ROI: the checked result (the transform) is in host memory
   auto gpu_time = std::chrono::duration_cast<std::chrono::milliseconds>(NOW - start);
+  hpcperf_device_check();  // [HPC-Performance-AI fix] a failed run must not exit 0 (after the ROI and upstream's timer)
   // tools/golden: the checked output (the n transformed characters), after the timed device run
   hpcperf_golden_output("bwt", gpu_seq.data(), gpu_seq.size(), "u8");
 

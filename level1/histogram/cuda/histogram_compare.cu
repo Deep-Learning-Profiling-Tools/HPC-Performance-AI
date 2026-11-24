@@ -88,6 +88,17 @@ static bool hpcperf_skip_verify() {
   return !hpcperf_cpu_reference_enabled();
 }
 
+// [HPC-Performance-AI fix] a failed run must not exit 0: the device calls inside the ROI are unchecked (as upstream),
+// so an allocation, launch or copy error is still pending after an entry's END; checked there, outside the ROI
+static void hpcperf_check_device(const char *where) {
+  cudaError_t hpcperf_err = cudaDeviceSynchronize();
+  if (hpcperf_err == cudaSuccess) hpcperf_err = cudaGetLastError();
+  if (hpcperf_err != cudaSuccess) {
+    fprintf(stderr, "CUDA error after %s: %s\n", where, cudaGetErrorString(hpcperf_err));
+    exit(1);
+  }
+}
+
 // tools/golden: the genre of a histogram variant, part of its output name
 static const char* hpcperf_genre(const uchar1*) { return "uchar1"; }
 static const char* hpcperf_genre(const uchar4*) { return "uchar4"; }
@@ -446,6 +457,7 @@ void RunTest(
         std::vector<unsigned int> hpcperf_hist(ACTIVE_CHANNELS * NUM_BINS);
         cudaMemcpy(hpcperf_hist.data(), d_hist, sizeof(unsigned int) * ACTIVE_CHANNELS * NUM_BINS, cudaMemcpyDeviceToHost);
         HPCPERF_ROI_END_SYNC();  // tools/timing ROI: this variant's result is in host memory
+        hpcperf_check_device("a histogram variant");  // [HPC-Performance-AI fix] a failed run must not exit 0
         char hpcperf_name[64];
         snprintf(hpcperf_name, sizeof(hpcperf_name), "hist.%s.%.4s", hpcperf_genre(d_pixels), short_name);
         hpcperf_golden_output(hpcperf_name, hpcperf_hist.data(), hpcperf_hist.size(), "u32");
@@ -508,6 +520,7 @@ void TestMethods(
     cudaMalloc((void **) &d_hist, histogram_bytes);
 
     HPCPERF_ROI_END_SYNC();  // tools/timing ROI: the set-up entry of this genre
+    hpcperf_check_device("the set-up entry of a genre");  // [HPC-Performance-AI fix] a failed run must not exit 0
     // Compute reference cpu histogram
     if (!hpcperf_skip_verify())
       HistogramGold<ACTIVE_CHANNELS, NUM_BINS>(h_pixels, width, height, h_hist);

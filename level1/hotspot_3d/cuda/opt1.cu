@@ -97,9 +97,15 @@ void hotspot_opt1(float *p, float *tIn, float *tOut,
     printf("Time: %.3f (s)\n",time);
     /* [HPC-Performance-AI] return the final iterate numiter: after the last pointer swap above it is in tIn_d.
        Upstream copied back tOut_d, i.e. iterate numiter-1 (for numiter = 1 the unchanged input), so the result of the
-       final launch was never returned. Outside the timed region; same buffer size. README "Fix: final iterate". */
+       final launch was never returned. After upstream's own timer (start/stop above) but inside the tools/timing ROI
+       (the result copy-back is its last step); same buffer size. README "Fix: final iterate". */
     cudaMemcpy(tOut, tIn_d, s, cudaMemcpyDeviceToHost);
     HPCPERF_ROI_END_SYNC();  // tools/timing ROI: the checked result (the final temperature field) is in host memory
+    // [HPC-Performance-AI fix] a failed run must not exit 0: the device calls inside the ROI are unchecked (as upstream),
+    // so an allocation, launch or copy error is still pending here
+    { cudaError_t hpcperf_err = cudaDeviceSynchronize();
+      if (hpcperf_err == cudaSuccess) hpcperf_err = cudaGetLastError();
+      if (hpcperf_err != cudaSuccess) { fprintf(stderr, "CUDA error: %s\n", cudaGetErrorString(hpcperf_err)); exit(1); } }
     cudaFree(p_d);
     cudaFree(tIn_d);
     cudaFree(tOut_d);

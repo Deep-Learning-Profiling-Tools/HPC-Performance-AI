@@ -2,6 +2,7 @@
 #include "hpcperf_golden.h"
 #include <stdio.h>
 #include <stdlib.h>
+#include <limits.h>
 #include <string.h>
 #include <chrono>
 #include <hip/hip_runtime.h>
@@ -122,6 +123,15 @@ static bool hpcperf_skip_verify() {
   return !hpcperf_cpu_reference_enabled();
 }
 
+// [HPC-Performance-AI fix] a failed run must not exit 0: the device calls inside the ROI are unchecked (as upstream);
+// called after each ROI entry (outside it, before the golden capture), it fails the run on a pending allocation,
+// launch or copy error
+static void hpcperf_check_device(const char *where) {
+  hipError_t err = hipDeviceSynchronize();
+  if (err == hipSuccess) err = hipGetLastError();
+  if (err != hipSuccess) { fprintf(stderr, "HIP error after %s: %s\n", where, hipGetErrorString(err)); exit(1); }
+}
+
 int main(int argc, char* argv[])
 {
   if (argc != 5) {
@@ -132,6 +142,17 @@ int main(int argc, char* argv[])
   const int W = atoi(argv[2]);
   const int H = atoi(argv[3]);
   const int repeat = atoi(argv[4]);
+  // [HPC-Performance-AI fix] refuse parameters the sweep cannot run correctly instead of printing a truncated or wrong
+  // result: the element count numel = N * C * W * H is an int (upstream: "assume no integer overflow") and overflows at
+  // the largest configuration N = 64, C = 512 for W * H >= 65536 (computed here in 64 bits); C % G != 0 (G must divide
+  // every C = 32, 128, 512) or W * H < 1 make ChannelShuffleNHWC/NCHW return without launching (the unchecked result
+  // is copied anyway); repeat < 1 launches nothing. Every registered input passes.
+  if (G < 1 || 32 % G != 0 || W < 1 || H < 1 || repeat < 1 || 64LL * 512 * W * H > INT_MAX) {
+    fprintf(stderr, "error: refused: need a group size dividing 32, width >= 1, height >= 1, repeat >= 1 and"
+                    " 64 * 512 * width * height <= %d (got %d %d %d %d)\n", INT_MAX, G, W, H, repeat);
+    exit(2);
+  }
+  int hpcperf_failed = 0;  // [HPC-Performance-AI fix] set on the allocation-failure exit: the run is incomplete
 
   long time;
   float *h_X, *h_Y, *h_Y_ref;
@@ -156,6 +177,7 @@ int main(int argc, char* argv[])
         if (errorY == hipSuccess) hipFree(d_Y);
         printf("Device memory allocation failed. Exit\n");
         HPCPERF_ROI_END_SYNC();  // tools/timing ROI: closed on the allocation-failure exit
+        hpcperf_failed = 1;  // [HPC-Performance-AI fix] upstream exited 0 here, after an incomplete sweep
         goto end;
       }
 
@@ -172,6 +194,7 @@ int main(int argc, char* argv[])
       ChannelShuffleNHWC (d_X, N, C, G, numel, d_Y, time, repeat);
       hipMemcpy(h_Y, d_Y, data_size_bytes, hipMemcpyDeviceToHost);
       HPCPERF_ROI_END_SYNC();  // tools/timing ROI: the NHWC result of this configuration is in host memory
+      hpcperf_check_device("the NHWC shuffle");  // [HPC-Performance-AI fix] fail the run on a device error
       { // tools/golden: the checked output of this (N, C) configuration and layout
         char hpcperf_name[64];
         snprintf(hpcperf_name, sizeof(hpcperf_name), "Y.nhwc.N%d.C%d", N, C);
@@ -193,6 +216,7 @@ int main(int argc, char* argv[])
       ChannelShuffleNCHW (d_X, N, C, G, numel, d_Y, time, repeat);
       hipMemcpy(h_Y, d_Y, data_size_bytes, hipMemcpyDeviceToHost);
       HPCPERF_ROI_END_SYNC();  // tools/timing ROI: the NCHW result of this configuration is in host memory
+      hpcperf_check_device("the NCHW shuffle");  // [HPC-Performance-AI fix] fail the run on a device error
       { // tools/golden: the checked output of this (N, C) configuration and layout
         char hpcperf_name[64];
         snprintf(hpcperf_name, sizeof(hpcperf_name), "Y.nchw.N%d.C%d", N, C);
@@ -221,5 +245,5 @@ int main(int argc, char* argv[])
   end:
   // the CPU reference of every configuration was skipped (default; tools/golden): say so once
   if (hpcperf_skip_verify()) printf("SKIP_VERIFY\n");
-  return 0;
+  return hpcperf_failed;  // [HPC-Performance-AI fix] was `return 0`, also after the allocation-failure exit
 }

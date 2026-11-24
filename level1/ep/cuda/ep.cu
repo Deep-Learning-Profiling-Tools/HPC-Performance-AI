@@ -105,6 +105,7 @@ __global__ void gpu_kernel(double* q_device,
 __device__ double randlc_device(double* x, 
 		double a);
 static void release_gpu();
+static void setup_gpu_device();
 static void setup_gpu();
 __device__ void vranlc_device(int n, 
 		double* x_seed, 
@@ -143,6 +144,7 @@ int main(int argc, char** argv){
 
 	verified = FALSE;		
 
+	setup_gpu_device();  // tools/timing: the input-independent device query/selection of NPB's setup_gpu, before the context and the ROI
 	cudaFree(0);  // tools/timing: create the device context (+ EAGER module load) before the ROI, input-independent
 	HPCPERF_ROI_BEGIN_SYNC();  // tools/timing ROI (Level 1 rule): EP has no input data -- the multiplier, GPU set-up, the kernel, the partial sums copied back and reduced on the host
 	t1 = A;
@@ -189,6 +191,16 @@ int main(int argc, char** argv){
 		gc+=q[i];
 	}				
 	HPCPERF_ROI_END_SYNC();  // tools/timing ROI: the result (sx, sy, q, gc) is on the host
+	/* [HPC-Performance-AI fix] a failed run must not exit 0 (main always returns 0): an error of the unchecked
+	 * allocations, copies or launches inside the ROI (pending or sticky) fails the run here */
+	{
+		cudaError_t hpcperf_err = cudaDeviceSynchronize();
+		if(hpcperf_err == cudaSuccess){hpcperf_err = cudaGetLastError();}
+		if(hpcperf_err != cudaSuccess){
+			fprintf(stderr, "CUDA error after the computation: %s\n", cudaGetErrorString(hpcperf_err));
+			exit(1);
+		}
+	}
 
 	nit = 0;
 	verified = TRUE;
@@ -380,6 +392,27 @@ static void release_gpu(){
 	cudaFree(sy_device);
 }
 
+/* tools/timing (Level 1 ROI rule): the input-independent device part of upstream's setup_gpu (device count,
+ * selection, properties), unchanged; main runs it before the context creation and the ROI */
+static void setup_gpu_device(){
+	/* amount of available devices */ 
+	cudaGetDeviceCount(&total_devices);	
+
+	/* define gpu_device */
+	if(total_devices==0){
+		printf("\n\n\nNo Nvidia GPU found!\n\n\n");
+		exit(-1);
+	}else if((GPU_DEVICE>=0)&&
+			(GPU_DEVICE<total_devices)){
+		gpu_device_id = GPU_DEVICE;
+	}else{
+		gpu_device_id = 0;
+	}
+
+	cudaSetDevice(gpu_device_id);	
+	cudaGetDeviceProperties(&gpu_device_properties, gpu_device_id);
+}
+
 static void setup_gpu(){
 	/*
 	 * struct cudaDeviceProp{
@@ -410,22 +443,8 @@ static void setup_gpu(){
 	 *  int tccDriver;
 	 * }
 	 */
-	/* amount of available devices */ 
-	cudaGetDeviceCount(&total_devices);	
-
-	/* define gpu_device */
-	if(total_devices==0){
-		printf("\n\n\nNo Nvidia GPU found!\n\n\n");
-		exit(-1);
-	}else if((GPU_DEVICE>=0)&&
-			(GPU_DEVICE<total_devices)){
-		gpu_device_id = GPU_DEVICE;
-	}else{
-		gpu_device_id = 0;
-	}
-
-	cudaSetDevice(gpu_device_id);	
-	cudaGetDeviceProperties(&gpu_device_properties, gpu_device_id);
+	/* tools/timing (Level 1 ROI rule): the device query/selection moved unchanged to setup_gpu_device(), which main
+	 * calls before the context creation and the ROI; it sets gpu_device_id and gpu_device_properties used below */
 
 	/* define threads_per_block */
 	if((EP_THREADS_PER_BLOCK>=1)&&

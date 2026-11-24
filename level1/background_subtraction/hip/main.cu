@@ -181,6 +181,11 @@ int main(int argc, char* argv[]) {
   hipMemcpy(Tn, d_Tn, imgSize_bytes, hipMemcpyDeviceToHost);
   hipMemcpy(Bn, d_Bn, imgSize_bytes, hipMemcpyDeviceToHost);
   HPCPERF_ROI_END_SYNC();  // tools/timing ROI: the checked result (Tn, Bn) is in host memory
+  // [HPC-Performance-AI fix] a failed run must not exit 0: the device calls inside the ROI are unchecked (as upstream),
+  // so an allocation, launch or copy error is still pending here
+  { hipError_t hpcperf_err = hipDeviceSynchronize();
+    if (hpcperf_err == hipSuccess) hpcperf_err = hipGetLastError();
+    if (hpcperf_err != hipSuccess) { fprintf(stderr, "HIP error: %s\n", hipGetErrorString(hpcperf_err)); exit(1); } }
   hpcperf_golden_output("Tn", Tn, imgSize, "u8");   // tools/golden: the checked outputs
   hpcperf_golden_output("Bn", Bn, imgSize, "u8");
 

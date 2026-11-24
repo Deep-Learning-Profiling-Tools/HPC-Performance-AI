@@ -217,6 +217,11 @@ void run(int argc, char** argv)
 
     cudaMemcpy(result, gpuResult[final_ret], sizeof(int)*cols, cudaMemcpyDeviceToHost);
     HPCPERF_ROI_END_SYNC();  // tools/timing ROI: the checked result (the final DP row) is in host memory
+    // [HPC-Performance-AI fix] a failed run must not exit 0: the device calls inside the ROI are unchecked (as upstream),
+    // so an allocation, launch or copy error is still pending here
+    { cudaError_t hpcperf_err = cudaDeviceSynchronize();
+      if (hpcperf_err == cudaSuccess) hpcperf_err = cudaGetLastError();
+      if (hpcperf_err != cudaSuccess) { fprintf(stderr, "CUDA error: %s\n", cudaGetErrorString(hpcperf_err)); exit(1); } }
     hpcperf_golden_output("result", result, cols, "i32");   // tools/golden: the checked output (the final DP row printed by BENCH_PRINT)
 
 

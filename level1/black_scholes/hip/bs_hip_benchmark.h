@@ -59,5 +59,6 @@ class BsHipBenchmark : public BsBenchmark {
   void Initialize() override;
   void Run() override;
   void Cleanup() override;
+  void CheckDeviceErrors() override;  // [HPC-Performance-AI fix] a failed run must never exit 0
 };
 #endif  // SRC_BS_HIP_BS_HIP_BENCHMARK_H_

@@ -280,6 +280,15 @@ static void hpcperf_poison_r(size_t *d_r, size_t *r, size_t zSize)
   cudaDeviceSynchronize();
 }
 
+// [HPC-Performance-AI fix] a failed run must not exit 0: the device calls inside the ROI are unchecked (as upstream);
+// called after each ROI entry (outside it, before the golden capture), it fails the run on a pending allocation,
+// launch or copy error
+static void hpcperf_check_device(const char *where) {
+  cudaError_t err = cudaDeviceSynchronize();
+  if (err == cudaSuccess) err = cudaGetLastError();
+  if (err != cudaSuccess) { fprintf(stderr, "CUDA error after %s: %s\n", where, cudaGetErrorString(err)); exit(1); }
+}
+
 int main(int argc, char* argv[])
 {
   if (argc != 3) {
@@ -294,6 +303,14 @@ int main(int argc, char* argv[])
   if (numElem < 2) {
     std::cout << "number of elements must be at least 2\n";
     return 1;
+  }
+  // [HPC-Performance-AI fix] kernel_BS4 returns for i >= zSize before its __syncthreads(): with a partial last block
+  // (zSize = 2 * numElem not a multiple of the block size 256) the barrier is undefined behaviour, so such sizes are
+  // refused (every registered input is a power of two >= 2^23)
+  if (numElem % 128 != 0) {
+    fprintf(stderr, "error: number of elements %zu refused: must be a multiple of 128 (2 * n queries in full blocks of 256)\n",
+            numElem);
+    exit(2);
   }
 
   srand(2);
@@ -346,10 +363,11 @@ int main(int argc, char* argv[])
   hpcperf_poison_r(d_r, r, zSize);
   bs(aSize, zSize, d_a, d_z, d_r, N, repeat);
 
-  // the result back to the host after the timed region / ROI (a D2H copy only; upstream did it only
-  // under -DDEBUG), captured for tools/golden before verify() clears it
+  // the result back to the host -- after bs*()'s chrono timer, but the last step of this variant's ROI entry (a D2H
+  // copy only; upstream did it only under -DDEBUG) -- captured for tools/golden before verify() clears it
   cudaMemcpy(r, d_r, sizeof(size_t)*zSize, cudaMemcpyDeviceToHost);
   HPCPERF_ROI_END_SYNC();  // tools/timing ROI: this variant's result (r) is in host memory; the entry opened in bs*()
+  hpcperf_check_device("bs1");  // [HPC-Performance-AI fix] fail the run on a device error
   hpcperf_golden_output("r.bs1", r, zSize, "u64");
   if (verify_results) verify_ok &= verify(a, z, r, aSize, zSize, "bs");
 
@@ -358,6 +376,7 @@ int main(int argc, char* argv[])
 
   cudaMemcpy(r, d_r, sizeof(size_t)*zSize, cudaMemcpyDeviceToHost);
   HPCPERF_ROI_END_SYNC();  // tools/timing ROI: this variant's result (r) is in host memory; the entry opened in bs*()
+  hpcperf_check_device("bs2");  // [HPC-Performance-AI fix] fail the run on a device error
   hpcperf_golden_output("r.bs2", r, zSize, "u64");
   if (verify_results) verify_ok &= verify(a, z, r, aSize, zSize, "bs2");
 
@@ -366,6 +385,7 @@ int main(int argc, char* argv[])
 
   cudaMemcpy(r, d_r, sizeof(size_t)*zSize, cudaMemcpyDeviceToHost);
   HPCPERF_ROI_END_SYNC();  // tools/timing ROI: this variant's result (r) is in host memory; the entry opened in bs*()
+  hpcperf_check_device("bs3");  // [HPC-Performance-AI fix] fail the run on a device error
   hpcperf_golden_output("r.bs3", r, zSize, "u64");
   if (verify_results) verify_ok &= verify(a, z, r, aSize, zSize, "bs3");
 
@@ -374,6 +394,7 @@ int main(int argc, char* argv[])
 
   cudaMemcpy(r, d_r, sizeof(size_t)*zSize, cudaMemcpyDeviceToHost);
   HPCPERF_ROI_END_SYNC();  // tools/timing ROI: this variant's result (r) is in host memory; the entry opened in bs*()
+  hpcperf_check_device("bs4");  // [HPC-Performance-AI fix] fail the run on a device error
   hpcperf_golden_output("r.bs4", r, zSize, "u64");
   if (verify_results) verify_ok &= verify(a, z, r, aSize, zSize, "bs4");
 

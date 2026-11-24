@@ -53,6 +53,7 @@ class HistHipBenchmark : public HistBenchmark {
   void Initialize() override;
   void Run() override;
   void Cleanup() override;
+  void CheckDeviceErrors() override;  // [HPC-Performance-AI fix] a failed run must never exit 0
 };
 
 #endif  // SRC_HIST_HIP_HIST_HIP_BENCHMARK_H_

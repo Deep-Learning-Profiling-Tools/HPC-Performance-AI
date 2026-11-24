@@ -29,6 +29,13 @@ elseif(BACKEND STREQUAL "HIP")
     add_executable(black_scholes_hip hip/main.cc hip/bs_hip_benchmark.cpp ${COMMON_SRCS})
     target_include_directories(black_scholes_hip PRIVATE common hip)
     set_source_files_properties(hip/bs_hip_benchmark.cpp PROPERTIES LANGUAGE HIP)
+    # [HPC-Performance-AI fix] hip/main.cc includes bs_hip_benchmark.h -> <hip/hip_runtime.h>, which a plain C++
+    # compilation rejects (no HIP platform defined): it is a HIP source
+    set_source_files_properties(hip/main.cc PROPERTIES LANGUAGE HIP)
+    # tools/timing ROI: the files with the ROI markers are compiled as HIP like the backend's own source, so that
+    # hpcperf_roi.h selects ROCTX (__HIP_PLATFORM_AMD__ is defined for HIP sources only); as CXX they would annotate
+    # with NVTX, invisible to rocprof (UNTESTED: no ROCm)
+    set_source_files_properties(common/bs_benchmark.cc common/benchmark_runner.cc PROPERTIES LANGUAGE HIP)
     set(_hpcperf_target black_scholes_hip)
 else()
     message(FATAL_ERROR "Unknown BACKEND '${BACKEND}'; expected CUDA or HIP")

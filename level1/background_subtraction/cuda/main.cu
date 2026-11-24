@@ -192,6 +192,11 @@ int main(int argc, char* argv[]) {
   cudaMemcpy(Tn, d_Tn, imgSize_bytes, cudaMemcpyDeviceToHost);
   cudaMemcpy(Bn, d_Bn, imgSize_bytes, cudaMemcpyDeviceToHost);
   HPCPERF_ROI_END_SYNC();  // tools/timing ROI: the checked result (Tn, Bn) is in host memory
+  // [HPC-Performance-AI fix] a failed run must not exit 0: the device calls inside the ROI are unchecked (as upstream),
+  // so an allocation, launch or copy error is still pending here
+  { cudaError_t hpcperf_err = cudaDeviceSynchronize();
+    if (hpcperf_err == cudaSuccess) hpcperf_err = cudaGetLastError();
+    if (hpcperf_err != cudaSuccess) { fprintf(stderr, "CUDA error: %s\n", cudaGetErrorString(hpcperf_err)); exit(1); } }
   hpcperf_golden_output("Tn", Tn, imgSize, "u8");   // tools/golden: the checked outputs
   hpcperf_golden_output("Bn", Bn, imgSize, "u8");
 

@@ -118,6 +118,11 @@ void ParallelBitonicSort(int input[], int n) {
 
   hipMemcpy(input, d_input, size_bytes, hipMemcpyDeviceToHost);
   HPCPERF_ROI_END_SYNC();  // tools/timing ROI: the checked result (the sorted array) is in host memory
+  // [HPC-Performance-AI fix] a failed run must not exit 0: the device calls inside the ROI are unchecked (as upstream),
+  // so an allocation, launch or copy error is still pending here
+  { hipError_t hpcperf_err = hipDeviceSynchronize();
+    if (hpcperf_err == hipSuccess) hpcperf_err = hipGetLastError();
+    if (hpcperf_err != hipSuccess) { fprintf(stderr, "HIP error: %s\n", hipGetErrorString(hpcperf_err)); exit(1); } }
   hipFree(d_input);
 }
 

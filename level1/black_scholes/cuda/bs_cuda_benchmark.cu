@@ -38,6 +38,7 @@
  * DEALINGS WITH THE SOFTWARE.
  */
 
+#include "hpcperf_roi.h"  // tools/timing ROI: the exclude around the per-Run summary print
 #include "bs_cuda_benchmark.h"
 
 #include <cstdio>
@@ -175,7 +176,9 @@ void BsCudaBenchmark::Run() {
              done_tiles_ * tile_size_ * sizeof(float), cudaMemcpyDeviceToHost);
   cudaMemcpy(put_price_, d_put_price_, done_tiles_ * tile_size_ * sizeof(float),
              cudaMemcpyDeviceToHost);
+  HPCPERF_ROI_EXCLUDE_BEGIN();  // tools/timing ROI: upstream's per-Run CPU/GPU activity line (stderr) is printing, excluded
   cpu_gpu_logger_->Summarize();
+  HPCPERF_ROI_EXCLUDE_END();
 }
 
 bool BsCudaBenchmark::IsGpuCompleted() {
@@ -184,7 +187,27 @@ bool BsCudaBenchmark::IsGpuCompleted() {
     cpu_gpu_logger_->GPUOff();
     return true;
   }
+  // [HPC-Performance-AI fix] upstream took every non-success status for "still busy" and polled forever on a
+  // sticky device error: only cudaErrorNotReady means busy, any other status fails the run
+  if (ret != cudaErrorNotReady) {
+    fprintf(stderr, "CUDA error while polling the stream: %s\n", cudaGetErrorString(ret));
+    exit(1);
+  }
   return false;
+}
+
+// [HPC-Performance-AI fix] a failed run must never exit 0 (common/benchmark.h): a device error left pending by
+// the timed Run() (allocation, copy, launch or a sticky fault, all unchecked upstream) fails the run
+void BsCudaBenchmark::CheckDeviceErrors() {
+  cudaError_t err = cudaDeviceSynchronize();
+  if (err == cudaSuccess) {
+    err = cudaGetLastError();
+    if (err == cudaErrorNotReady) err = cudaSuccess;  // a "still running" status of the stream polling, not a failure
+  }
+  if (err != cudaSuccess) {
+    fprintf(stderr, "CUDA error after the timed run: %s\n", cudaGetErrorString(err));
+    exit(1);
+  }
 }
 
 void BsCudaBenchmark::Cleanup() {

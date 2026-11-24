@@ -165,6 +165,11 @@ main ( int argc, char *argv[] )
   cudaMemcpy(m, d_m, matrix_dim*matrix_dim*sizeof(float), 
 	     cudaMemcpyDeviceToHost);
   HPCPERF_ROI_END_SYNC();  // tools/timing ROI: the checked result (the packed L/U factors) is in host memory
+  // [HPC-Performance-AI fix] a failed run must not exit 0: the device calls inside the ROI are unchecked (as upstream),
+  // so an allocation, launch or copy error is still pending here
+  { cudaError_t hpcperf_err = cudaDeviceSynchronize();
+    if (hpcperf_err == cudaSuccess) hpcperf_err = cudaGetLastError();
+    if (hpcperf_err != cudaSuccess) { fprintf(stderr, "CUDA error: %s\n", cudaGetErrorString(hpcperf_err)); exit(1); } }
 
   /* end of timing point */
   stopwatch_stop(&sw);

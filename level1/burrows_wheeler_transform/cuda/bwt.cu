@@ -111,6 +111,15 @@ std::pair<std::string,int*> bwt_with_suffix_array(const std::string sequence) {
 // is the ROI)
 void hpcperf_device_init() { cudaFree(0); }
 
+// [HPC-Performance-AI fix] a failed run must not exit 0: the device calls inside the ROI are unchecked (as upstream);
+// common/main.cpp calls this after the ROI (before the golden capture): a pending allocation, launch or copy error
+// fails the run
+void hpcperf_device_check() {
+  cudaError_t err = cudaDeviceSynchronize();
+  if (err == cudaSuccess) err = cudaGetLastError();
+  if (err != cudaSuccess) { fprintf(stderr, "CUDA error: %s\n", cudaGetErrorString(err)); exit(1); }
+}
+
 std::string bwt(const std::string sequence) {
   auto data = bwt_with_suffix_array(sequence);
   free(data.second);

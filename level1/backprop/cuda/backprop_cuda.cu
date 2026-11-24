@@ -182,12 +182,18 @@ void bpnn_train_cuda(BPNN *net, float *eo, float *eh)
 
   /* [HPC-Performance-AI] return the output/hidden errors computed above, as the CPU bpnn_train
    * (backprop.c) does; upstream never wrote *eo / *eh, so the added check (facetrain.c) compared
-   * uninitialized values. Host scalars after the ROI: no kernel, weight or timed work changes. */
+   * uninitialized values. Two host scalar stores, inside the ROI (before the result copies below, which
+   * end it): no kernel, weight or timed work changes. */
   *eo = out_err;
   *eh = hid_err;
   cudaMemcpy(net->input_units, input_cuda, (in + 1) * sizeof(float), cudaMemcpyDeviceToHost);
   cudaMemcpy(input_weights_one_dim, input_hidden_cuda, (in + 1) * (hid + 1) * sizeof(float), cudaMemcpyDeviceToHost);
   HPCPERF_ROI_END_SYNC();  // tools/timing ROI: the checked result (the adjusted input weights, the hidden weights) is in host memory; the reflection into the 2-D net below only feeds the check
+  // [HPC-Performance-AI fix] a failed run must not exit 0: the device calls inside the ROI are unchecked (as upstream),
+  // so an allocation, launch or copy error is still pending here
+  { cudaError_t hpcperf_err = cudaDeviceSynchronize();
+    if (hpcperf_err == cudaSuccess) hpcperf_err = cudaGetLastError();
+    if (hpcperf_err != cudaSuccess) { fprintf(stderr, "CUDA error: %s\n", cudaGetErrorString(hpcperf_err)); exit(1); } }
     
   /* [HPC-Performance-AI] reflect the GPU-adjusted input weights back into the
    * 2D net structure so the result can be validated (upstream discarded them) */

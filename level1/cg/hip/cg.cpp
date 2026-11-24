@@ -308,6 +308,7 @@ static void makea(int n,
 		int iv[]);
 static void release_gpu();
 static void setup_gpu();
+static void setup_gpu_device();
 static void sparse(double a[],
 		int colidx[],
 		int rowstr[],
@@ -438,6 +439,7 @@ int main(int argc, char** argv){
 		}
 	}
 
+	setup_gpu_device();  // tools/timing: the input-independent device query/selection of NPB's setup_gpu, before the context and the ROI
 	hipFree(0);  // tools/timing: create the device context (+ EAGER module load) before the ROI, input-independent
 	HPCPERF_ROI_BEGIN_SYNC();  // tools/timing ROI (Level 1 rule): from the generated matrix (makea, untimed in NPB) in host memory: start vectors, GPU set-up (allocation, upload), the NITER iterations
 
@@ -454,13 +456,9 @@ int main(int argc, char** argv){
 	zeta = 0.0;
 
 	/* tools/timing (Level 1 ROI rule): NPB's untimed start-up iteration (one host conj_grad) is removed -- no in-process
-	 * warm-up; the measurement's whole-process warm-up run replaces it. */
-
-	/* set starting vector to (1, 1, .... 1) */	
-	for(i = 0; i < NA+1; i++){
-		x[i] = 1.0;
-	}
-	zeta = 0.0;
+	 * warm-up; the measurement's whole-process warm-up run replaces it. Upstream's second "set starting vector"
+	 * (x = 1, zeta = 0) only undid that iteration: without it x and zeta still hold exactly those values, so the
+	 * repeated reset is removed too. */
 
 	setup_gpu();
 	timer_start(PROFILING_TOTAL_TIME);
@@ -487,8 +485,10 @@ int main(int argc, char** argv){
 		gpu_kernel_ten(&norm_temp1, &norm_temp2);
 		norm_temp2 = 1.0 / sqrt(norm_temp2);
 		zeta = SHIFT + 1.0 / norm_temp1;
+		HPCPERF_ROI_EXCLUDE_BEGIN();  // tools/timing ROI: the per-iteration report (printing) is excluded; gpu_kernel_ten's synchronous copy left the device idle
 		if(it==1){printf("\n   iteration           ||r||                 zeta\n");}
 		printf("    %5d       %20.14e%20.13e\n", it, rnorm, zeta);
+		HPCPERF_ROI_EXCLUDE_END();
 
 		/* normalize z to obtain x */
 		gpu_kernel_eleven(norm_temp2);
@@ -496,6 +496,17 @@ int main(int argc, char** argv){
 
 	HPCPERF_ROI_END_SYNC();  // tools/timing ROI: the result (zeta, the last ||r||) is on the host
 	timer_stop(PROFILING_TOTAL_TIME);
+	/* [HPC-Performance-AI fix] a failed run must not exit 0 (main always returns 0): an error of the unchecked
+	 * allocations, copies or launches above (pending or sticky) fails the run here, after the ROI and before the
+	 * verification */
+	{
+		hipError_t hpcperf_err = hipDeviceSynchronize();
+		if(hpcperf_err == hipSuccess){hpcperf_err = hipGetLastError();}
+		if(hpcperf_err != hipSuccess){
+			fprintf(stderr, "HIP error after the computation: %s\n", hipGetErrorString(hpcperf_err));
+			exit(1);
+		}
+	}
 
 	/*
 	 * --------------------------------------------------------------------
@@ -1363,6 +1374,26 @@ static void release_gpu(){
 	hipFree(global_data_two_device);
 }
 
+/* tools/timing (Level 1 ROI rule): the input-independent device part of upstream's setup_gpu (device count,
+ * selection, properties), unchanged; main runs it before the context creation and the ROI */
+static void setup_gpu_device(){
+	/* amount of available devices */ 
+	hipGetDeviceCount(&total_devices);
+
+	/* define gpu_device */
+	if(total_devices==0){
+		printf("\n\n\nNo GPU found!\n\n\n");
+		exit(-1);
+	}else if((GPU_DEVICE>=0)&&
+			(GPU_DEVICE<total_devices)){
+		gpu_device_id = GPU_DEVICE;
+	}else{
+		gpu_device_id = 0;
+	}
+	hipSetDevice(gpu_device_id);	
+	hipGetDeviceProperties(&gpu_device_properties, gpu_device_id);
+}
+
 static void setup_gpu(){
 	/*
 	 * struct hipDeviceProp{
@@ -1393,21 +1424,8 @@ static void setup_gpu(){
 	 *  int tccDriver;
 	 * }
 	 */
-	/* amount of available devices */ 
-	hipGetDeviceCount(&total_devices);
-
-	/* define gpu_device */
-	if(total_devices==0){
-		printf("\n\n\nNo GPU found!\n\n\n");
-		exit(-1);
-	}else if((GPU_DEVICE>=0)&&
-			(GPU_DEVICE<total_devices)){
-		gpu_device_id = GPU_DEVICE;
-	}else{
-		gpu_device_id = 0;
-	}
-	hipSetDevice(gpu_device_id);	
-	hipGetDeviceProperties(&gpu_device_properties, gpu_device_id);
+	/* tools/timing (Level 1 ROI rule): the device query/selection moved unchanged to setup_gpu_device(), which main
+	 * calls before the context creation and the ROI; it sets gpu_device_id and gpu_device_properties used below */
 
 	/* define threads_per_block */
 	if((CG_THREADS_PER_BLOCK_ON_KERNEL_ONE>=1)&&

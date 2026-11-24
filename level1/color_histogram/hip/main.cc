@@ -25,6 +25,14 @@ int main(int argc, char **argv) {
     usage(argv[0]);
   }
 
+  // [HPC-Performance-AI fix] size guard: the kernel keeps a private histogram of 256 bins (uint32_t priv_hist[256])
+  // and indexes it with every color, and the pixel generator takes rand_r() % num_colors: more than 256 colors would
+  // overrun that array, zero colors divide by zero -- refuse both
+  if (num_colors == 0 || num_colors > 256) {
+    fprintf(stderr, "error: -n %u colors; the kernel supports 1 to 256 colors\n", num_colors);
+    exit(2);
+  }
+
   HistHipBenchmark benchmark;
   TimeMeasurementImpl timer;
   BenchmarkRunner runner(&benchmark, &timer);

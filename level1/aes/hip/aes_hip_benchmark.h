@@ -53,6 +53,7 @@ class AesHipBenchmark : public AesBenchmark {
   void Initialize() override;
   void Run() override;
   void Cleanup() override;
+  void CheckDeviceErrors() override;  // [HPC-Performance-AI fix] a failed run must never exit 0
 };
 
 #endif  // SRC_AES_HIP_AES_HIP_BENCHMARK_H_

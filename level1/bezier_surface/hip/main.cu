@@ -320,6 +320,11 @@ void run(XYZ *in, int in_size_i, int in_size_j, int out_size_i, int out_size_j, 
 
   hipMemcpy(gpu_out, d_out, out_size, hipMemcpyDeviceToHost);
   HPCPERF_ROI_END_SYNC();  // tools/timing ROI: the checked result (the surface) is in host memory
+  // [HPC-Performance-AI fix] a failed run must not exit 0: the device calls inside the ROI are unchecked (as upstream),
+  // so an allocation, launch or copy error is still pending here
+  { hipError_t hpcperf_err = hipDeviceSynchronize();
+    if (hpcperf_err == hipSuccess) hpcperf_err = hipGetLastError();
+    if (hpcperf_err != hipSuccess) { fprintf(stderr, "HIP error: %s\n", hipGetErrorString(hpcperf_err)); exit(1); } }
   // tools/golden: the checked output, the XYZ surface as a flat array of 3 * out_size_i * out_size_j FLOATs
   hpcperf_golden_output("surface", gpu_out, sizeof(XYZ) / sizeof(FLOAT) * (size_t)out_size_i * out_size_j,
                         sizeof(FLOAT) == 8 ? "f64" : "f32");

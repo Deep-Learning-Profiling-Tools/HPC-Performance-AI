@@ -31,8 +31,11 @@
  *   DEALINGS WITH THE SOFTWARE.
  */
 
+#include "hpcperf_roi.h"  // tools/timing ROI: the exclude around the per-Run summary print
 #include "aes_cuda_benchmark.h"
 
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <memory>
 #include <string>
@@ -189,7 +192,20 @@ void AesCudaBenchmark::Run() {
   cudaMemcpy(ciphertext_, d_ciphertext_, text_length_, cudaMemcpyDeviceToHost);
 
   cpu_gpu_logger_->GPUOff();
+  HPCPERF_ROI_EXCLUDE_BEGIN();  // tools/timing ROI: upstream's per-Run CPU/GPU activity line (stderr) is printing, excluded
   cpu_gpu_logger_->Summarize();
+  HPCPERF_ROI_EXCLUDE_END();
+}
+
+// [HPC-Performance-AI fix] a failed run must never exit 0 (common/benchmark.h): a device error left pending by
+// the timed Run() (allocation, copy, launch or a sticky fault, all unchecked upstream) fails the run
+void AesCudaBenchmark::CheckDeviceErrors() {
+  cudaError_t err = cudaDeviceSynchronize();
+  if (err == cudaSuccess) err = cudaGetLastError();
+  if (err != cudaSuccess) {
+    fprintf(stderr, "CUDA error after the timed run: %s\n", cudaGetErrorString(err));
+    exit(1);
+  }
 }
 
 void AesCudaBenchmark::Cleanup() {
