@@ -46,7 +46,6 @@ gaussian_elimination	Rodinia	cuda	device clean-up (cudaFree) before the host bac
 histogram	HeCBench	cuda,hip	-	outside	-	program behaviour kept inside the ROI: every timed iteration of the gmem/smem variants calls cudaGetDeviceProperties and allocates and frees a 1 MB partial histogram (256 blocks x 1024 parts x 4 bytes)
 hotspot	Rodinia	cuda	-	none	-	output captured after the ROI and compared with the frozen golden reference (tools/golden; ctest runs hpcperf_golden.py run); verify.py is only the one-time CPU validation of that reference
 hotspot_3d	Rodinia	cuda	-	outside	-	-
-is	NPB-GPU	cuda,hip	key generation (create_seq_gpu, untimed in NPB; it follows the device set-up); iteration report (printing: header and per-iteration line)	inside	-	partial verification runs as a device kernel (rank_gpu_kernel_7) inside every timed iteration; inseparable without editing an upstream kernel; documented exception to the Level 1 rule: the ranking result stays on the device and the ROI ends at NPB's partial-verification count (NPB's own definition; full_verify runs after END); device query/selection (setup_gpu_device) before the context and the ROI
 jacobi_2d	RAJAPerf	cuda,hip	-	outside	-	-
 ltimes	RAJAPerf	cuda,hip	-	outside	-	-
 lud	Rodinia	cuda	-	outside	-	upstream's unused n*n host buffer (m_debug, malloc'ed and never freed in lud_cuda) is removed from the ROI

@@ -1,6 +1,6 @@
 # Level 1: Standalone GPU Benchmarks
 
-46 selected small GPU benchmarks extracted from five upstream suites (HeCBench,
+45 selected small GPU benchmarks extracted from five upstream suites (HeCBench,
 RAJAPerf, NPB-GPU, Hetero-Mark, Rodinia) and repackaged so each one can be
 configured, built, run, and validated independently of its original suite
 framework. Extraction preserves upstream algorithms and workloads, but not
@@ -18,10 +18,10 @@ Driver changes for the measurement (Level 1 rule, see Runtime measurement; drive
 kernel or a workload, each commented where it is made): the in-process warm-ups are removed -- the
 runner's warm-up `Run()` of aes, black_scholes, color_histogram, fir and pagerank, the untimed warm-up
 launches of atomic_reduction and block_scan, histogram's untimed verification launch, cg's host
-`conj_grad` warm-up, ft's start-up pass, is's `rank_gpu(1)` and mg's host start-up sequence -- and a
+`conj_grad` warm-up, ft's start-up pass and mg's host start-up sequence -- and a
 check that compared a warm-up result (block_scan, histogram) now compares the timed result, after the
 ROI; input-independent device queries run before the ROI (atomic_reduction, nearest_neighbor, NPB
-`setup_gpu_device`); per-iteration prints are excluded from it (cg, is, the Hetero-Mark runner's
+`setup_gpu_device`); per-iteration prints are excluded from it (cg, the Hetero-Mark runner's
 `Summarize`); the Hetero-Mark ROI opens inside `<X>Benchmark::Initialize()`, after the input. fir's input
 seed is fixed (1, upstream `time(NULL)`; `HPCPERF_RANDOM_SEED=time` restores the clock seed), so its
 registered inputs are reproducible. Fixes of 2026-11-24 (described in each benchmark's README): a
@@ -105,17 +105,14 @@ python3 tools/timing/summarize.py                             # JSON per run + s
 several also have correctness-only probe inputs (`purpose: correctness-probe`, never timed). The CPU
 reference implementations stay in the sources and run only with `HPCPERF_CPU_REFERENCE=1`
 (`hpcperf_golden.py make`, once per input) -- no plain run, ctest, registry check or measurement runs
-them. The others: NPB `cg ep ft is mg` (official class values), ao_bench (frozen image hash), lud (the
+them. The others: NPB `cg ep ft mg` (official class values), ao_bench (frozen image hash), lud (the
 residual max|A - L*U| of the captured factors, post-run), gaussian_elimination (property check). **A fresh clone has no golden store**: until the bundles are published, the
 tolerance-rule golden checks (most ctests) FAIL with "golden blob ... missing" -- restore it with
 `python3 tools/golden/golden_artifacts.py fetch --from <staging dir>` (tools/golden/DISTRIBUTION.md).
 Measurement sets `HPCPERF_SKIP_VERIFY=1`. It switches off binary_search's `verify()` (on by default)
 and lud's upstream host recomposition (`-v`, which runs only with `HPCPERF_CPU_REFERENCE=1` anyway; lud
 then prints `SKIP_VERIFY`); elsewhere it only keeps the CPU reference off (`hpcperf_cpu_reference_enabled()`
-of tools/golden/hpcperf_golden.h returns 0 when it is set), which is off by default anyway. All of these checks lie outside the ROI. NPB `is` is the documented
-exception to the Level 1 rule: its partial verification runs inside the timed ranking kernel
-(`rank_gpu_kernel_7`), the ranking result stays on the device and the ROI ends at NPB's
-partial-verification count; `full_verify` runs after the ROI. See [tools/timing/README.md](../tools/timing/README.md) and
+of tools/golden/hpcperf_golden.h returns 0 when it is set), which is off by default anyway. All of these checks lie outside the ROI. See [tools/timing/README.md](../tools/timing/README.md) and
 [tools/timing/roi/README.md](../tools/timing/roi/README.md).
 
 ## Catalog
@@ -151,7 +148,6 @@ partial-verification count; `full_verify` runs after the ROI. See [tools/timing/
 | cg | NPB-GPU | Runs a sparse conjugate-gradient computation. | working | untested | 1742 | 2019 | Working |
 | ep | NPB-GPU | Generates Gaussian random pairs independently. | working | untested | 756 | 1033 | Working |
 | ft | NPB-GPU | Performs a three-dimensional fast Fourier transform. | working | untested | 1817 | 2094 | Working |
-| is | NPB-GPU | Sorts and ranks integer keys. | working | untested | 1294 | 1571 | Working |
 | mg | NPB-GPU | Performs multigrid smoothing and grid transfers. | working | untested | 2221 | 2512 | Working, Borderline Level 1 |
 | aes | Hetero-Mark | Encrypts data blocks using AES-256. | working | untested | 922 | 923 | Working |
 | black_scholes | Hetero-Mark | Prices European options using Black-Scholes. | working | untested | 731 | 730 | Working |
@@ -169,13 +165,16 @@ partial-verification count; `full_verify` runs after the ROI. See [tools/timing/
 | pathfinder | Rodinia | Finds minimum-cost paths through a grid. | working | pending | 181 | - | Working |
 | srad_v1 | Rodinia | Applies speckle-reducing anisotropic diffusion. | working | pending | 634 | - | Working |
 
-Summary: 46/46 Working (CUDA validated before the 2026-11-24 change to the uniform build flags;
-re-validation under those flags pending): 16 HeCBench, 10 RAJAPerf, 5 NPB-GPU, 5 Hetero-Mark,
+Summary: 45/45 Working (CUDA validated before the 2026-11-24 change to the uniform build flags;
+re-validation under those flags pending): 16 HeCBench, 10 RAJAPerf, 4 NPB-GPU, 5 Hetero-Mark,
 10 Rodinia. Selection changes: (2026-11-24) the four Kokkos Kernels entries (graph_coloring, spadd,
 spgemm, spmv) were removed -- they were manual CUDA/HIP ports written for this repository, not
 extractions of upstream code, and a provenance audit against Kokkos Kernels 23a699f found their
 workloads, defaults and parts of their algorithms to be the port's own (their sources remain in the
-git history); (2026-08-31) triangle_counting (Kokkos Kernels) was removed and replaced by murmurhash3
+git history); (2026-11-24) NPB is was removed -- its input keys are generated on the device, its result
+(the ranks) never leaves the device and its partial verification runs inside the ranking kernel, so it
+cannot be stated as a task from an input in host memory to a result in host memory (the Level 1 rule);
+(2026-08-31) triangle_counting (Kokkos Kernels) was removed and replaced by murmurhash3
 (HeCBench) because upstream Kokkos Kernels has no GPU triangle-counting implementation to extract
 (its GPU functor is an empty stub). One Working benchmark (mg, CUDA 2221 / HIP 2512 LOC) is
 flagged Borderline Level 1. The guideline counts the CUDA source: the HIP ports of cg (2019) and ft

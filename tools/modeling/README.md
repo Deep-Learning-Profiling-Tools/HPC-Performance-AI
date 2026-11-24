@@ -12,7 +12,7 @@ earlier per-benchmark flags (run 20261110T080052Z-3860707 and before). Since the
 Kernels ports (graph_coloring, spadd, spgemm, spmv; their registry modules and 13 inputs) are removed
 and every Level 1 benchmark builds with one uniform flag set (`level1/hpcperf_level1_flags.cmake`,
 incl. CUDA `-use_fast_math`), so the counts, fits and error tables are to be redone on new runs of the
-46 benchmarks; statements below that name the removed ports are historical. On 2026-11-24 the ROI model
+45 benchmarks (NPB is was removed as well, 2026-11-24); statements below that name the removed benchmarks are historical. On 2026-11-24 the ROI model
 (set-up costs, copy issue order, copy-back curves, sync kinds, host-time definition), the selection of platform
 files and the microbenchmarks first_call.cu, copy_alloc.cu and l2_cache.cu (host buffers that GCC had turned into
 calloc, glibc heap reuse) were corrected after a review: their platform files are to be measured again too
@@ -163,7 +163,7 @@ against the measured counters of every registered input. Three kinds of quantity
 | form fixed by the code, constant by the compiler | instructions, shared-memory wavefronts, and FLOPs where the compiler decides them (exp / log, mixed FP32 / FP64 expressions): per block or per unit of work | the constant is the same at every input |
 | fixed by the cache | L2 bytes (and DRAM, from the range pass) | reported only |
 
-All 46 Level 1 benchmarks have a registry module. The counts that follow are those of 2026-11-03 (historical:
+All 45 Level 1 benchmarks have a registry module. The counts that follow are those of 2026-11-03 (historical:
 39 modules then, 32 of them written in parallel by five delegated sessions from the same brief and reviewed
 here, incl. the four Kokkos Kernels ports removed since; to be redone on new runs, see the Status note). Over
 the 117 inputs registered then (counters of

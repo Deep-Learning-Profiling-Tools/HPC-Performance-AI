@@ -69,7 +69,7 @@ result in host memory -- device allocation, uploads and the result copy-back ins
 context (`cudaFree(0)` + `CUDA_MODULE_LOADING=EAGER`) outside, no in-process warm-up. The markers are a no-op
 unless measuring, so builds, ctest and `validate.sh` are unchanged. The API
 (C/C++, Fortran, Python), the placement rule and how to onboard an application:
-[roi/README.md](roi/README.md). All 46 Level 1 benchmarks (CUDA and HIP sources)
+[roi/README.md](roi/README.md). All 45 Level 1 benchmarks (CUDA and HIP sources)
 and all 26 Level 2 applications carry markers; where each ROI sits is recorded at
 the markers, in each Level 2 README and in `cases/level*_apps.tsv`. Level 2's markers are pure
 insertions; Level 1's are not since 2026-11-09 -- the in-process warm-ups were removed and the context
@@ -85,7 +85,7 @@ One set of markers serves two measurements:
 
 | | Level 1 | Level 2 | Level 3 |
 |---|---|---|---|
-| unit | 47 cases of 46 benchmark binaries | 28 cases of 24 `level2/<app>/run.sh` | 10 cases of 10 `level3/<app>/run.sh`, 2 GPUs each |
+| unit | 46 cases of 45 benchmark binaries | 28 cases of 24 `level2/<app>/run.sh` | 10 cases of 10 `level3/<app>/run.sh`, 2 GPUs each |
 | region | ROI markers, Level 1 rule: input in host memory -> checked result in host memory (allocation, uploads, copy-back inside; context outside) | ROI markers, placement rule: the loop, without one-time set-up | **the application's own loop timer** (no markers, see below) |
 | runs per case | 1 warm-up + 5 clean + 1 profiled | 1 warm-up (discarded) + 3 clean + 1 profiled | 0 whole-process warm-up + 3 fixed clean + 1 separate profiled (QMCPACK: 3 clean, no profiled run by default); headline = median of the 3, spread (max - min) / median <= 10 % or UNSTABLE, no adaptive extension (final, 2026-10-03; the campaigns before it had 1 clean run) |
 | verification | outside the ROI; no CPU reference runs (default off, `tools/golden`); `HPCPERF_SKIP_VERIFY=1` also skips the remaining property checks | outside the ROI; `validate.sh` is never called | outside; `validate.sh` is never called, and only 2 of the 10 timing inputs are ones it checks |
@@ -570,9 +570,7 @@ switches off the checks that are not CPU references (binary_search's
 since 2026-10-27 runs only with `HPCPERF_CPU_REFERENCE=1`: lud's default check is the post-run residual of the
 captured factors, `level1/lud/lud_residual_check.py`, which a measurement never runs); `--keep-verify` leaves
 those on. ctest runs the golden comparison; the
-tests assert that no source enables the CPU reference by itself. NPB `is` verifies inside its timed kernels and cannot be separated
-without editing an upstream kernel: its ROI includes that check
-(`verify_vs_roi=inside`, caveated). `background_subtraction` generates frames inside
+tests assert that no source enables the CPU reference by itself. `background_subtraction` generates frames inside
 the frame loop (excluded from the ROI); its CPU reference (`merge_ref`) runs there only
 with `HPCPERF_CPU_REFERENCE=1`, i.e. never in a measurement.
 

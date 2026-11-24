@@ -207,7 +207,7 @@ without the CPU reference, capturing, then checks.
 
 ## What is not a golden comparison
 
-* NPB `cg ep ft is mg`: official class reference values (unchanged).
+* NPB `cg ep ft mg`: official class reference values (unchanged).
 * `lud`: reference-free, the captured factors' residual max |A - L*U| <= 1e-4 (upstream's criterion, evaluated in
   float64 after the run by `level1/lud/lud_residual_check.py`, ~2 s at -s 8192; upstream's single-thread O(n^3)
   host recomposition runs only with `HPCPERF_CPU_REFERENCE=1`). `gaussian_elimination` (residual of the printed

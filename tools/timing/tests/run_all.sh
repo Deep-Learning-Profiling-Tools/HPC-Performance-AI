@@ -141,7 +141,7 @@ import cases
 rows, _ = cases.level1_registry_rows("CUDA")
 by = {(r["app"], r["case"]): r for r in rows}
 bad = []
-for b in ("cg", "ep", "ft", "is", "mg"):
+for b in ("cg", "ep", "ft", "mg"):
     for cls, d in (("class-a", "cuda-classA"), ("class-c", "cuda-classC"), ("class-b", "cuda")):
         exe = shlex.split(by[(b, cls)]["argv"])[0]
         if not exe.endswith(f"/build/{b}/{d}/{b}_cuda"):
@@ -1130,7 +1130,7 @@ if not amg or sorted(x["case"] for x in amg["cases"]) != ["default", "n128", "n1
 b = [x for x in apps2.get("appb", {}).get("cases", []) if x["case"] == "default"]
 if not b or (b[0]["cells"].get("test-platform") or {}).get("run", {}).get("status") != "roi_missing":
     bad.append("a combination without a successful run does not carry its status")
-if len(D["levels"]["1"]) < 46:
+if len(D["levels"]["1"]) < 45:
     bad.append("Level 1 benchmarks from the case tables are missing")
 if "</script><script>alert" in h or "alert(1)" not in h:
     bad.append("an operation name was not kept as inert JSON text")

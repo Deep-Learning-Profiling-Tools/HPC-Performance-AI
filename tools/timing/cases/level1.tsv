@@ -37,7 +37,6 @@ gaussian_elimination	default	{BUILD}/level1/gaussian_elimination/gaussian_elimin
 histogram	default	{BUILD}/level1/histogram/histogram_cuda	--i=100	{BUILD}/level1/histogram	600	golden	PASS: golden check
 hotspot	default	{BUILD}/level1/hotspot/hotspot_cuda	512 2 2 {REPO}/level1/hotspot/data/temp_512 {REPO}/level1/hotspot/data/power_512 output.out	{BUILD}/level1/hotspot	900	golden	PASS: golden check
 hotspot_3d	default	{BUILD}/level1/hotspot_3d/hotspot_3d_cuda	64 8 100 {REPO}/level1/hotspot_3d/data/power_64x8 {REPO}/level1/hotspot_3d/data/temp_64x8 output.out	{BUILD}/level1/hotspot_3d	900	golden	PASS: golden check
-is	default	{BUILD}/level1/is/is_cuda	-	{BUILD}/level1/is	1200	direct	Verification    =               SUCCESSFUL
 jacobi_2d	default	{BUILD}/level1/jacobi_2d/jacobi_2d_cuda	-	{BUILD}/level1/jacobi_2d	900	golden	PASS: golden check
 ltimes	default	{BUILD}/level1/ltimes/ltimes_cuda	-	{BUILD}/level1/ltimes	900	golden	PASS: golden check
 lud	default	{BUILD}/level1/lud/lud_cuda	-s 256 -v	{BUILD}/level1/lud	600	verify.py	PASS: lud residual

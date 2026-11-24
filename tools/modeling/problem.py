@@ -51,7 +51,6 @@ SPEC = {
     "ft": (["NX", "NY", "NZ"], ["NITER_DEFAULT"], "params", "3-D FFT"),
     "gaussian_elimination": (["n"], [], "params", "dense elimination, n launches pairs"),
     "histogram": (["width", "height"], ["iterations"], "data", "atomic contention follows the pixel values"),
-    "is": (["TOTAL_KEYS_LOG_2", "MAX_KEY_LOG_2"], [], "data", "bucket sizes follow the generated keys"),
     "jacobi_2d": (["size"], ["reps"], "params", "explicit stencil"),
     "ltimes": (["size"], ["reps"], "params", "dense contraction"),
     "mat_mat_shared": (["size"], ["reps"], "params", "dense matrix product"),
@@ -90,7 +89,6 @@ DEFAULTS = {"pagerank": {"max_iterations": 500}}   # level1/pagerank/cuda/main.c
 # npbparams #defines that are launch configuration or build bookkeeping, not problem size
 NOT_SIZE = re.compile(r"THREADS_PER_BLOCK|GPU|DEBUG|^ONE$|^NDIM\d$|^LT_DEFAULT$")
 # NPB IS sizes by class (the CLASS letter selects them inside is.cu; the header carries only the letter)
-IS_CLASSES = {"S": (16, 11), "W": (20, 16), "A": (23, 19), "B": (25, 21), "C": (27, 23), "D": (31, 27)}
 
 
 def registry_entry(bench, input_id):
@@ -172,8 +170,6 @@ def problem(bench, input_id):
         header, hp = npb_header(bench, inp)
         params.update(hp)
         params["CLASS"] = inp["build_config"]["CLASS"]
-        if bench == "is":
-            params["TOTAL_KEYS_LOG_2"], params["MAX_KEY_LOG_2"] = IS_CLASSES[params["CLASS"]]
     size, rep, pred, why = SPEC.get(bench, (None, None, None, None))
     missing = [k for k in (size or []) + (rep or []) if k not in params]
     stats = DATA_STATS[bench](bench, input_id) if bench in DATA_STATS else None

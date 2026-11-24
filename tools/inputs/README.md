@@ -120,7 +120,7 @@ states that the headline timer is read by `tools/timing/apptimers.py` from the r
 stdout line the registry reads (nekRS, Nyx, QMCPACK, SPECFEM3D, WarpX); the
 E2E wall is auxiliary only.
 
-Compile-time inputs: the NPB ports (`cg ep ft is mg`) are built for CLASS=B in the
+Compile-time inputs: the NPB ports (`cg ep ft mg`) are built for CLASS=B in the
 default build directory; classes A and C are materialized by
 `tools/inputs/npb_materialize_class.sh <bench> <class>` (the vendored sources with
 `level1/<bench>/inputs/npbparams.<class>.hpp` -- the class-B header with upstream's
@@ -223,7 +223,7 @@ never overlap. Level 1 runs get `CUDA_MODULE_LOADING=EAGER` whatever the caller'
 2026-11-24; recorded in `measurement.json` as `engine_env`), as `tools/timing` runs them: under the Level 1
 ROI rule (`tools/timing/roi/README.md`) the benchmarks have no in-process warm-up any more, so with lazy
 module loading the first launch of each kernel would load its module inside the benchmark's own timer (NPB
-`is` / `ft` time their kernels from the first launch). Level 2 / 3 `run.sh` entries keep the caller's
+`ft` times its kernels from the first launch). Level 2 / 3 `run.sh` entries keep the caller's
 value.
 
 The summary keeps these statuses apart on purpose (a benchmark can complete

@@ -88,9 +88,6 @@ hotspot	g512-p2-t200	g512-p2-t200	1	{REPO}/build/hotspot/cuda/hotspot_cuda	512 2
 hotspot_3d	g64-l8-i100	g64-l8-i100	1	{REPO}/build/hotspot_3d/cuda/hotspot_3d_cuda	64 8 100 '{REPO}/level1/hotspot_3d/data/power_64x8' '{REPO}/level1/hotspot_3d/data/temp_64x8' output.out	{REPO}/build/hotspot_3d/cuda	-	1800
 hotspot_3d	g64-l8-i1000	g64-l8-i1000	1	{REPO}/build/hotspot_3d/cuda/hotspot_3d_cuda	64 8 1000 '{REPO}/level1/hotspot_3d/data/power_64x8' '{REPO}/level1/hotspot_3d/data/temp_64x8' output.out	{REPO}/build/hotspot_3d/cuda	-	1800
 hotspot_3d	g64-l8-i10000	g64-l8-i10000	1	{REPO}/build/hotspot_3d/cuda/hotspot_3d_cuda	64 8 10000 '{REPO}/level1/hotspot_3d/data/power_64x8' '{REPO}/level1/hotspot_3d/data/temp_64x8' output.out	{REPO}/build/hotspot_3d/cuda	-	1800
-is	class-b	class-b	1	{REPO}/build/is/cuda/is_cuda	-	{REPO}/build/is/cuda	-	1800
-is	class-a	class-a	1	{REPO}/build/is/cuda-classA/is_cuda	-	{REPO}/build/is/cuda-classA	-	1800
-is	class-c	class-c	1	{REPO}/build/is/cuda-classC/is_cuda	-	{REPO}/build/is/cuda-classC	-	1800
 jacobi_2d	size1002	size1002	1	{REPO}/build/jacobi_2d/cuda/jacobi_2d_cuda	-	{REPO}/build/jacobi_2d/cuda	-	1800
 jacobi_2d	size2004	size2004	1	{REPO}/build/jacobi_2d/cuda/jacobi_2d_cuda	2004 2000	{REPO}/build/jacobi_2d/cuda	-	1800
 jacobi_2d	size4008	size4008	1	{REPO}/build/jacobi_2d/cuda/jacobi_2d_cuda	4008 2000	{REPO}/build/jacobi_2d/cuda	-	1800

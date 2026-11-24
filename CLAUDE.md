@@ -7,7 +7,7 @@ on one node (dgx003: 4x NVIDIA B200 / sm_100, CUDA 13.2.78, RHEL 10, 64 CPUs,
 
 | Level | Content | Where the truth lives |
 |---|---|---|
-| `level1/` | 46 standalone GPU kernels (CMake, `-DBACKEND=CUDA\|HIP`, one uniform flag set `level1/hpcperf_level1_flags.cmake`, ctest validation) | `level1/README.md`, per-benchmark README |
+| `level1/` | 45 standalone GPU kernels (CMake, `-DBACKEND=CUDA\|HIP`, one uniform flag set `level1/hpcperf_level1_flags.cmake`, ctest validation) | `level1/README.md`, per-benchmark README |
 | `level2/` | 26 mini-apps with upstream build systems + `build.sh/run.sh/validate.sh` | `level2/README.md`, `level2/SCALEOUT_AUDIT.md`, `level2/tools/README.md` |
 | `level3/` | full production applications, multi-GPU by design | `level3/README.md`, `level3/APPLICATION_AUDIT.md`, `level3/BUILD_STRATEGY.md`, `level3/CORRECTNESS_FIXES.md`, `level3/SECOND_BATCH_STATUS.md`, per-app README |
 
@@ -143,7 +143,7 @@ level3/<app>/
   for system-GCC builds), `l3_binary_backend_check` (cuobjdump archs, works for
   static cudart), `l3_rundir`, `l3_run_id`, `l3_manifest`, `l3_fingerprint_*`,
   `l3_scale_mode`, `hpcperf_ranks`, `hpcperf_topology`, `hpcperf_forbid_args`.
-- Registered inputs (since 2026-09-21; every active benchmark since 2026-09-22 -- 46 Level 1 (50 until the Kokkos Kernels ports were removed 2026-11-24),
+- Registered inputs (since 2026-09-21; every active benchmark since 2026-09-22 -- 45 Level 1 (50 until the Kokkos Kernels ports and NPB is were removed 2026-11-24),
   26 Level 2 (PENNANT since 2026-10-20, Nekbone since 2026-10-21), 13 Level 3 (VPIC, PIConGPU and Cholla since 2026-10-21); the LAMMPS ReaxFF inputs run on the separate `reaxff.cuda` profile
   via `HPCPERF_LAMMPS_VARIANT=reaxff`): each benchmark carries `inputs.yaml` (schema
   `hpcperf-inputs-1`, read by `tools/inputs/hpcperf_inputs.py`; ids defined by workload
@@ -231,7 +231,7 @@ Design, changed files and extension interfaces: `tools/timing/DESIGN.md`.
   2026-11-09** ("Level 1 rule" in `tools/timing/roi/README.md`): from the input in host
   memory to the checked result in host memory (device set-up, uploads and the result
   copy-back inside; `cudaFree(0)` before BEGIN + `CUDA_MODULE_LOADING=EAGER`; no in-process
-  warm-up -- upstream warm-ups removed). All 46 Level 1
+  warm-up -- upstream warm-ups removed). All 45 Level 1
   benchmarks (CUDA + HIP sources) and all 26 Level 2 apps carry markers (Level 2 as PURE
   INSERTIONS; Level 1 CMake include path; Level 2 `build.sh` exports `CPATH`). A
   no-op unless `HPCPERF_ROI_LOG` is set or a profiler is injected, so ctest and
@@ -419,7 +419,7 @@ Build systems
 
 ## Current state (2026-09-15)
 
-- Level 1: 46 benchmarks (the 4 Kokkos Kernels ports removed 2026-11-24); 46/46 CUDA validated
+- Level 1: 45 benchmarks (the 4 Kokkos Kernels ports and NPB is removed 2026-11-24); 45/45 CUDA validated
   before the 2026-11-24 switch to the uniform Level 1 build flags (`level1/hpcperf_level1_flags.cmake`:
   one flag set for every benchmark incl. CUDA `-use_fast_math`, no OpenMP, no per-benchmark flags --
   a speed-up must come from the application, never from flags); re-validation under those flags

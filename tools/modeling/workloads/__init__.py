@@ -124,7 +124,7 @@ LEVEL1 = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.di
 
 def retired(bench):
     """True for a benchmark removed from Level 1 (no registry module and no level1/<benchmark>: the Kokkos Kernels
-    ports graph_coloring, spadd, spgemm, spmv since 2026-11-24): its old records are skipped, not checked."""
+    ports graph_coloring, spadd, spgemm, spmv and NPB is, all since 2026-11-24): its old records are skipped, not checked."""
     return load(bench) is None and not os.path.isdir(os.path.join(LEVEL1, bench))
 
 

@@ -127,9 +127,10 @@ Annotation backend, chosen at compile time:
    ranges are per thread). Every MPI rank marks the same region; the job's ROI is
    the slowest rank's (multi-rank is UNVERIFIED on the node this was built on: one
    GPU is visible).
-9. **Inseparable checks are declared, not hidden.** NPB `is` verifies inside its
-   timed kernels; that is recorded as `verify_vs_roi=inside` in
-   `cases/level1_apps.tsv` and every record carries a caveat.
+9. **Inseparable checks are declared, not hidden.** A check that cannot be separated from the timed
+   code without editing an upstream kernel is recorded as `verify_vs_roi=inside` in
+   `cases/level1_apps.tsv` and every record carries a caveat (no Level 1 benchmark since NPB `is`,
+   whose partial verification ran inside its ranking kernel, was removed on 2026-11-24).
 
 ### Level 1 rule (since 2026-11-09; replaces rules 1, 2, 5 and 7 for Level 1)
 
@@ -158,7 +159,7 @@ only what no implementation of the task can change stays outside.
   printing, and clean-up between computation steps (gaussian's `cudaFree`).
 * **No in-process warm-up.** The task is measured once, cold except for the context and the
   modules. Upstream warm-ups are removed (aes, black_scholes, color_histogram, fir, pagerank:
-  the warm-up `Run()`; atomic_reduction, block_scan, histogram, cg, ft, is, mg); a check
+  the warm-up `Run()`; atomic_reduction, block_scan, histogram, cg, ft, mg); a check
   that compared a warm-up result now compares the timed result, after the ROI. The measurement's
   whole-process warm-up run is a separate process: nothing in device memory survives it (a new
   process's allocations are zeroed, checked on dgx003), so it only warms file and JIT caches.
