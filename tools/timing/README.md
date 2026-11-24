@@ -630,8 +630,14 @@ everything that would let it describe other code, another binary or a shared GPU
 * **An ROI that never ends** (`roi_unterminated`): a clean run whose ROI log has a `U` line (or a `B`
   without its `E`) left the ROI without END; its unended entry would read 0 s. It is no sample, and the
   case stops.
+* **Bulk output** (Level 1, 2026-11-24): every run of a measurement (warm-up, clean, profiled) gets
+  `HPCPERF_SKIP_OUTPUT=1`, and the benchmarks that write a record of their result after the ROI skip it (bfs and
+  needleman_wunsch `result.txt`, hotspot / hotspot_3d `output.out`, srad_v1 `image_out.pgm`, ao_bench `ao.ppm`;
+  `roi/hpcperf_roi.h` `hpcperf_skip_output()`). The ROI is unchanged; the runs get shorter (a text dump of a large size
+  tier took longer than its ROI). ctest, the golden check and `hpcperf_inputs.py check` never set it, so the checks that
+  read those files still find them; a case cannot set it (`cases.py` RESERVED).
 * **Provenance.** `run_meta.txt` and the record carry `engine_env` (what the engine set: `HPCPERF_SKIP_VERIFY=1`,
-  `CUDA_MODULE_LOADING=EAGER`), the collector's effective options and the caller's
+  `CUDA_MODULE_LOADING=EAGER`, `HPCPERF_SKIP_OUTPUT=1`), the collector's effective options and the caller's
   `HPCPERF_NSYS_TRACE` / `HPCPERF_NSYS_SAMPLE` overrides, `roi_rule` (`level1-2026-11-09`; Level 2
   `placement-rule`, Level 3 `app-timer`), `build_flags_sha256` and `git_dirty_hash` (a fingerprint of the
   uncommitted changes under `level1/<b>`, `tools/timing/roi`, the golden header and the flag file; `clean`

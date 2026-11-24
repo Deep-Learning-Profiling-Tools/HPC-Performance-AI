@@ -143,11 +143,17 @@ void BFSGraph( int argc, char** argv)
 	hpcperf_golden_output("cost", h_cost, no_of_nodes, "i32");   // tools/golden: the checked output (the hop counts written to result.txt)
 
 	//Store the result into a file
+	// [HPC-Performance-AI] tools/timing: a measurement run (HPCPERF_SKIP_OUTPUT=1) skips this per-node dump -- it lies
+	// after the ROI and only lengthens the run (tools/timing/roi/hpcperf_roi.h, hpcperf_skip_output)
+	if (!hpcperf_skip_output()) {
 	FILE *fpo = fopen("result.txt","w");
 	for(int i=0;i<no_of_nodes;i++)
 		fprintf(fpo,"%d) cost:%d\n",i,h_cost[i]);
 	fclose(fpo);
 	printf("Result stored in result.txt\n");
+	} else {
+	printf("result.txt not written (HPCPERF_SKIP_OUTPUT: a measurement run)\n");
+	}
 
 
 	// cleanup memory

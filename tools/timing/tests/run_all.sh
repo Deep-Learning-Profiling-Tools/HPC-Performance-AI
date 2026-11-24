@@ -617,6 +617,16 @@ C
         fi
     done
     [ -z "$modes_bad" ] && ok "4a: compiles in$modes_ok" || bad "4a: does not compile:$modes_bad"
+    # 4a2. hpcperf_skip_output(): 1 only for HPCPERF_SKIP_OUTPUT set to a value not starting with '0'
+    printf '#include "hpcperf_roi.h"\nint main(void) { return hpcperf_skip_output(); }\n' > "$TMP/t_skip.c"
+    if "$CC_BIN" -std=c99 -Wall -Wextra -I"$TOOLS/roi" "$TMP/t_skip.c" -o "$TMP/t_skip" 2> "$TMP/cc_skip.log"; then
+        s_unset=$(env -u HPCPERF_SKIP_OUTPUT "$TMP/t_skip"; echo $?); s_empty=$(HPCPERF_SKIP_OUTPUT= "$TMP/t_skip"; echo $?)
+        s_zero=$(HPCPERF_SKIP_OUTPUT=0 "$TMP/t_skip"; echo $?); s_one=$(HPCPERF_SKIP_OUTPUT=1 "$TMP/t_skip"; echo $?)
+        [ "$s_unset$s_empty$s_zero$s_one" = 0001 ] && ok "4a2: hpcperf_skip_output() is 0 unset / empty / '0' and 1 for '1'" \
+            || bad "4a2: hpcperf_skip_output unset/empty/0/1 -> $s_unset/$s_empty/$s_zero/$s_one"
+    else
+        bad "4a2: $(head -3 "$TMP/cc_skip.log" | tr '\n' ' ')"
+    fi
     if [ -n "$CXX_BIN" ]; then
         printf '#include "hpcperf_roi.h"\n#include <vector>\nint main() { std::vector<int> v(3); HPCPERF_ROI_BEGIN(); v[0] = 1; HPCPERF_ROI_END(); return 0; }\n' > "$TMP/t_roi.cpp"
         if "$CXX_BIN" -std=c++17 -Wall -Wextra -I"$TOOLS/roi" "$TMP/t_roi.cpp" -o "$TMP/t_roi_cpp" 2> "$TMP/cxx.log"; then
@@ -2565,7 +2575,8 @@ if not ok:
 else:
     m, pv = ok["measurement"], ok["provenance"]
     if ok["status"] != "ok" or len(ok["roi"]["runs_s"]) != 2: bad.append(f"ok record {ok['status']} {ok['roi']['runs_s']}")
-    if "CUDA_MODULE_LOADING=EAGER" not in (m.get("engine_env") or []) or "HPCPERF_SKIP_VERIFY=1" not in (m.get("engine_env") or []):
+    if "CUDA_MODULE_LOADING=EAGER" not in (m.get("engine_env") or []) or "HPCPERF_SKIP_VERIFY=1" not in (m.get("engine_env") or []) \
+            or "HPCPERF_SKIP_OUTPUT=1" not in (m.get("engine_env") or []):
         bad.append(f"engine_env {m.get('engine_env')}")
     if m.get("roi_rule") != "level1-2026-11-09": bad.append(f"roi_rule {m.get('roi_rule')}")
     if not re.fullmatch(r"[0-9a-f]{64}", pv.get("build_flags_sha256") or ""): bad.append(f"build_flags_sha256 {pv.get('build_flags_sha256')}")
@@ -2682,6 +2693,8 @@ case "$o27" in *"1 stale_binary"*) ;; *) bad27="$bad27 dry-run-summary" ;; esac
 case "$o27" in *"collector=auto (resolved at run time)"*) ;; *) bad27="$bad27 dry-run-collector" ;; esac
 case "$o27" in *"no profiler for"*) bad27="$bad27 dry-run-claims-no-profiler" ;; esac
 case "$o27" in *"CUDA_MODULE_LOADING=EAGER"*) ;; *) bad27="$bad27 L1-no-EAGER" ;; esac
+case "$o27" in *"HPCPERF_SKIP_OUTPUT=1"*) ;; *) bad27="$bad27 L1-no-SKIP_OUTPUT" ;; esac
+case "$(bash "$TOOLS/measure_level2.sh" --dry-run --collector none amg2023/default 2>&1 | noise)" in *HPCPERF_SKIP_OUTPUT*) bad27="$bad27 L2-SKIP_OUTPUT" ;; esac
 case "$o27" in *"/planted/locks"*) bad27="$bad27 LOCK_DIR-from-caller" ;; *"(build/timing/.locks)"*) ;; *) bad27="$bad27 no-isolate-line" ;; esac
 case "$(bash "$TOOLS/measure_level2.sh" --dry-run --collector none amg2023/default 2>&1 | noise)" in *CUDA_MODULE_LOADING=EAGER*) bad27="$bad27 L2-EAGER" ;; esac
 for M in measure_level1.sh measure_level2.sh measure_level3.sh; do

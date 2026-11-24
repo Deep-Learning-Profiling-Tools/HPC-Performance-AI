@@ -236,7 +236,10 @@ int main(int argc, char** argv)
     float acc = accuracy(tempOut,answer,numRows*numCols*layers);
     printf("Accuracy: %e\n",acc);
     }
-    writeoutput(tempOut,numRows, numCols, layers, ofile);
+    /* [HPC-Performance-AI] tools/timing: a measurement run (HPCPERF_SKIP_OUTPUT=1) skips the field file -- after the ROI,
+     * it only lengthens the run (tools/timing/roi/hpcperf_roi.h, hpcperf_skip_output) */
+    if (!hpcperf_skip_output()) writeoutput(tempOut,numRows, numCols, layers, ofile);
+    else printf("%s not written (HPCPERF_SKIP_OUTPUT: a measurement run)\n", ofile);
     free(tempIn);
     free(tempOut); free(powerIn);
     return 0;

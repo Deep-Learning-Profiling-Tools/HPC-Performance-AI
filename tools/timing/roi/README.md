@@ -152,7 +152,10 @@ only what no implementation of the task can change stays outside.
   the copy of the result to the host, and host work that produces the checked result
   (gaussian back substitution, the ep reduction, the needleman_wunsch traceback).
 * **After `END`:** what only consumes the result -- checks, golden capture, printing, files,
-  clean-up.
+  clean-up. Bulk output files (a record of the result for a human, not an input of a check the run itself makes) are
+  written only when `hpcperf_skip_output()` is 0: every measurement sets `HPCPERF_SKIP_OUTPUT=1` (`lib/engine.sh`,
+  `hpcperf_inputs.py measure`), ctest and the checks never do (2026-11-24: bfs, needleman_wunsch, hotspot, hotspot_3d,
+  srad_v1, ao_bench).
 * **Excluded inside** (`roi_excludes` in `cases/level1_apps.tsv`): none since the
   driver/implementation split (2026-11-24, level1/README.md "Driver and implementations"): every
   Level 1 ROI is one entry, `HPCPERF_ROI_BEGIN_SYNC` -> `impl_run` -> `HPCPERF_ROI_END_SYNC`, with input

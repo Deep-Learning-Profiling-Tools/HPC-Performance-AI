@@ -150,12 +150,16 @@ int main(int argc, char *argv []){
 	// 	WRITE IMAGE AFTER PROCESSING
 	//================================================================================80
 
+	// [HPC-Performance-AI] tools/timing: a measurement run (HPCPERF_SKIP_OUTPUT=1) skips the image file -- after the ROI,
+	// it only lengthens the run (tools/timing/roi/hpcperf_roi.h, hpcperf_skip_output)
+	if (!hpcperf_skip_output())
 	write_graphics(	"image_out.pgm",
 					image_final,
 					Nr,
 					Nc,
 					1,
 					255);
+	else printf("image_out.pgm not written (HPCPERF_SKIP_OUTPUT: a measurement run)\n");
 
 
 	//================================================================================80

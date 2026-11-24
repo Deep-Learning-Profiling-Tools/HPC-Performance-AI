@@ -1565,16 +1565,17 @@ out="$(python3 "$R/level1/lud/test_lud_residual_check.py" 2>&1)"; rc=$?
 #      ROI rule: no in-process warm-up any more, so a lazy module load would land in the benchmark's own timer); a Level 2
 #      run.sh entry is left as the caller set it
 FE="$TMP/eager"; mkdir -p "$FE/level1/eager" "$FE/build/fake"; : > "$FE/hpcperf_env.sh"
-printf '#!/bin/sh\necho "loading=${CUDA_MODULE_LOADING:-unset}"\necho "time 1.0 s"\necho PASS\n' > "$FE/build/fake/eager_bin"; chmod +x "$FE/build/fake/eager_bin"
+printf '#!/bin/sh\necho "loading=${CUDA_MODULE_LOADING:-unset}"\necho "skip_output=${HPCPERF_SKIP_OUTPUT:-unset}"\necho "time 1.0 s"\necho PASS\n' > "$FE/build/fake/eager_bin"; chmod +x "$FE/build/fake/eager_bin"
 sed -e 's/benchmark: relarg/benchmark: eager/' -e 's#build/fake/fake_bin#build/fake/eager_bin#' -e 's/args: \[.*\], files: \[data\/in.txt\], /args: [], /' \
     "$TMP/relarg/level1/relarg/inputs.yaml" > "$FE/level1/eager/inputs.yaml"
 CUDA_MODULE_LOADING=LAZY python3 "$TOOL" measure "$FE/level1/eager" a --out "$TMP/eager_out" --warmup 0 --reps 1 --timeout 30 >/dev/null 2>&1
 printf '#!/bin/bash\necho "loading=${CUDA_MODULE_LOADING:-unset}"\necho "time 1.0 s"\necho PASS\n' > "$TMP/sel/level2/selapp/run.sh"
 CUDA_MODULE_LOADING=LAZY python3 "$TOOL" measure "$TMP/sel/level2/selapp" big --out "$TMP/eager_l2" --warmup 0 --reps 1 --timeout 30 >/dev/null 2>&1
 if /usr/bin/grep -q '^loading=EAGER$' "$TMP/eager_out/rep1/stdout.log" 2>/dev/null \
-   && python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); sys.exit(d.get("engine_env") != {"CUDA_MODULE_LOADING": "EAGER"})' "$TMP/eager_out/measurement.json" 2>/dev/null \
+   && /usr/bin/grep -q '^skip_output=1$' "$TMP/eager_out/rep1/stdout.log" 2>/dev/null \
+   && python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); sys.exit(d.get("engine_env") != {"CUDA_MODULE_LOADING": "EAGER", "HPCPERF_SKIP_OUTPUT": "1"})' "$TMP/eager_out/measurement.json" 2>/dev/null \
    && /usr/bin/grep -q '^loading=LAZY$' "$TMP/eager_l2/rep1/stdout.log" 2>/dev/null; then
-    ok "measure: Level 1 runs with CUDA_MODULE_LOADING=EAGER (caller LAZY), recorded as engine_env; a Level 2 run.sh keeps the caller's value"
+    ok "measure: Level 1 runs with CUDA_MODULE_LOADING=EAGER (caller LAZY) and HPCPERF_SKIP_OUTPUT=1, recorded as engine_env; a Level 2 run.sh keeps the caller's value"
 else
     bad "measure EAGER: L1 $(head -1 "$TMP/eager_out/rep1/stdout.log" 2>/dev/null) / L2 $(head -1 "$TMP/eager_l2/rep1/stdout.log" 2>/dev/null)"
 fi

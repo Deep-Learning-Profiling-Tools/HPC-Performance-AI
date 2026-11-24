@@ -89,10 +89,13 @@ int main(int argc, char **argv)
   impl_release();
   // [HPC-Performance-AI] the run's one stdout line (upstream printed only its timer, removed with the split; the
   // registry's diagnostic `ppm_written` needs an output line)
-  printf( "aobench: %d renders of the %d x %d scene, %d x %d sub-samples per pixel; the last one is written to ao.ppm\n",
-          LOOPMAX, WIDTH, HEIGHT, NSUBSAMPLES, NSUBSAMPLES );
+  printf( "aobench: %d renders of the %d x %d scene, %d x %d sub-samples per pixel; the last one is %s\n",
+          LOOPMAX, WIDTH, HEIGHT, NSUBSAMPLES, NSUBSAMPLES,
+          hpcperf_skip_output() ? "not written (HPCPERF_SKIP_OUTPUT: a measurement run)" : "written to ao.ppm" );
 
-  saveppm( "ao.ppm", WIDTH, HEIGHT, img );
+  // [HPC-Performance-AI] tools/timing: a measurement run (HPCPERF_SKIP_OUTPUT=1) skips the image -- after the ROI
+  // (tools/timing/roi/hpcperf_roi.h, hpcperf_skip_output); the registry's check (check_ppm.py) never sets it
+  if ( !hpcperf_skip_output() ) saveppm( "ao.ppm", WIDTH, HEIGHT, img );
   free( img );
 
   return 0;

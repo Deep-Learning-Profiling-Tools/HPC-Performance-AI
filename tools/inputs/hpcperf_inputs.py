@@ -1434,9 +1434,12 @@ def measure(doc, inp, root: Path, bench_dir: Path, out: Path, warmup: int, reps:
     # every kernel would load its module inside the benchmark's own timer (NPB is / ft time their kernels from the
     # first launch). The Level 1 executables are CUDA builds: EAGER, as tools/timing/lib/engine.sh runs them,
     # whatever the caller's shell says.
+    # Level 1 also skips the benchmark's bulk output after its ROI (HPCPERF_SKIP_OUTPUT, hpcperf_roi.h; 2026-11-24): result
+    # dumps, field files and images only lengthen a measured run -- `check` never sets it, so a check still finds them.
     engine_env = {}
     if doc["level"] == 1:
         engine_env["CUDA_MODULE_LOADING"] = "EAGER"
+        engine_env["HPCPERF_SKIP_OUTPUT"] = "1"
     env.update(engine_env)
     e2e_boundary = ("process wall of the benchmark binary (fork/exec to exit; includes CUDA context creation)"
                     if doc["entry"]["kind"] == "binary" else

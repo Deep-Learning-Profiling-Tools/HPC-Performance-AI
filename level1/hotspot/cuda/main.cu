@@ -149,7 +149,10 @@ void run(int argc, char** argv)
 	printf("Ending simulation\n");
     hpcperf_golden_output("temperature", MatrixOut, size, "f32");   // tools/golden: the checked output (the field written to output.out)
 
-    writeoutput(MatrixOut,grid_rows, grid_cols, ofile);
+    // [HPC-Performance-AI] tools/timing: a measurement run (HPCPERF_SKIP_OUTPUT=1) skips the field file -- after the ROI,
+    // it only lengthens the run (tools/timing/roi/hpcperf_roi.h, hpcperf_skip_output)
+    if (!hpcperf_skip_output()) writeoutput(MatrixOut,grid_rows, grid_cols, ofile);
+    else printf("%s not written (HPCPERF_SKIP_OUTPUT: a measurement run)\n", ofile);
 
     free(MatrixOut);
     free(FilesavingTemp);

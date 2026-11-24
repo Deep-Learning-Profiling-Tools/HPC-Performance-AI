@@ -392,6 +392,9 @@ measure_case() {
     # Level 1 ROI rule (tools/timing/roi/README.md): every module is loaded with the context, which each benchmark
     # creates before its ROI (cudaFree(0)), so no lazy module load falls inside the ROI on a kernel's first launch
     [ "$level" = 1 ] && [ "$BACKEND" = CUDA ] && eng_env+=("CUDA_MODULE_LOADING=EAGER")
+    # Level 1 (2026-11-24): every run of a measurement skips the benchmark's bulk output after its ROI (result dumps,
+    # field files, images; hpcperf_roi.h hpcperf_skip_output) -- outside the ROI, it only lengthened the runs
+    [ "$level" = 1 ] && eng_env+=("HPCPERF_SKIP_OUTPUT=1")
     # Level 2 CPU binding: the per-application policy of cases/level2_binding.tsv reaches the launcher
     # through its HPCPERF_CPUS_PER_RANK interface (mpirun --map-by ppr:N:node:PE=<c> --bind-to core),
     # with the OpenMP threads pinned one per core where the application has several; --bind-policy

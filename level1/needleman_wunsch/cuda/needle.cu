@@ -125,11 +125,17 @@ void runTest( int argc, char** argv)
 #ifdef TRACEBACK
 	// result.txt exactly as upstream wrote it (the header line, then "%d " per traceback value), from the buffer;
 	// tools/golden: the checked output = the traceback values written to result.txt (i32, in file order)
+	// [HPC-Performance-AI] tools/timing: a measurement run (HPCPERF_SKIP_OUTPUT=1) skips the file -- after the ROI, it
+	// only lengthens the run (tools/timing/roi/hpcperf_roi.h, hpcperf_skip_output); the capture below is unaffected
+	if (!hpcperf_skip_output()) {
 	FILE *fpo = fopen("result.txt","w");
 	fprintf(fpo, "print traceback value GPU:\n");
 	for (int t = 0; t < out.traceback_n; t++)
 		fprintf(fpo, "%d ", out.traceback[t]);
 	fclose(fpo);
+	} else {
+	printf("result.txt not written (HPCPERF_SKIP_OUTPUT: a measurement run)\n");
+	}
 	hpcperf_golden_output("traceback", out.traceback, out.traceback_n, "i32");
 #endif
 	free(traceback);
