@@ -33,9 +33,11 @@ benchmark: hipbone            # level: 1|2|3
 selector: HPCPERF_HIPBONE_INPUT
 default_input: coral2-nx24-p14           # the input the default command corresponds to
 entry: {kind: run.sh, path: level2/hipbone/run.sh, backend_arg: CUDA}   # or {kind: binary, path: build/...}
+versions:                      # optional (Level 1, binary entry): several implementations of the same task
+  - {id: bs1, impl: cuda/impl/bs1.cu, outputs: [r.bs1], summary: one line}   # entry.path then carries {version}
 timing:                        # how the benchmark's OWN timer is read
   scope: <where the timer starts/ends, what it includes and excludes>
-  kind: total | per_iteration | per_step
+  kind: total | per_iteration | per_step | roi   # roi: the Level 1 ROI log (no regex/unit/select)
   unit: s | ms | us | ns
   regex: '^hipBone: \d+, \d+, (?P<value>[0-9.eE+-]+), \d+,'
   select: only | first | last  # which matching line when a log has several
@@ -169,6 +171,60 @@ or a skipped kernel produces the right output). It runs through exactly the same
   `registry_view.py` skip it), so it is never timed and never appears among the registered performance inputs;
 * `check` runs it like any input, and tools/golden `make` freezes its reference like any input (one CPU validation).
 
+## Versions (`versions:`, 2026-11-24)
+
+A Level 1 benchmark may hold several implementations of the same task (a frozen driver `cuda/main.cu` -- input,
+`cudaFree(0)`, ROI, `impl_run`, checks, capture -- and one implementation per file `cuda/impl/<version>.cu`). Each
+version is built into its own executable `<b>_<version>_cuda`; a benchmark with one implementation keeps `<b>_cuda`
+and has no block.
+
+```yaml
+entry:
+  kind: binary
+  path: build/binary_search/cuda/binary_search_{version}_cuda   # the literal {version} exactly when a versions block exists
+versions:
+  - id: bs1                  # [a-z0-9_]+, unique
+    impl: cuda/impl/bs1.cu   # the implementation file, relative to level1/<b>/ (must exist)
+    outputs: [r.bs1]         # optional, informational: the output names this version produces (not validated against references)
+    summary: one line
+```
+
+`validate` refuses: an id outside `[a-z0-9_]+` or given twice, a missing / absolute / escaping `impl`, `outputs` that is
+not a list of names, a missing or multi-line `summary`, any other key, an empty block, a non-binary entry, an entry path
+(or an input's own `binary`) without the placeholder -- or with it twice -- when the block exists, and the placeholder
+without a block. Write `entry` in block style, or quote the path inside a flow mapping (an unquoted `{` there is YAML syntax).
+
+**The workload identity of an input does not include the version**: every version computes the same task on the same
+input (`workload_identity`, `compare`, baselines are version-free); records carry the version next to it.
+
+* `versions <bench_dir>` lists `id <TAB> executable <TAB> impl <TAB> summary` (nothing for an unversioned benchmark).
+* `measure ... --version V` runs version V's executable (the placeholder resolved). For a benchmark with versions a
+  missing `--version` is refused with the list of ids, an unknown one is refused, and `--version` for a benchmark without
+  versions is refused -- all exit 2, before anything runs or is written. `measurement.json` and `baseline.json` record
+  `version` (null without versions); the workload identity inside them does not.
+* `identity <bench_dir> <id> --version V` (what tools/timing stores with each measurement) adds `version`,
+  `executable` and `version_impl` (path and sha256 of the implementation file) next to the unchanged `workload`; the same
+  refusals apply (exit 2).
+* `check` has no version selection and is refused (exit 2) for a benchmark with versions: it would run no definite
+  executable (correctness of the versions is not this tool's job). The benchmark's `check:` block still validates (its
+  `{exe}` keeps the placeholder).
+* tools/timing measures one case per input and version, `<input_id>@<version>` (`tools/timing/README.md`, "Registered
+  inputs"); two versions are never pooled.
+
+## `timing.kind: roi` (Level 1, 2026-11-24)
+
+`timing: {kind: roi, scope: <text>}` makes the benchmark's ROI log the timer: the markers of
+`tools/timing/roi/hpcperf_roi.h` write `<HPCPERF_ROI_LOG>.<pid>` (format `hpcperf-roi-log 2`, `tools/timing/SCHEMA.md`)
+and the value of a run is, per process, the sum over its ROI entries of `E - B` minus the excluded time (`x` lines), the
+slowest process's for the run -- the same reading as `tools/timing/analysis.py`. It is for Level 1 binary entries whose
+upstream timers the driver/implementation split removed. `measure` sets `HPCPERF_ROI_LOG=<run dir>/roi` for every run
+(the caller's value never reaches a run, for any timer kind) and records `timing_status: ROI`; `parse-timing` reads the
+`roi.<pid>` files next to the given log (or an ROI log / run directory given directly). Refused (no value, never wall
+time): no log (`ROI_MISSING`), no entry, an ROI that began and never ended (`ROI_UNTERMINATED`), another log version,
+dropped events (`overflow`), an END without BEGIN. `validate` refuses `regex` / `select` / `section_start` / `work`, a
+unit other than `s`, `roi` as a secondary timer, and `roi` outside a Level 1 binary entry. The audit counts `ROI` as a
+usable timer.
+
 ## Runtime measurement (tools/timing)
 
 Runtime is measured by `tools/timing` over each benchmark's marked region of interest; the registered
@@ -205,7 +261,10 @@ python3 tools/inputs/hpcperf_inputs.py compare  level3/lammps  <baseline.json> <
 python3 tools/inputs/hpcperf_inputs.py status   level2/hipbone <measurement.json>
 python3 tools/inputs/hpcperf_inputs.py migrate-baseline level2/hipbone <old baseline.json> --input coral2-nx24-p14 --evidence <its measurement.json> --note "..."
 python3 tools/inputs/hpcperf_inputs.py measure  level2/hipbone sweep-nx16-p8 --out <dir> [--warmup 1] [--reps 3] [--timeout 900] [--gpus 1]
-python3 tools/inputs/hpcperf_inputs.py check    level1/bfs graph4096 --out <dir> [--timeout S] [--gpus 1] [--dry-run]
+python3 tools/inputs/hpcperf_inputs.py measure  level1/binary_search n8388608 --version bs2 --out <dir>   # a benchmark with versions
+python3 tools/inputs/hpcperf_inputs.py versions level1/binary_search
+python3 tools/inputs/hpcperf_inputs.py identity level1/binary_search n8388608 [--version bs2]
+python3 tools/inputs/hpcperf_inputs.py check    level1/bfs graph4096 --out <dir> [--timeout S] [--gpus 1] [--dry-run]   # refused with versions
 python3 tools/inputs/hpcperf_inputs.py verdict  level1/bfs graph4096 [--measurement <measurement.json>] [--check <check.json>]
 ```
 
@@ -295,7 +354,9 @@ Tests: `tools/inputs/tests/run_all.sh` (no GPU; fixtures under `tests/fixtures/`
 run.sh guards through `HPCPERF_DRY_RUN=1`, and a fake benchmark under a temporary
 repository root for the `measure` negative cases: nonzero exit, exit 0 with a FAIL
 marker, NaN, missing timer line, stale log, record-only rules; the Level 1 `CUDA_MODULE_LOADING=EAGER`
-of `measure` and the NPB class manifest, with a cmake shim, in group 21).
+of `measure` and the NPB class manifest, with a cmake shim, in group 21; versions and the ROI-log timer in group 22: the
+schema refusals, `measure --version` required / refused / run, the ROI reader against `tools/timing/analysis.py` and its
+refusals, `identity --version`, `check` refused).
 
 ## Correctness checks (`check:`)
 

@@ -103,7 +103,7 @@ The requirements that shaped the design:
 | `gen_cases.py` | generates `cases/level1.tsv` from ctest (one case per ctest test) |
 | `summarize.py` | raw data -> JSON per run, CSV per level, then the page |
 | `report.py`, `report_assets/` | the interactive page and its Markdown twin |
-| `tests/run_all.sh` | the CPU-only self-tests (102 checks + 1 that needs `node`, 2026-11-24) |
+| `tests/run_all.sh` | the CPU-only self-tests (110 checks + 1 that needs `node`, 2026-11-24) |
 | `README.md`, `SCHEMA.md`, `roi/README.md`, this file | documentation |
 
 Removed: the first-generation whole-process tables `cases.tsv` / `cases_l2.tsv` and
@@ -221,6 +221,10 @@ Placement rule and build integration: `roi/README.md`. Log format: `SCHEMA.md`.
 * A benchmark with an `inputs.yaml`: add the input there (the registry is the source of truth) and
   run `python3 tools/timing/gen_registry_cases.py`; it is then measured with `--registry` (README,
   "Registered inputs"). The hand-written tables below remain for cases outside the registry.
+* A Level 1 implementation of an existing task (a version, 2026-11-24): add it to the benchmark's `versions:`
+  block (`tools/inputs/README.md`, "Versions") and build its executable `<b>_<version>_cuda`; then
+  `gen_registry_cases.py` (one case per input and version, `<input_id>@<version>`) and `gen_cases.py --build-root
+  <tree>` (one case per ctest test and version). Versions are separate cases, records and rows -- never pooled.
 
 * Level 2: a row in `cases/level2_cases.tsv` -- `app case gpus env args timeout_s
   fom_regex notes`; `env` may only set variables the application's `run.sh` reads
@@ -260,7 +264,7 @@ hardware; the page then shows the platform as a column and its device values as 
 | `python3 tools/timing/report.py [--publish \| --out DIR]` | the page; `--publish` writes `docs/timing/` |
 | `python3 tools/timing/cases.py check \| resolve --level N ... \| allowed-env <app>` | validate / resolve the case tables |
 | `python3 tools/timing/gen_cases.py --build-root DIR [--check]` | regenerate / check the Level 1 case table against ctest |
-| `python3 tools/timing/buildcheck.py stale <bm> <exe> \| provenance --level N <app>` | is a Level 1 executable fresh (exit 0 / 1 stale / 3 missing); the build-flag and dirty-tree hashes of a record |
+| `python3 tools/timing/buildcheck.py stale [--version V] <bm> <exe> \| provenance --level N <app>` | is a Level 1 executable fresh (exit 0 / 1 stale / 3 missing / 4 not the named version's executable); the build-flag and dirty-tree hashes of a record |
 | `tools/timing/probes/conformance/run_conformance.sh` | the platform admission test |
 | `bash tools/timing/tests/run_all.sh` | the CPU-only self-tests |
 

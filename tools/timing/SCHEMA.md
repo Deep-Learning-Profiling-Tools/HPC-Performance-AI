@@ -68,6 +68,8 @@ run_meta.txt        key=value: schema, run_id, utc, level, app, case, backend, g
                     lock_dir            Level 1: the lock directory (build/timing/.locks)
                     build_check         Level 1: tools/timing/buildcheck.py's verdict line for the executable
                     build_flags_sha256  Level 1: sha256 of level1/hpcperf_level1_flags.cmake; "-" otherwise
+                    version             Level 1, a benchmark with versions (inputs.yaml `versions:`): the version
+                                        the case ran (its own executable); "-" otherwise (since 2026-11-24)
                     git_dirty_hash      sha256 of `git diff HEAD --binary` plus every untracked, not ignored
                                         file (name + content hash) under the case's paths -- Level 1:
                                         level1/<b>, tools/timing/roi, tools/golden/hpcperf_golden.h, the flag
@@ -107,8 +109,9 @@ ROI record), `roi_unterminated` (a clean run's ROI began and never ended), `app_
 (Level 3: the clean run does not contain the application's timer), `prof_failed`, `export_failed`;
 refused before any run: `identity_failed` / `identity_incomplete` (a registry input's workload identity),
 `build_not_materialized` (Level 1: the executable does not exist), `stale_binary` (Level 1: a build input
-is newer than the executable, or an NPB class build's copy differs from its sources -- `build_check` says
-which); refused before a run (Level 1, the case stops there): `gpu_busy` (a foreign compute process on a
+is newer than the executable, or an NPB class build's copy differs from its sources, or -- `mismatch:` -- the
+executable is not the case's version's, or no / an unknown version is named for a benchmark with versions, or one
+for a benchmark without -- `build_check` says which); refused before a run (Level 1, the case stops there): `gpu_busy` (a foreign compute process on a
 visible GPU, or another measurement held the device lock longer than `--lock-wait`), `lock_failed` (no
 lock directory); `summarize.py` adds `roi_missing_in_trace` (the profiler did not see the markers). Only
 `ok` is a result.
@@ -175,8 +178,9 @@ the collector must reproduce it exactly (`expected.json`).
 
 | block | content |
 |---|---|
-| identity | `level`, `app`, `case`, `platform`, `run_id`, `utc`, `status` |
+| identity | `level`, `app`, `case`, `platform`, `run_id`, `utc`, `status`; `version` (2026-11-24: the version of a Level 1 benchmark with versions -- the case is then `<case>@<version>`; null otherwise and for older records) |
 | `measurement` | tool, protocol (warm-up / clean / profiled runs), collector (name, version, verified, capabilities, `options`, `overrides`), `roi_rule` (null before 2026-11-24), `engine_env` (list of NAME=VALUE, null before 2026-11-24), `isolation` (Level 1, below; null otherwise), `build_check` (Level 1), `skip_verify`, `verify_vs_roi` (`outside` / `inside` / `excluded`, or `none` when nothing checks this input numerically -- Level 3 inputs without acceptance), `roi_where` (marker source lines), `roi_excludes`, backend, gpus, timeout, env script, env allow-list and deny rule, notes, `region` (`markers` / `app_timer`), `nvtx_roi`, `profile_skipped` (the case table's reason for not profiling, or null) |
+| `registry` | registry cases only: `input_id` (the registry's id, never with `@version`), `version` (null without versions), `identity` (the stored `workload_identity.json`; with a version also `version`, `executable`, `version_impl` next to the version-free `workload`), `identity_sha256`, `identity_complete` (also requires the identity's version to be the record's) |
 | `inputs` | `declared_env`, `declared_argv`, and per process the argv / exe / cwd / host / rank the ROI log recorded, `exe_sha256` and `exe_sha256_when` (`measurement`: hashed by the engine right after the clean runs -- Level 1 up front, Level 2 from the ROI processes' own `exe` line; `summarize`: hashed later from the path, older runs only); Level 3: the executable and its sha256 from run.sh's `run_manifest.txt`, and `run_manifest` (case, mode, ranks, profile, input / binary / fingerprint hashes) |
 | `roi` | `wall_s` (median of the clean runs), `runs_s`, min / max / stddev, `entries`, `excluded_s`, `processes`, `imbalance_s`, `profiled_wall_s` (the same region in the trace), `profiled_marker_wall_s` (the profiled run's own ROI log), `profiler_inflation`, `source` (`markers`, or `app_timer` for Level 3); `warmup_runs_s`: the ROI time of each discarded warm-up run (null when it left no ROI log or failed) -- never part of any statistic, kept so the cost of the first contact with the input is visible |
 | `roi`, Level 3 only | `definition`, `where` (source lines, relative to `level3/<app>/src/`), `reduction` (how ranks are combined), `device_sync` (whether the timer waits for the device), `steps`, `setup_s` (set-up the application reports), `parts` (its own sub-timers of the region, seconds), `evidence` (files read). `wall_s` is the application's timer; `excluded_s` what it reports inside the loop and the region leaves out (checkpoints, plotfiles); `profiled_wall_s` the same timer in the profiled run |
@@ -200,10 +204,12 @@ the collector must reproduce it exactly (`expected.json`).
 `roi_vs_app_timer`, then `roi_source`, `roi_steps`, `roi_setup_s`, `ops_scope`,
 `whole_compute_s`, `whole_copy_{h2d,d2h,d2d}_s`, `whole_fill_s`,
 `whole_runtime_api_calls`, then `roi_rule`, `build_flags_sha256`, `git_dirty_hash`,
-`foreign_process_check`); `ops_level<L>.csv` has one row per (run, operation).
+`foreign_process_check`, then `version`); `ops_level<L>.csv` has one row per (run, operation).
+`registry_current.csv` (one row per registered input -- and version) appends `version` as its last column.
 
 **Comparison key.** "vs previous" (report.py, both views) and the pooling of a measurement group
-(registry_view.py, `CONFIG_FIELDS`) never join records of another ROI rule or another build-flag file:
+(registry_view.py, `CONFIG_FIELDS`) never join records of another version (a Level 1 benchmark with versions: each
+version is its own case and its own row), another ROI rule or another build-flag file:
 `roi_rule` and `build_flags_sha256` are part of the key (with the warm-up count, the binding policy and the
 GPU; records before 2026-11-24 carry neither and read "not recorded", so they start their own chain).
 Levels are separate files so runs under different protocols are never averaged

@@ -357,14 +357,19 @@ l3_collect() {
 
 # ---------------------------------------------------------------- one case
 # fields: level app case backend gpus cwd timeout_s env argv fom_name fom_unit fom_better
-#         fom_source fom_regex roi_excludes verify_vs_roi notes input_id [nvtx_roi] [profile]
+#         fom_source fom_regex roi_excludes verify_vs_roi notes input_id [nvtx_roi] [profile] [version]
 # input_id: the registry input a --registry case measures ("-" for hand-written cases).
+# version: Level 1, a benchmark with versions (inputs.yaml `versions:`): the implementation whose executable the
+# case runs ("-" otherwise); its own stale check, identity and run_meta line -- never pooled with another version.
 # profile: "yes", or "no (<reason>)" -- the case table's default says not to profile this
 # application (Level 3: QMCPACK); FORCE_PROFILE=1 (--profile-all) profiles it anyway.
 measure_case() {
     local level="$1" app="$2" case="$3" backend="$4" gpus="$5" cwd="$6" tmo="$7" env="$8" argv="$9"
     local fom_name="${10}" fom_unit="${11}" fom_better="${12}" fom_source="${13}" fom_regex="${14}"
     local roi_excl="${15}" verify="${16}" notes="${17}" input_id="${18:--}" nvtx_roi="${19:--}" profile="${20:-yes}"
+    local version="${21:--}"
+    local -a ver_opt=()
+    [ "$version" != "-" ] && ver_opt=(--version "$version")
     local prof_runs="$PROFILED_RUNS" coll="$COLLECTOR" coll_ver="$COLLECTOR_VERSION" prof_skip=""
     case "$profile" in
         no*) if [ "$FORCE_PROFILE" != 1 ] && [ "$prof_runs" -gt 0 ]; then
@@ -417,11 +422,11 @@ measure_case() {
     # build's copy must equal the sources). A stale or missing executable is never measured.
     local build_line="" build_rc=0
     if [ "$level" = 1 ]; then
-        build_line="$(python3 "$TOOLS/buildcheck.py" stale --repo "$REPO" --backend "$BACKEND" "$app" "${cmd[0]}" 2>&1)"
+        build_line="$(python3 "$TOOLS/buildcheck.py" stale --repo "$REPO" --backend "$BACKEND" "${ver_opt[@]}" "$app" "${cmd[0]}" 2>&1)"
         build_rc=$?
         case "$build_rc" in
             0) BUILD_FRESH=$((BUILD_FRESH + 1)) ;;
-            1) BUILD_STALE="$BUILD_STALE $app/$case" ;;
+            1|4) BUILD_STALE="$BUILD_STALE $app/$case" ;;     # 4: not the named version's executable (mismatch)
             3) BUILD_MISSING="$BUILD_MISSING $app/$case" ;;
             *) BUILD_STALE="$BUILD_STALE $app/$case"; build_line="check failed: ${build_line:0:300}" ;;
         esac
@@ -433,7 +438,7 @@ measure_case() {
     local ident_tmp="" ident_status="-"
     if [ "$input_id" != "-" ]; then
         ident_tmp="$(mktemp)"
-        python3 "$REPO/tools/inputs/hpcperf_inputs.py" identity "$REPO/level$level/$app" "$input_id" > "$ident_tmp" 2> "$ident_tmp.err"
+        python3 "$REPO/tools/inputs/hpcperf_inputs.py" identity "$REPO/level$level/$app" "$input_id" "${ver_opt[@]}" > "$ident_tmp" 2> "$ident_tmp.err"
         case $? in
             0) ident_status=ok ;;
             3) ident_status=incomplete ;;
@@ -444,6 +449,7 @@ measure_case() {
     if [ "$DRY_RUN" = 1 ]; then
         echo "  $label"
         [ "$input_id" != "-" ] && echo "    input    $input_id (registry level$level/$app/inputs.yaml; workload identity: $ident_status)"
+        [ "$version" != "-" ] && echo "    version  $version (one executable per version; never pooled with another version)"
         echo "    cwd      $cwd"
         if [ "$level" = 3 ]; then
             echo "    env      env -i $(_allowed_pairs | cut -d= -f1 | tr '\n' ' ')${run_env[*]:+${run_env[*]} }HPCPERF_L3_RUN_SUBDIR=$(l3_subdir c0)"
@@ -459,6 +465,7 @@ measure_case() {
             case "$build_rc" in
                 0) echo "    build    $build_line" ;;
                 3) echo "    build    BUILD_NOT_MATERIALIZED (would be refused): $build_line" ;;
+                4) echo "    build    WRONG_EXECUTABLE (would be refused as stale_binary): ${build_line#mismatch: }" ;;
                 *) echo "    build    STALE_BINARY (would be refused): ${build_line#stale: }" ;;
             esac
             echo "    isolate  device lock per visible GPU (${LOCK_DIR#$REPO/}) + nvidia-smi foreign compute-process check" \
@@ -511,6 +518,7 @@ measure_case() {
         echo "verify_vs_roi=$verify"
         echo "notes=$notes"
         echo "input_id=$input_id"
+        echo "version=$version"
         [ -f "$out/workload_identity.json" ] && echo "workload_identity_sha256=$(sha256sum "$out/workload_identity.json" | cut -d' ' -f1)"
         echo "nvtx_roi=$nvtx_roi"
         echo "region=$([ "$level" = 3 ] && echo app_timer || echo markers)"
@@ -547,7 +555,7 @@ measure_case() {
     if [ -n "$pre_status" ]; then
         echo "status=$pre_status" >> "$out/run_meta.txt"
         case "$pre_status" in
-            stale_binary)           echo "  $label FAIL (stale_binary, not run: ${build_line#stale: })" ;;
+            stale_binary)           echo "  $label FAIL (stale_binary, not run: $(case "$build_line" in mismatch:*) echo "$build_line" ;; *) echo "${build_line#stale: }" ;; esac))" ;;
             build_not_materialized) echo "  $label FAIL (build_not_materialized, not run: ${cmd[0]} does not exist or is not executable)" ;;
             *)                      echo "  $label FAIL ($pre_status: input $input_id not run; see ${out#$REPO/}/workload_identity.*)" ;;
         esac
@@ -726,7 +734,7 @@ engine_main() {
     local -a f
     BUILD_FRESH=0 BUILD_STALE="" BUILD_MISSING=""
     while IFS=$'\t' read -r -a f; do
-        [ "${#f[@]}" -eq 20 ] || engine_die "malformed case row (${#f[@]} fields)"
+        [ "${#f[@]}" -eq 21 ] || engine_die "malformed case row (${#f[@]} fields)"
         measure_case "${f[@]}" < /dev/null || rc_all=1
     done <<< "$rows"
     if [ "$LEVEL" = 1 ]; then

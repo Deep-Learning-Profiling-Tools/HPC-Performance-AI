@@ -30,7 +30,9 @@ Two kinds of results are rendered, both from the same records:
   older definition of the input) are history; an adaptive extension (+2 clean runs) is pooled with
   its 3 runs into one 5-sample result only through an explicit measurement group (measurement_groups.json); "vs previous" is only computed
   between measurements of the same workload under the same protocol (warm-up runs), binding policy, GPU, ROI rule and
-  build-flag file (records under another ROI rule or other build flags start a new chain). Scientific correctness and blocker notes come from
+  build-flag file (records under another ROI rule or other build flags start a new chain). A Level 1 benchmark with versions
+  (several implementations of one task) has one row per input AND version, <input_id>@<version>: two versions are never
+  pooled, never one result and never each other's "previous". Scientific correctness and blocker notes come from
   annotations.json next to the records (evidence from outside the timing runs), never from a ROI run.
 * Case-table results (measure_level<N>.sh without --registry): the cases of tools/timing/cases/ against
   the platforms, the latest run of each (case, platform) -- the original view.
@@ -324,7 +326,7 @@ def build_registry(roots, latest_only=False):
             if not ids and row["attempts"]:
                 ids = {row["attempts"][-1]["run_id"]}
             row["attempts"] = [a for a in row["attempts"] if a["run_id"] in ids]
-            keep |= {(row["level"], row["benchmark"], row["input_id"], rid) for rid in ids}       # run ids are unique per input only
+            keep |= {(row["level"], row["benchmark"], row["timing_case"], rid) for rid in ids}    # run ids are unique per input (and version) only
         recs = [r for r in recs if (r["level"], r["app"], r["case"], r["run_id"]) in keep]
     plats = platform_info(recs)
     _, suites = defined_inputs()
@@ -349,7 +351,10 @@ def build_registry(roots, latest_only=False):
                 m = row["current_by_platform"].get(p["id"])
                 cells[p["id"]] = _measurement(m) if m else None
             apps.setdefault(row["benchmark"], []).append(scrub({
-                "input_id": row["input_id"], "case": row["case"], "variant": row["variant"], "source_kind": row["source_kind"],
+                # the page selects and labels a row by input_id: a benchmark with versions has one row per input AND
+                # version, <input_id>@<version> (the registry's id is registry_input_id, the version its own field)
+                "input_id": row["timing_case"], "registry_input_id": row["input_id"], "version": row.get("version"),
+                "case": row["case"], "variant": row["variant"], "source_kind": row["source_kind"],
                 "input_form": row["input_form"], "params": row["params"], "args": row["args"], "env": row["env"],
                 "status": row["status"], "run_verification": row["run_verification"],
                 "file_identity": row.get("file_identity"), "link_problems": row.get("link_problems") or [],

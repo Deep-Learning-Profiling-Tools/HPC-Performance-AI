@@ -97,6 +97,7 @@ COLUMNS = [
     "whole_compute_s", "whole_copy_h2d_s", "whole_copy_d2h_s", "whole_copy_d2d_s", "whole_fill_s",
     "whole_runtime_api_calls",
     "roi_rule", "build_flags_sha256", "git_dirty_hash", "foreign_process_check",
+    "version",
 ]
 OPS_COLUMNS = ["level", "app", "case", "platform", "run_id", "op", "category", "count",
                "total_s", "avg_s", "min_s", "max_s", "share"]
@@ -502,6 +503,8 @@ def build_record(raw):
                                            "threads", "steps")}
     placement = placement_block(meta, runs, os.path.join(raw, "prof"))
 
+    # ---- the implementation measured (a Level 1 benchmark with versions; null otherwise and in raw data before it)
+    version = dash(meta.get("version")) or None
     # ---- registry input (a --registry case): the workload identity stored by the engine
     registry = None
     if dash(meta.get("input_id")):
@@ -511,11 +514,13 @@ def build_record(raw):
                 ident = json.load(f)
         except (OSError, ValueError):
             pass
-        registry = {"input_id": meta["input_id"], "identity": ident,
+        registry = {"input_id": meta["input_id"], "version": version, "identity": ident,
                     "identity_sha256": dash(meta.get("workload_identity_sha256")) or None,
                     "identity_complete": bool(ident and ident.get("complete")
                                               and ident.get("input_id") == meta["input_id"]
-                                              and ident.get("benchmark") == meta["app"])}
+                                              and ident.get("benchmark") == meta["app"]
+                                              # a version's identity names that version (and only a versioned case's does)
+                                              and ident.get("version") == version)}
         if not registry["identity_complete"]:
             caveats.append("The registry input's workload identity could not be established: this record "
                            "is not a result for that input.")
@@ -684,7 +689,7 @@ def build_record(raw):
         caveats.append(next(r["devices_note"] for r in isolation["runs"].values() if r.get("devices_note")) + ".")
 
     return {
-        "schema": SCHEMA, "level": level, "app": meta["app"], "case": meta["case"],
+        "schema": SCHEMA, "level": level, "app": meta["app"], "case": meta["case"], "version": version,
         "platform": platform_id, "run_id": meta["run_id"], "utc": meta.get("utc"), "status": status,
         "measurement": {
             "tool": f"tools/timing/measure_level{level}.sh" if level else "tools/timing/probes/conformance",
@@ -818,6 +823,7 @@ def flatten(rec):
         "build_flags_sha256": v(rec["provenance"].get("build_flags_sha256")),
         "git_dirty_hash": v(rec["provenance"].get("git_dirty_hash")),
         "foreign_process_check": v((rec["measurement"].get("isolation") or {}).get("foreign_process_check")),
+        "version": v(rec.get("version")),
     })
     for c in CATEGORIES:
         row[f"device_{c}_s"] = v(dev.get(f"{c}_s")) if dev else ""
@@ -899,7 +905,8 @@ def write_csvs(out_root, records):
 
 
 REGISTRY_CURRENT_COLS = ["level", "benchmark", "input_id", "status", "run_verification", "platform", "samples", "roi_median_s",
-                         "spread", "cv", "stable", "adaptive", "run_ids", "git_commit", "correctness", "correctness_basis"]
+                         "spread", "cv", "stable", "adaptive", "run_ids", "git_commit", "correctness", "correctness_basis",
+                         "version"]     # version: one row per input AND version of a benchmark with versions
 
 
 def write_registry_current(out_root):
@@ -918,7 +925,8 @@ def write_registry_current(out_root):
                         m.get("platform", ""), len(m.get("samples") or []), m.get("median", ""),
                         "" if m.get("spread") is None else m["spread"], "" if m.get("cv") is None else m["cv"],
                         m.get("stable", ""), m.get("adaptive", ""), " ".join(m.get("run_ids") or []),
-                        (m.get("git_commit") or "")[:10], r.get("correctness") or "", r.get("correctness_basis") or ""])
+                        (m.get("git_commit") or "")[:10], r.get("correctness") or "", r.get("correctness_basis") or "",
+                        r.get("version") or ""])
     return path
 
 

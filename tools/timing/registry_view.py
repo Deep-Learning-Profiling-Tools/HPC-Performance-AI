@@ -28,6 +28,11 @@ record provided twice (same level, application, input and run id) is counted onc
 of an input is its newest measurement whose verdict is PASS or INSUFFICIENT (timing valid, verification
 incomplete -- reported as such).
 
+Versions (a Level 1 benchmark whose inputs.yaml has a `versions:` block: several implementations of the same task,
+one executable per version): every input is listed once per version, its records are those of the timing case
+<input_id>@<version>, and the version is part of the measurement configuration -- two versions are never pooled,
+never chained as "vs previous" and never one current result, even though their workload identity is the same.
+
 Statistics of a pooled measurement: median of all clean-run ROI samples; spread = (max - min) / median;
 cv = sample standard deviation / median; iqr = interquartile range / median. Stability depends on the
 sample size, because the range grows with the number of samples while the IQR does not:
@@ -82,7 +87,17 @@ def stability(samples):
 ANNOTATIONS = "annotations.json"   # optional, per results root: correctness evidence and blockers (see load_annotations)
 GROUPS = "measurement_groups.json"  # optional, per results root: explicit measurement groups (see measurements)
 CONFIG_FIELDS = ("platform", "workload identity", "executable sha256", "source commit", "warm-up runs", "profiled runs", "collector",
-                 "ROI rule", "build flags")
+                 "ROI rule", "build flags", "version")
+
+
+def timing_case(input_id, version=None):
+    """The timing case of a registered input (and version): <input_id>, or <input_id>@<version>."""
+    return f"{input_id}@{version}" if version else input_id
+
+
+def label(row):
+    """benchmark/input_id, with @version for a benchmark with versions (counts, problem lists)."""
+    return f"{row['benchmark']}/{timing_case(row['input_id'], row.get('version'))}"
 
 
 def workload_key(workload):
@@ -143,7 +158,9 @@ def _config(r):
     return (r.get("platform") or "-", reg.get("identity_sha256") or "-", (r.get("inputs") or {}).get("exe_sha256") or "-",
             (r.get("provenance") or {}).get("git_commit") or "-", p.get("warmup_runs"), p.get("profiled_runs"),
             (m.get("collector") or {}).get("name"), m.get("roi_rule") or "not recorded",
-            (r.get("provenance") or {}).get("build_flags_sha256") or "not recorded")
+            (r.get("provenance") or {}).get("build_flags_sha256") or "not recorded",
+            # the implementation measured (null without versions): a version is another configuration, never pooled
+            r.get("version") or (r.get("registry") or {}).get("version") or "-")
 
 
 def _make_set(rs, group=None):
@@ -231,6 +248,9 @@ def _no_timed_region(doc, inp):
 
 
 def registered_inputs(repo=REPO):
+    """One row per registered performance input -- per input AND version for a benchmark with versions (`version`,
+    `timing_case` = <input_id>@<version>; `timing_case` = input_id otherwise). The workload key is the input's and
+    the same for every version: what keeps versions apart is the timing case and the version itself."""
     import hpcperf_inputs as hi
     out = []
     for lvl in (1, 2, 3):
@@ -239,18 +259,21 @@ def registered_inputs(repo=REPO):
             for inp in doc["inputs"]:
                 if inp.get("purpose", "performance") == "correctness-probe":
                     continue   # correctness-only: checked, never timed, not a registered performance input
-                out.append({"level": lvl, "benchmark": doc["benchmark"], "input_id": inp["id"], "case": inp.get("case"),
-                            "variant": inp.get("variant"), "source_kind": (inp.get("source") or {}).get("kind"),
-                            "input_form": inp.get("input_form", "runtime"), "params": inp.get("params") or {},
-                            "args": [str(a) for a in inp.get("args") or []], "env": inp.get("env") or {},
-                            "materialized": inp.get("materialized", True) is not False,
-                            "no_timed_region": _no_timed_region(doc, inp),
-                            "workload_key": workload_key(hi.registry_identity(doc, inp)["workload"])})
+                wk = workload_key(hi.registry_identity(doc, inp)["workload"])
+                for ver in (hi.version_ids(doc) or [None]):
+                    out.append({"level": lvl, "benchmark": doc["benchmark"], "input_id": inp["id"], "case": inp.get("case"),
+                                "version": ver, "timing_case": timing_case(inp["id"], ver),
+                                "variant": inp.get("variant"), "source_kind": (inp.get("source") or {}).get("kind"),
+                                "input_form": inp.get("input_form", "runtime"), "params": inp.get("params") or {},
+                                "args": [str(a) for a in inp.get("args") or []], "env": inp.get("env") or {},
+                                "materialized": inp.get("materialized", True) is not False,
+                                "no_timed_region": _no_timed_region(doc, inp),
+                                "workload_key": wk})
     return out
 
 
 def load_annotations(roots):
-    """{(level, benchmark, input_id): {"correctness": .., "correctness_basis": .., "blocker": ..}} merged over the
+    """{(level, benchmark, input_id, version): {"correctness": .., "correctness_basis": .., "blocker": ..}} merged over the
     roots, plus campaign notes (identical notes from several roots are kept once). Kept next to the records because correctness evidence and blocker
     diagnoses come from outside the timing runs."""
     ann, meta = {}, {"notes": [], "campaign": {}}
@@ -260,7 +283,9 @@ def load_annotations(roots):
             continue
         d = json.load(open(p))
         for a in d.get("inputs") or []:
-            ann.setdefault((a["level"], a["benchmark"], a["input_id"]), {}).update({k: v for k, v in a.items() if k not in ("level", "benchmark", "input_id")})
+            # an entry of a benchmark with versions names its version (`version`); one without names none
+            ann.setdefault((a["level"], a["benchmark"], a["input_id"], a.get("version")), {}).update(
+                {k: v for k, v in a.items() if k not in ("level", "benchmark", "input_id", "version")})
         for note in d.get("notes") or []:          # a note carried by several campaign roots is shown once
             if note not in meta["notes"]:
                 meta["notes"].append(note)
@@ -284,8 +309,14 @@ def current_view(roots, repo=REPO):
         by.setdefault((r["level"], r["app"], r["case"]), []).append(r)
     rows = []
     for inp in registered_inputs(repo):
-        key = (inp["level"], inp["benchmark"], inp["input_id"])
+        key = (inp["level"], inp["benchmark"], inp["timing_case"])        # <input_id>@<version> for a version
         mine = sorted(by.pop(key, []), key=lambda r: r["run_id"])
+        # defence in depth: a record of this timing case that names another version (or none) is not this version's
+        # result -- it is listed with the records of unregistered names, never pooled here
+        stray = [r for r in mine if (r.get("version") or (r.get("registry") or {}).get("version") or None) != inp["version"]]
+        if stray:
+            by[key + ("version mismatch",)] = stray
+            mine = [r for r in mine if not any(r is x for x in stray)]
         row = dict(inp, attempts=[{"run_id": r["run_id"], "utc": r.get("utc"), "status": r["status"], "verdict": r["_verdict"],
                                    "roi_s": (r.get("roi") or {}).get("wall_s"), "clean_runs": len((r.get("roi") or {}).get("runs_s") or []),
                                    "git_commit": ((r.get("provenance") or {}).get("git_commit") or "")[:10],
@@ -311,9 +342,9 @@ def current_view(roots, repo=REPO):
             row["status"] = "NOT_MEASURED"
         row["run_verification"] = row["current"]["verdict"] if row["current"] else (mine[-1]["_verdict"] if mine else None)
         row["file_identity"] = row["current"]["file_identity"] if row["current"] else None
-        row.update(ann.get(key, {}))
+        row.update(ann.get((inp["level"], inp["benchmark"], inp["input_id"], inp["version"]), {}))
         rows.append(row)
-    orphans = sorted(f"L{k[0]} {k[1]}/{k[2]}" for k in by)       # records of names that are not registered inputs
+    orphans = sorted(f"L{k[0]} {k[1]}/{k[2]}" + (f" ({k[3]})" if len(k) > 3 else "") for k in by)   # records of names that are not registered inputs
     return rows, recs, meta, orphans
 
 
@@ -324,15 +355,15 @@ def counts(rows, recs, orphans=()):
     return {
         "registered_inputs": {f"level{l}": n(lambda r, l=l: r["level"] == l) for l in L} | {"total": len(rows)},
         "roi_success": {f"level{l}": n(lambda r, l=l: r["level"] == l and r["status"] == "SUCCESS") for l in L},
-        "run_failed": sorted(f"{r['benchmark']}/{r['input_id']}" for r in rows if r["status"] == "RUN_FAILED"),
-        "not_measured": sorted(f"{r['benchmark']}/{r['input_id']}" for r in rows if r["status"] == "NOT_MEASURED"),
-        "no_timed_region": sorted(f"{r['benchmark']}/{r['input_id']}" for r in rows if r["status"] == "NO_TIMED_REGION"),
+        "run_failed": sorted(label(r) for r in rows if r["status"] == "RUN_FAILED"),
+        "not_measured": sorted(label(r) for r in rows if r["status"] == "NOT_MEASURED"),
+        "no_timed_region": sorted(label(r) for r in rows if r["status"] == "NO_TIMED_REGION"),
         "run_verification_pass": n(lambda r: r["run_verification"] == "PASS"),
-        "run_verification_insufficient": sorted(f"{r['benchmark']}/{r['input_id']}" for r in rows if r["current"] and r["run_verification"] == "INSUFFICIENT"),
-        "file_identity_from_supplement": sorted(f"{r['benchmark']}/{r['input_id']}" for r in rows if "supplement" in (r.get("file_identity") or [])),
-        "pooling_rejected": sorted(f"{r['benchmark']}/{r['input_id']}: {p}" for r in rows for p in r.get("link_problems") or []),
-        "unstable": sorted(f"L{r['level']} {r['benchmark']}/{r['input_id']}" for r in rows if r["current"] and not r["current"]["stable"]),
-        "adaptive": sorted(f"{r['benchmark']}/{r['input_id']}" for r in rows if r["current"] and r["current"]["adaptive"]),
+        "run_verification_insufficient": sorted(label(r) for r in rows if r["current"] and r["run_verification"] == "INSUFFICIENT"),
+        "file_identity_from_supplement": sorted(label(r) for r in rows if "supplement" in (r.get("file_identity") or [])),
+        "pooling_rejected": sorted(f"{label(r)}: {p}" for r in rows for p in r.get("link_problems") or []),
+        "unstable": sorted(f"L{r['level']} {label(r)}" for r in rows if r["current"] and not r["current"]["stable"]),
+        "adaptive": sorted(label(r) for r in rows if r["current"] and r["current"]["adaptive"]),
         "clean_samples_current": sum(len(r["current"]["samples"]) for r in rows if r["current"]),
         "records": len(recs),
         "record_verdicts": {v: sum(1 for r in recs if r["_verdict"] == v) for v in sorted({r["_verdict"] for r in recs})},

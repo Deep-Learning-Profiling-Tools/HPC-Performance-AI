@@ -1614,5 +1614,164 @@ assert open(os.path.join(root, "level1/cg/cuda/npbparams.hpp")).read() == "#defi
 assert {f["copy"]: f["sha256"] for f in m1["files"]}["src/cuda/cg.cu"] != files["src/cuda/cg.cu"]["sha256"]
 PY
 
+# ---- 22. versions (several implementations of one task, one executable per version) and timing.kind roi (2026-11-24) ----
+# A fake Level 1 benchmark `vb` with versions k1 / k2: each executable prints its name and writes an ROI log as the
+# markers do (B/E pairs, an excluded interval) when HPCPERF_ROI_LOG is set; timing.kind roi reads that log.
+VR="$TMP/ver"; mkdir -p "$VR/level1/vb/cuda/impl" "$VR/build/vb/cuda"; : > "$VR/hpcperf_env.sh"
+echo '// k1' > "$VR/level1/vb/cuda/impl/k1.cu"; echo '// k2' > "$VR/level1/vb/cuda/impl/k2.cu"
+for v in k1 k2; do
+cat > "$VR/build/vb/cuda/vb_${v}_cuda" <<EOF
+#!/bin/sh
+echo "impl=$v args=\$*"
+if [ -n "\${HPCPERF_ROI_LOG:-}" ]; then
+  printf '# hpcperf-roi-log 2\npid %s\nrank -\nexe %s\ncwd %s\nargv ["x"]\nB 1000 5000\nE 2001000 2005000\nx 500000 1\nB 3000000 3005000\nE 3250000 3255000\n' "\$\$" "\$0" "\$(pwd)" > "\$HPCPERF_ROI_LOG.\$\$"
+fi
+echo PASS
+EOF
+chmod +x "$VR/build/vb/cuda/vb_${v}_cuda"
+done
+cat > "$VR/level1/vb/inputs.yaml" <<'EOF'
+schema: hpcperf-inputs-1
+benchmark: vb
+level: 1
+selector: null
+default_input: a
+entry:
+  kind: binary
+  path: build/vb/cuda/vb_{version}_cuda
+versions:
+  - {id: k1, impl: cuda/impl/k1.cu, outputs: [r.k1], summary: first kernel}
+  - {id: k2, impl: cuda/impl/k2.cu, summary: second kernel}
+timing: {scope: 'the ROI markers (Level 1 rule)', kind: roi}
+baseline:
+  quantities:
+    - {name: pass_marker, regex: '^PASS$', compare: {rule: present}}
+inputs:
+  - {id: a, case: c, variant: default, source: {kind: custom, derivation: test}, params: {n: 1}, args: ['7'], backends_validated: []}
+  - {id: b, case: c, variant: size, source: {kind: custom, derivation: test}, params: {n: 2}, args: ['9'], backends_validated: []}
+EOF
+out="$(python3 "$TOOL" validate "$VR/level1/vb" 2>&1 | noise)"; rc=$?
+vl="$(python3 "$TOOL" versions "$VR/level1/vb" 2>/dev/null)"
+if [ $rc -eq 0 ] && grep -q ': OK' <<<"$out" && [ "$(wc -l <<<"$vl")" = 2 ] && grep -q $'^k1\tbuild/vb/cuda/vb_k1_cuda\tcuda/impl/k1.cu\tfirst kernel$' <<<"$vl"; then
+    ok "versions: a valid versions block validates; \`versions\` lists id, executable (placeholder resolved), implementation, summary"
+else bad "versions valid: rc=$rc $out / $vl"; fi
+# 22b. schema refusals of the versions block and of the placeholder rule
+vbad() {   # vbad <label> <expected message> ; sed program on stdin applied to the valid inputs.yaml
+    local d="$TMP/vbad_$1"; mkdir -p "$d/level1/vb"; cp -r "$VR/level1/vb/cuda" "$d/level1/vb/"; : > "$d/hpcperf_env.sh"
+    sed -f /dev/stdin "$VR/level1/vb/inputs.yaml" > "$d/level1/vb/inputs.yaml"
+    local o; o="$(python3 "$TOOL" validate "$d/level1/vb" 2>&1 | noise)"
+    { [ "${PIPESTATUS[0]}" != 0 ] || ! grep -q ': OK' <<<"$o"; } && grep -qF -- "$2" <<<"$o" && return 0
+    echo "$1: $o"; return 1
+}
+vb_fail=""
+vbad badid  "id must match [a-z0-9_]+"       <<<'s/{id: k2,/{id: K-2,/' || vb_fail="$vb_fail badid"
+vbad dupid  "duplicate version id 'k1'"       <<<'s/{id: k2,/{id: k1,/' || vb_fail="$vb_fail dupid"
+vbad noimpl "does not exist under the benchmark directory" <<<'s#cuda/impl/k2.cu#cuda/impl/missing.cu#' || vb_fail="$vb_fail noimpl"
+vbad absimpl "relative to the benchmark directory" <<<'s#impl: cuda/impl/k2.cu#impl: /etc/passwd#' || vb_fail="$vb_fail absimpl"
+vbad upimpl "relative to the benchmark directory" <<<'s#impl: cuda/impl/k2.cu#impl: ../vb/cuda/impl/k2.cu#' || vb_fail="$vb_fail upimpl"
+vbad outs   "outputs must be a list of output names" <<<'s/outputs: \[r.k1\]/outputs: r.k1/' || vb_fail="$vb_fail outs"
+vbad nosum  "summary must be one line"        <<<'s/, summary: second kernel//' || vb_fail="$vb_fail nosum"
+vbad extra  "unknown key 'kernel'"            <<<'s/summary: second kernel}/summary: second kernel, kernel: x}/' || vb_fail="$vb_fail extra"
+vbad nohold "must contain the literal placeholder {version} exactly once" <<<'s#vb_{version}_cuda#vb_cuda#' || vb_fail="$vb_fail noplaceholder"
+vbad twice  "must contain the literal placeholder {version} exactly once" <<<'s#build/vb/cuda/vb_{version}_cuda#build/{version}/vb_{version}_cuda#' || vb_fail="$vb_fail twice"
+vbad empty  "versions must be a non-empty list" <<<'/^  - {id: k[12],/d' || vb_fail="$vb_fail empty"
+vbad noblk  "contains {version} but the benchmark has no versions block" <<<'/^versions:/,/^  - {id: k2/d' || vb_fail="$vb_fail placeholder-without-block"
+vbad runsh  "versions apply to a binary entry" <<<'s#^  kind: binary#  kind: run.sh#; s#^selector: null#selector: HPCPERF_VB_INPUT#' || vb_fail="$vb_fail runsh"
+[ -z "$vb_fail" ] && ok "versions: refused -- bad / duplicate id, missing / absolute / escaping impl, outputs not a list, no summary, unknown key, entry without (or with a doubled) {version}, empty block, {version} without a block, a run.sh entry" \
+                  || bad "versions schema:$vb_fail"
+# outputs is informational: a name that no golden reference holds is accepted (not validated against references)
+out="$(vbad ghost "OK" <<<'s/outputs: \[r.k1\]/outputs: [no.such.output]/' 2>&1)"
+python3 "$TOOL" validate "$TMP/vbad_ghost/level1/vb" >/dev/null 2>&1 && ok "versions: outputs is an optional informational list (never checked against references)" || bad "versions outputs rejected: $out"
+# 22c. measure: --version required for a versioned benchmark (ids listed), refused for an unversioned one, unknown refused; nothing run
+python3 "$TOOL" measure "$VR/level1/vb" a --out "$TMP/vm_none" --warmup 0 --reps 1 >/dev/null 2>"$TMP/e"; rc1=$?; e1="$(cat "$TMP/e")"
+python3 "$TOOL" measure "$VR/level1/vb" a --out "$TMP/vm_bad" --version k9 --warmup 0 --reps 1 >/dev/null 2>"$TMP/e"; rc2=$?; e2="$(cat "$TMP/e")"
+python3 "$TOOL" measure "$FR/level1/fake" a --out "$TMP/vm_unv" --version k1 --warmup 0 --reps 1 >/dev/null 2>"$TMP/e"; rc3=$?; e3="$(cat "$TMP/e")"
+if [ $rc1 = 2 ] && grep -q 'has versions (k1, k2)' <<<"$e1" && [ $rc2 = 2 ] && grep -q "unknown version 'k9'" <<<"$e2" \
+   && [ $rc3 = 2 ] && grep -q 'has no versions block' <<<"$e3" && [ ! -e "$TMP/vm_none" ] && [ ! -e "$TMP/vm_bad" ] && [ ! -e "$TMP/vm_unv" ]; then
+    ok "measure: no --version for a versioned benchmark -> exit 2 naming the ids; unknown version -> 2; --version for an unversioned one -> 2; nothing run or written"
+else bad "measure --version refusals: $rc1/$rc2/$rc3 $e1 | $e2 | $e3"; fi
+# 22d. measure --version k2 runs k2's executable; the record names the version; the ROI log is the timer
+HPCPERF_ROI_LOG="$TMP/leak/roi" python3 "$TOOL" measure "$VR/level1/vb" a --out "$TMP/vm_k2" --version k2 --warmup 1 --reps 2 --timeout 30 >"$TMP/vm_k2.out" 2>&1; rc=$?
+python3 - "$TMP/vm_k2" "$rc" "$TMP/leak" <<'PY2' && ok "measure --version k2: k2's executable with the input's args, version in measurement.json / baseline.json, workload without it; ROI-log timer = sum(E-B) - excluded (1.75 ms), timing_status ROI; the caller's HPCPERF_ROI_LOG never reached a run" || bad "measure --version k2: $(tail -3 "$TMP/vm_k2.out")"
+import json, os, sys
+out, rc, leak = sys.argv[1], int(sys.argv[2]), sys.argv[3]
+m = json.load(open(os.path.join(out, "measurement.json"))); b = json.load(open(os.path.join(out, "baseline.json")))
+assert rc == 0, rc
+assert m["version"] == "k2" and b["version"] == "k2", (m.get("version"), b.get("version"))
+assert m["command"][0].endswith("/build/vb/cuda/vb_k2_cuda") and m["command"][1:] == ["7"], m["command"]
+assert "version" not in b["workload"] and b["workload"]["input_id"] == "a", b["workload"]
+assert open(os.path.join(out, "rep1", "stdout.log")).read().startswith("impl=k2 args=7"), "not k2's executable"
+runs = [r for r in m["runs"] if r["measured"]]
+assert len(runs) == 2 and all(abs(r["main_compute_s"] - 0.00175) < 1e-12 for r in runs), [r.get("main_compute_s") for r in runs]
+assert runs[0]["timing"]["kind"] == "roi" and runs[0]["timing"]["roi"]["entries"] == 2 and abs(runs[0]["timing"]["roi"]["excluded_s"] - 0.0005) < 1e-12
+s = m["summary"]
+assert s["timing_status"] == "ROI" and s["timing_ok"] and s["run_completed"], s
+assert not os.path.exists(leak), "the caller's HPCPERF_ROI_LOG was passed to a run"
+PY2
+# 22e. the ROI-log reader: the same value as tools/timing/analysis.py; refusals; several processes -> the slowest
+RL="$TMP/roilogs"; mkdir -p "$RL/ok" "$RL/two" "$RL/unt" "$RL/v1" "$RL/ovf" "$RL/none" "$RL/noentry" "$RL/unm"
+printf '# hpcperf-roi-log 2\npid 1\nB 0 0\nE 1000000 1000000\nx 250000 2\nB 2000000 2000000\nE 2500000 2500000\n' > "$RL/ok/roi.1"
+cp "$RL/ok/roi.1" "$RL/two/roi.1"; printf '# hpcperf-roi-log 2\npid 2\nB 0 0\nE 3000000 3000000\n' > "$RL/two/roi.2"
+printf '# hpcperf-roi-log 2\npid 3\nB 0 0\nU 1000 1000\n' > "$RL/unt/roi.3"
+printf '# hpcperf-roi-log 1\npid 4\nB 0 0\nE 10 10\n' > "$RL/v1/roi.4"
+printf '# hpcperf-roi-log 2\npid 5\nB 0 0\nE 10 10\noverflow 3\n' > "$RL/ovf/roi.5"
+printf '# hpcperf-roi-log 2\npid 6\nargv ["x"]\n' > "$RL/noentry/roi.6"
+printf '# hpcperf-roi-log 2\npid 7\nB 0 0\nE 10 10\nunmatched_end 1\n' > "$RL/unm/roi.7"
+echo "stdout" > "$RL/ok/stdout.log"; echo "stdout" > "$RL/none/stdout.log"
+python3 - "$R" "$RL" <<'PY2' && ok "roi timer: run dir / ROI log / stdout log next to it read alike, value equal to tools/timing/analysis.clean_roi (excludes subtracted, slowest process); refused: no log, no entry, unended ROI, log version 1, overflow, END without BEGIN" || bad "roi timer reader"
+import os, sys
+R, RL = sys.argv[1], sys.argv[2]
+sys.path.insert(0, os.path.join(R, "tools", "inputs")); sys.path.insert(0, os.path.join(R, "tools", "timing"))
+import hpcperf_inputs as hi, analysis
+def ana(d):
+    logs = [analysis.parse_roi_log(os.path.join(d, f)) for f in sorted(os.listdir(d)) if f.startswith("roi.")]
+    return analysis.clean_roi(logs)["wall_ns"] * 1e-9
+for p in (os.path.join(RL, "ok"), os.path.join(RL, "ok", "roi.1"), os.path.join(RL, "ok", "stdout.log")):
+    t = hi.read_roi_timer(p)
+    assert abs(t["seconds"] - 0.00125) < 1e-15 and abs(t["seconds"] - ana(os.path.join(RL, "ok"))) < 1e-15, (p, t["seconds"])
+t = hi.read_roi_timer(os.path.join(RL, "two"))
+assert t["roi"]["processes"] == 2 and abs(t["seconds"] - 0.003) < 1e-15 and abs(t["seconds"] - ana(os.path.join(RL, "two"))) < 1e-15, t
+for d, msg in (("none", "ROI_MISSING"), ("noentry", "ROI_MISSING"), ("unt", "ROI_UNTERMINATED"), ("v1", "version 1"),
+               ("ovf", "overflow"), ("unm", "END without BEGIN")):
+    try:
+        hi.read_roi_timer(os.path.join(RL, d, "stdout.log") if d == "none" else os.path.join(RL, d)); raise SystemExit(f"{d}: accepted")
+    except hi.InputError as ex:
+        assert msg in str(ex), (d, str(ex))
+PY2
+t="$(python3 "$TOOL" parse-timing "$VR/level1/vb" "$RL/ok/stdout.log" 2>&1 | noise)"; rc=$?
+python3 "$TOOL" parse-timing "$VR/level1/vb" "$RL/unt/roi.3" >/dev/null 2>"$TMP/e"; rc2=$?
+python3 - "$t" <<'PY2' && [ $rc = 0 ] && [ $rc2 = 1 ] && grep -q ROI_UNTERMINATED "$TMP/e" && ok "parse-timing: a roi timer reads the ROI logs next to the given log (main_compute_s 1.25 ms); an unended ROI -> exit 1" || bad "parse-timing roi: rc=$rc/$rc2 $t"
+import json, sys; d = json.loads(sys.argv[1]); assert abs(d["main_compute_s"] - 0.00125) < 1e-15 and d["kind"] == "roi", d
+PY2
+# 22f. timing.kind roi is the Level 1 ROI log of a binary entry and the main timer only; no stdout fields
+rbad=""
+vbad roiregex "a roi timer is the ROI log" <<<"s/kind: roi}/kind: roi, regex: 'x (?P<value>.*)', select: only}/" || rbad="$rbad regex"
+vbad roiunit  "a roi timer is in seconds" <<<'s/kind: roi}/kind: roi, unit: ms}/' || rbad="$rbad unit"
+vbad roisec   "a secondary timer is a stdout line" <<<"s/kind: roi}/kind: roi, secondary: [{name: s, scope: x, kind: roi}]}/" || rbad="$rbad secondary"
+vbad roil2    "kind roi is the Level 1 ROI log of a binary entry" <<<'s/^level: 1/level: 2/' || rbad="$rbad level2"
+vbad roikind  "kind must be total | per_iteration | per_step | none | app_timer | roi" <<<"s/kind: roi}/kind: roix, regex: 'x (?P<value>.*)', unit: s, select: only}/" || rbad="$rbad kind"
+[ -z "$rbad" ] && ok "timing.kind roi: refused with a regex / select, another unit, as a secondary timer, outside Level 1; the kind list names roi" || bad "timing.kind roi schema:$rbad"
+# 22g. identity --version: version, executable and implementation next to an unchanged workload identity; refusals
+python3 "$TOOL" identity "$VR/level1/vb" a --version k1 > "$TMP/idk1.json" 2>/dev/null; r1=$?
+python3 "$TOOL" identity "$VR/level1/vb" a > "$TMP/id0.json" 2>/dev/null; r0=$?
+python3 "$TOOL" identity "$VR/level1/vb" a --version k7 >/dev/null 2>"$TMP/e"; r7=$?
+python3 "$TOOL" identity "$FR/level1/fake" a --version k1 >/dev/null 2>"$TMP/e2"; ru=$?
+python3 - "$TMP/idk1.json" "$TMP/id0.json" "$R" <<'PY2' && [ $r1 = 0 ] && [ $r0 = 0 ] && [ $r7 = 2 ] && [ $ru = 2 ] && grep -q 'has no versions block' "$TMP/e2" \
+    && ok "identity --version: names the version, its executable and implementation sha256 next to the SAME workload identity; unknown version / a version of an unversioned benchmark -> exit 2" || bad "identity --version: $r1/$r0/$r7/$ru"
+import hashlib, json, sys, os
+k1, v0 = json.load(open(sys.argv[1])), json.load(open(sys.argv[2]))
+assert k1["version"] == "k1" and k1["executable"] == "build/vb/cuda/vb_k1_cuda" and k1["complete"], k1
+assert k1["version_impl"]["path"].endswith("level1/vb/cuda/impl/k1.cu"), k1["version_impl"]
+assert "version" not in v0 and "executable" not in v0 and k1["workload"] == v0["workload"], "version leaked into the workload identity"
+PY2
+# 22h. check: no version selection -> refused for a benchmark with versions (exit 2), even as a dry run
+cat >> "$VR/level1/vb/inputs.yaml" <<'EOF'
+check: {kind: post_run, pass_regex: '^PASS$', basis: test, covers: all}
+EOF
+python3 "$TOOL" validate "$VR/level1/vb" >/dev/null 2>&1; rv=$?
+python3 "$TOOL" check "$VR/level1/vb" a --out "$TMP/vchk" --dry-run >/dev/null 2>"$TMP/e"; rc=$?
+[ $rv = 0 ] && [ $rc = 2 ] && grep -q 'has versions (k1, k2): `check` runs no version-specific executable' "$TMP/e" && [ ! -e "$TMP/vchk" ] \
+    && ok "check: refused (exit 2) for a benchmark with versions -- its check block still validates; nothing run" || bad "check versioned: validate=$rv rc=$rc $(cat "$TMP/e")"
+
 echo; echo "inputs tests: $pass passed, $failn failed, $skip skipped"
 [ $failn -eq 0 ]

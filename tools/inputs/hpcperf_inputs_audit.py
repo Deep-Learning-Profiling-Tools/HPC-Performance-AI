@@ -70,6 +70,10 @@ def load_measurement(mdir, level, bench, iid, bench_dir=None):
             "compute_ge_1s": s.get("compute_ge_1s"), "stable": s.get("stable"), "dir": os.path.dirname(f)}
 
 
+# timing statuses that are a usable timer: the benchmark's own stdout timer, or its ROI log (timing.kind roi, Level 1)
+TIMED = ("NATIVE", "ROI")
+
+
 def audit(root, mdir=None, blockers=None, cdir=None):
     rows = []
     for f in sorted(glob.glob(os.path.join(root, "level*", "*", "inputs.yaml"))):
@@ -81,7 +85,8 @@ def audit(root, mdir=None, blockers=None, cdir=None):
         kinds = [i["source"]["kind"] for i in ins]
         forms = sorted({i.get("input_form", "runtime") for i in ins})
         timing_status = (d["timing"].get("status", "NEEDS_TIMING_SUPPORT") if d["timing"].get("kind") == "none"
-                         else "APP_TIMER" if d["timing"].get("kind") == "app_timer" else "NATIVE")
+                         else "APP_TIMER" if d["timing"].get("kind") == "app_timer"
+                         else "ROI" if d["timing"].get("kind") == "roi" else "NATIVE")      # roi: the Level 1 ROI log is the timer
         req = [q for q in (d.get("baseline") or {}).get("quantities") or [] if q.get("role", "required") == "required"]
         rec = [q["name"] for q in req if (q.get("compare") or {}).get("rule") == "record"]
         checker = "none" if not (d.get("baseline") or {}).get("quantities") else ("record-only" if req and len(rec) == len(req) else ("rules" if req else "diagnostic-only"))
@@ -142,7 +147,7 @@ def audit(root, mdir=None, blockers=None, cdir=None):
             "n_size_variants": sum(1 for i in ins if i.get("variant") == "size"),
             "n_upstream": sum(1 for k in kinds if k in UPSTREAM), "n_derived": kinds.count("derived"), "n_custom": kinds.count("custom"),
             "input_forms": forms, "selector": d.get("selector"), "timing_status": timing_status,
-            "timing_reason": (d["timing"].get("reason") or (d["timing"].get("app_timer") or {}).get("source")) if timing_status != "NATIVE" else None,
+            "timing_reason": (d["timing"].get("reason") or (d["timing"].get("app_timer") or {}).get("source")) if timing_status not in TIMED else None,
             "n_measured": len(completed), "n_native_measured": len(native_measured),
             "n_failed_measurements": len([k for k, m in meas.items() if not m["run_completed"] and not m.get("invalidated")]),
             "invalidated_inputs": sorted(k for k, m in meas.items() if m.get("invalidated")),
@@ -169,7 +174,7 @@ def totals(rows):
                               "mean_inputs": round(statistics.mean(n), 2) if n else 0, "median_inputs": statistics.median(n) if n else 0,
                               "status": {s: sum(1 for r in rs if r["status"] == s) for s in ("MULTI_INPUT", "SINGLE_INPUT", "BLOCKED", "UNSET")},
                               "measured_inputs": sum(r["n_measured"] for r in rs), "native_timed_inputs": sum(r["n_native_measured"] for r in rs),
-                              "needs_timing_support_benchmarks": sum(1 for r in rs if r["timing_status"] != "NATIVE")}
+                              "needs_timing_support_benchmarks": sum(1 for r in rs if r["timing_status"] not in TIMED)}
     n = [r["n_inputs"] for r in rows]
     up = sum(r["n_upstream"] for r in rows); de = sum(r["n_derived"] for r in rows); cu = sum(r["n_custom"] for r in rows)
     cr = {}
@@ -184,7 +189,7 @@ def totals(rows):
                   "measured_inputs": sum(r["n_measured"] for r in rows), "invalidated_measurements": sum(len(r.get("invalidated_inputs") or []) for r in rows), "not_measured_runnable_inputs": sum(len(r["unmeasured_inputs"]) for r in rows),
                   "unmaterialized_inputs": sum(len(r["unmaterialized_inputs"]) for r in rows),
                   "native_timed_inputs": sum(r["n_native_measured"] for r in rows),
-                  "needs_timing_support_benchmarks": sum(1 for r in rows if r["timing_status"] != "NATIVE"),
+                  "needs_timing_support_benchmarks": sum(1 for r in rows if r["timing_status"] not in TIMED),
                   "comparison_rules_of_measured_inputs": cr,
                   "benchmarks_not_measured": [r["benchmark"] for r in rows if r["n_measured"] == 0]}
     return out
@@ -228,7 +233,7 @@ def markdown(rows, tot, mdir):
             L.append(f"- {r['benchmark']} `{dc['id']}` ({dc['kind']}): {dc['derivation']}")
     L += ["", "## Timing blockers (NEEDS_TIMING_SUPPORT)", ""]
     for r in rows:
-        if r["timing_status"] != "NATIVE":
+        if r["timing_status"] not in TIMED:
             L.append(f"- {r['benchmark']} (L{r['level']}): {r['timing_reason']}")
     L += ["", "## Runnable inputs without a completed measurement", ""]
     for r in rows:

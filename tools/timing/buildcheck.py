@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
 """Is a Level 1 executable built from the current sources? -- and the build provenance of a record.
 
-    buildcheck.py stale [--repo DIR] [--backend CUDA] <benchmark> <executable>
-        one line on stdout: "fresh: ...", "stale: ..." or "missing: ..."
-        exit 0 fresh, 1 stale (never measure it), 3 the executable does not exist
+    buildcheck.py stale [--repo DIR] [--backend CUDA] [--version V] <benchmark> <executable>
+        one line on stdout: "fresh: ...", "stale: ...", "missing: ..." or "mismatch: ..."
+        exit 0 fresh, 1 stale (never measure it), 3 the executable does not exist, 4 mismatch: the executable
+        is not the named version's (a benchmark with versions: inputs.yaml `versions:`, one executable per
+        version -- the entry path's {version} placeholder), or a version is named for a benchmark without
+        versions / not named for one with versions (never measure it either)
     buildcheck.py provenance [--repo DIR] --level N <app>
         build_flags_sha256=<sha256 of level1/hpcperf_level1_flags.cmake, Level 1; "-" otherwise>
         git_dirty_hash=<sha256 of the uncommitted changes of the app's paths, "clean" when none, "-" without git>
@@ -21,6 +24,10 @@ headers: an input only of the class build that uses one) and the top-level Pytho
 shared files every Level 1 build includes: tools/timing/roi/hpcperf_roi.h, tools/golden/hpcperf_golden.h and
 level1/hpcperf_level1_flags.cmake. A file whose modification time is later than the executable's makes the
 executable stale.
+
+A benchmark with versions has one executable per version; each is checked on its own (`--version`), against the
+same build inputs -- every file under level1/<b>/ as above, the other versions' implementation files included (a
+change of any of them makes every version's executable stale: conservative, never a stale one measured).
 
 A materialized NPB class build (build/<b>/cuda-class<X>/<b>_cuda, tools/inputs/npb_materialize_class.sh) is
 built from a COPY of the sources (build/<b>/cuda-class<X>/src) with cuda/npbparams.hpp replaced by
@@ -154,13 +161,40 @@ def copy_problems(repo, bench, klass, cdir, exe_mtime):
     return probs, f"manifest {MANIFEST} matches" if not probs else None
 
 
-def stale_check(repo, bench, exe, backend="CUDA"):
-    """{"verdict": fresh|stale|missing, "newer": [...], "copy": [...], "checked": n, "note": str|None}"""
+def version_problem(repo, bench, exe, version):
+    """Why `exe` is not the executable of `version` of level1/<bench> (None when it is, or when neither the benchmark
+    has versions nor a version is named). The executable's file name must be the entry path's {version} placeholder
+    resolved for that version (cases.level1_versions)."""
+    sys.path.insert(0, str(HERE))
+    import cases
+    try:
+        vers = cases.level1_versions(bench, str(repo))
+    except cases.CaseError as exc:
+        return f"the versions of level1/{bench} cannot be read: {exc}"
+    if not vers:
+        return None if version is None else f"level1/{bench} has no versions block; --version {version} names nothing"
+    if version is None:
+        return f"level1/{bench} has versions ({', '.join(vers)}): name the version whose executable this is (--version)"
+    if version not in vers:
+        return f"unknown version {version!r} of {bench} (versions: {', '.join(vers)})"
+    if Path(exe).name != Path(vers[version]).name:
+        return f"{Path(exe).name} is not the executable of version {version} ({Path(vers[version]).name})"
+    return None
+
+
+def stale_check(repo, bench, exe, backend="CUDA", version=None):
+    """{"verdict": fresh|stale|missing|mismatch, "newer": [...], "copy": [...], "checked": n, "note": str|None,
+    "version": V|None, "mismatch": str|None}"""
     repo = Path(repo).resolve()
     exe = Path(exe)
-    res = {"verdict": "fresh", "newer": [], "copy": [], "checked": 0, "note": None, "class": None}
+    res = {"verdict": "fresh", "newer": [], "copy": [], "checked": 0, "note": None, "class": None, "version": version,
+           "mismatch": None}
     if not (repo / "level1" / bench).is_dir():
         res.update(verdict="stale", copy=[f"level1/{bench} does not exist"])
+        return res
+    res["mismatch"] = version_problem(repo, bench, exe, version)
+    if res["mismatch"]:
+        res["verdict"] = "mismatch"
         return res
     if not exe.is_file():
         res["verdict"] = "missing"
@@ -185,8 +219,11 @@ def stale_check(repo, bench, exe, backend="CUDA"):
 
 
 def describe(res, exe):
+    if res["verdict"] == "mismatch":
+        return f"mismatch: {res['mismatch']}"
+    ver = f" (version {res['version']})" if res.get("version") else ""
     if res["verdict"] == "missing":
-        return f"missing: {exe} does not exist"
+        return f"missing: {exe} does not exist{ver}"
     if res["verdict"] == "stale":
         parts = []
         if res["newer"]:
@@ -195,9 +232,9 @@ def describe(res, exe):
                          + (" ..." if n > 5 else ""))
         if res["copy"]:
             parts.append(f"class {res['class']} copy: {'; '.join(res['copy'][:5])}" if res["class"] else "; ".join(res["copy"][:5]))
-        return "stale: " + "; ".join(parts) + " -- rebuild first"
+        return "stale: " + "; ".join(parts) + f" -- rebuild first{ver}"
     extra = f"; class {res['class']} copy identical to level1 sources ({res['note']})" if res["class"] else ""
-    return f"fresh: none of {res['checked']} build inputs is newer than the executable{extra}"
+    return f"fresh: none of {res['checked']} build inputs is newer than the executable{extra}{ver}"
 
 
 # ----------------------------------------------------------------- provenance
@@ -243,6 +280,7 @@ def main(argv=None):
     s.add_argument("--repo", default=str(REPO))
     s.add_argument("--backend", default="CUDA")
     s.add_argument("--json", action="store_true")
+    s.add_argument("--version", help="a benchmark with versions: the version whose executable this is (required there)")
     s.add_argument("benchmark")
     s.add_argument("executable")
     p = sub.add_parser("provenance")
@@ -251,9 +289,9 @@ def main(argv=None):
     p.add_argument("app")
     a = ap.parse_args(argv)
     if a.cmd == "stale":
-        res = stale_check(a.repo, a.benchmark, a.executable, a.backend)
+        res = stale_check(a.repo, a.benchmark, a.executable, a.backend, a.version)
         print(json.dumps(res) if a.json else describe(res, a.executable))
-        return {"fresh": 0, "stale": 1, "missing": 3}[res["verdict"]]
+        return {"fresh": 0, "stale": 1, "missing": 3, "mismatch": 4}[res["verdict"]]
     for k, v in provenance(a.repo, a.level, a.app).items():
         print(f"{k}={v}")
     return 0

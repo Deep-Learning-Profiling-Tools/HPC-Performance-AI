@@ -315,6 +315,26 @@ tools/timing/measure_level2.sh --registry --no-profile --clean-runs 3 kripke/z64
 * **The registry defines the inputs.** `cases/level1_registry.tsv`, `cases/level2_registry.tsv` and
   `cases/level3_registry.tsv` are generated from it by `gen_registry_cases.py` (one case per input, case = input
   id) and never edited; `cases.py check` (and the tests) fail when they drift from `inputs.yaml`.
+* **Versions (Level 1, 2026-11-24).** A benchmark whose `inputs.yaml` has a `versions:` block (several
+  implementations of the same task, one executable per version, `entry.path` with the literal `{version}`;
+  `tools/inputs/README.md`, "Versions") gets one case per input AND version: case `<input_id>@<version>`, the
+  version's executable, `input_id` unchanged, the version in its own column of `level1_registry.tsv` and as the 21st
+  field of a resolved case row. Selecting `<app>/<input_id>` runs every version of the input, `<app>/<input_id>@<v>`
+  one. The engine passes the version to `buildcheck.py stale --version` (the executable must be that version's; a
+  missing, unknown or foreign one is refused as `stale_binary`, never run), to `hpcperf_inputs.py identity
+  --version` (the stored `workload_identity.json` names the version, its executable and implementation sha256 next to
+  the version-free workload) and to `run_meta.txt` (`version=`). Records carry `version` (top level and in the
+  `registry` block), the CSVs a `version` column (`summary_level1.csv`, `registry_current.csv`, appended last). The
+  run verifier requires the record's case to be `<input_id>@<version>` with the version its identity names and checks
+  that version's executable. `registry_view.py` lists every input once per version and joins only the records of its
+  case: two versions of one input are never pooled (the version is part of the measurement configuration, so even an
+  explicit measurement group linking them is rejected), never one current result and never each other's "vs previous";
+  the page shows one row per input and version (`<input_id>@<version>`, with `registry_input_id` and `version`). The
+  case-table mode does the same from ctest: `gen_cases.py` names the case of each test after the executable it runs
+  (`default@<version>`, or the test name without the version token), refuses a test that runs no version's executable
+  and a version no test runs; `cases.py` refuses a versioned benchmark's case without a version, a version of an
+  unversioned one, an unknown version, another version's executable and a version without a case, and expands each
+  `level1_extra.tsv` input to one case per version.
 * **Level 3** cases (since 2026-10-02) run the application's `run.sh` with the registry selector set to the
   input id and `HPCPERF_GPUS` = the input's `runtime_config.gpus` (one MPI rank per GPU; all 57 registered
   inputs declare 1 GPU / 1 rank), plus the build-variant variable when the input's `params.variant` names one
@@ -583,7 +603,10 @@ everything that would let it describe other code, another binary or a shared GPU
   `build/all` and `build/gcc13`, are from 2026-09 and predate the Level 1 rule); `--registry` names each
   input's executable and refuses `--build-root`. `--backend HIP` is refused: every Level 1 case names a
   `*_cuda` binary (filtering the rows by the hip column used to run the CUDA binary under a HIP record).
-* **Stale binaries** (`stale_binary`, never run; `tools/timing/buildcheck.py`). A case's executable must be
+* **Stale binaries** (`stale_binary`, never run; `tools/timing/buildcheck.py`). For a benchmark with versions each
+  version's executable is checked on its own (`--version`; build inputs as below, every version's implementation file
+  included, so a change of any of them makes every version stale) and must be that version's (`mismatch`, exit 4, also
+  refused as `stale_binary`). A case's executable must be
   newer than every build input: all files under `level1/<b>/` except what a build never reads (the other
   backend's tree, `reference/`, tests, `__pycache__`, hidden files, `*.md`, `LICENSE*`, `inputs.yaml`,
   `inputs/` and the top-level Python harness -- `verify.py`, `*_check.py`, `test_*.py`; `data/` and its
@@ -651,7 +674,11 @@ every cited source line existing, the dry run, the record, CSV and page, QMCPACK
 profile default and its override), the Level 2 CPU-binding policy (the table, its checks, the front-end defaults and the record),
 and the Level 1 refusals of group 27 (stale binaries incl. an NPB class copy and its manifest, the device lock and
 foreign-process check through an nvidia-smi shim and a fake binary, unended ROIs, provenance hashes, the comparison key,
-the front-end refusals and dry-run verdicts, the Level 1 source checks with negative fixtures) -- 103 checks (one needs `node`).
+the front-end refusals and dry-run verdicts, the Level 1 source checks with negative fixtures), and versions in group 28
+(generated cases per input x version and their refusals, the case-table mode and gen_cases naming, buildcheck per version,
+the engine end to end with a fake versioned benchmark, records / verifier / registry view / page never pooling versions,
+`cases.py check` on a versioned fixture, `cases.py` script errors raised through `gen_registry_cases`) -- 111 checks (one
+needs `node`).
 
 ## Scope and what is UNVERIFIED
 

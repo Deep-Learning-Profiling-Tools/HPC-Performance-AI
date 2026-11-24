@@ -72,10 +72,15 @@ L3_COMMON_INPUTS = {"HPCPERF_SCALE_MODE"}
 
 ROW_FIELDS = ("level", "app", "case", "backend", "gpus", "cwd", "timeout_s", "env", "argv",
               "fom_name", "fom_unit", "fom_better", "fom_source", "fom_regex",
-              "roi_excludes", "verify_vs_roi", "notes", "input_id", "nvtx_roi", "profile")
+              "roi_excludes", "verify_vs_roi", "notes", "input_id", "nvtx_roi", "profile", "version")
 # input_id: the registry input a --registry case measures ("" for the hand-written cases); the
 # engine stores that input's workload identity next to the raw runs and refuses the case when the
 # identity cannot be established. nvtx_roi / profile: Level 3 (see level3_rows).
+# version: Level 1 benchmarks with a `versions:` block in inputs.yaml (several implementations of the same task, one
+# executable per version): the version a case measures ("" otherwise). Such a case is named <case>@<version>
+# (registry: <input_id>@<version>); two versions are two cases, never one measurement.
+CASE_OK = re.compile(r"^[A-Za-z0-9._-]+(@[a-z0-9_]+)?$")     # Level 1 case names: NAME_OK plus an optional @<version>
+VERSIONS_KEY = re.compile(r"^versions\s*:", re.M)
 
 
 class CaseError(Exception):
@@ -168,7 +173,47 @@ def binding_meta(app, policy):
     return ["bind_policy=explicit", f"bind_launcher={r['launcher']}", f"bind_host_threads={r['host_threads'] or '-'}",
             f"bind_cpus_per_rank={r['cpus_per_rank'] or '-'}", f"bind_omp_pin={r['omp_pin']}",
             "bind_env=" + ";".join(binding_env(app))]
-L1_REG_COLS = ("app", "case", "input_id", "materialized", "exe", "args", "cwd", "env", "timeout_s")
+L1_REG_COLS = ("app", "case", "input_id", "materialized", "exe", "args", "cwd", "env", "timeout_s", "version")
+
+
+def _inputs_module():
+    """tools/inputs/hpcperf_inputs.py (needs PyYAML) -- read only for benchmarks that declare versions."""
+    sys.path.insert(0, os.path.join(HERE, "..", "inputs"))      # this checkout's tool, whatever repository is read
+    try:
+        import hpcperf_inputs
+    except (ImportError, SystemExit) as exc:
+        raise CaseError(f"reading a versions block needs tools/inputs/hpcperf_inputs.py and PyYAML ({exc}); source hpcperf_env.sh")
+    return hpcperf_inputs
+
+
+_versions_cache = {}
+
+
+def level1_versions(app, repo=None):
+    """{version id: repository-relative executable} of a Level 1 benchmark whose inputs.yaml has a `versions:` block
+    (the entry path's {version} placeholder resolved per version, in registry order); {} for a benchmark without one
+    (no YAML parser needed then). An invalid registry is a CaseError."""
+    repo = repo or REPO
+    f = os.path.join(repo, "level1", app, "inputs.yaml")
+    key = (os.path.abspath(f), os.path.getmtime(f) if os.path.isfile(f) else None)
+    if key in _versions_cache:
+        return _versions_cache[key]
+    out = {}
+    if os.path.isfile(f):
+        with open(f) as fh:
+            text = fh.read()
+        if VERSIONS_KEY.search(text):
+            hi = _inputs_module()
+            try:
+                doc = hi.load(hi.Path(os.path.dirname(f)))
+            except hi.InputError as exc:
+                raise CaseError(str(exc))
+            errs = hi.validate(doc)
+            if errs:
+                raise CaseError(f"level1/{app}/inputs.yaml is invalid: {errs[0]}")
+            out = {v: hi.entry_path(doc, None, v) for v in hi.version_ids(doc)}
+    _versions_cache[key] = out
+    return out
 L2_REG_COLS = ("app", "case", "input_id", "materialized", "selector", "registry_knobs", "gpus", "timeout_s")
 
 
@@ -292,6 +337,11 @@ def level1_backend(backend):
 
 
 def level1_rows(build_root, backend):
+    """Level 1 cases of the case tables (level1.tsv from ctest, level1_extra.tsv). A benchmark with versions has one
+    case per version: level1.tsv names them <case>@<version> (gen_cases.py, from the executable each ctest test runs),
+    each running that version's executable; an extra input becomes one case per version, <extra case>@<version>, on
+    the version's default command. A case that names no version of a versioned benchmark, a version of an unversioned
+    one, an unknown version, another version's executable, or a version without a case is refused."""
     level1_backend(backend)
     apps = {r["app"]: r for r in read_table("level1_apps.tsv", L1_APP_COLS)}
     base = read_table("level1.tsv", L1_CASE_COLS)
@@ -309,25 +359,47 @@ def level1_rows(build_root, backend):
         app = apps.get(r["app"])
         if app is None:
             raise CaseError(f"{r['_where']}: {r['app']} has no row in cases/level1_apps.tsv")
-        defaults.setdefault(r["app"], r)
-        rows.append((r, app, r["args"], [], r["timeout_s"], ""))
+        vers = level1_versions(r["app"])
+        _name, at, ver = r["case"].partition("@")
+        if vers and not at:
+            raise CaseError(f"{r['_where']}: level1/{r['app']} has versions ({', '.join(vers)}): its case must name one "
+                            f"(<case>@<version>) -- regenerate cases/level1.tsv (gen_cases.py)")
+        if at and not vers:
+            raise CaseError(f"{r['_where']}: case {r['case']!r} names a version, but level1/{r['app']} has no versions block")
+        if at and ver not in vers:
+            raise CaseError(f"{r['_where']}: unknown version {ver!r} of {r['app']} (versions: {', '.join(vers)})")
+        if at and os.path.basename(r["exe"]) != os.path.basename(vers[ver]):
+            raise CaseError(f"{r['_where']}: case {r['case']} runs {os.path.basename(r['exe'])}, not the executable of version "
+                            f"{ver} ({os.path.basename(vers[ver])})")
+        defaults.setdefault((r["app"], ver), r)
+        rows.append((r, app, r["args"], [], r["timeout_s"], "", ver))
+    for app_name in sorted({r["app"] for r in base}):
+        missing = [v for v in level1_versions(app_name) if (app_name, v) not in defaults]
+        if missing:
+            raise CaseError(f"cases/level1.tsv: version(s) {', '.join(missing)} of {app_name} have no case (they would not be "
+                            f"measured) -- regenerate cases/level1.tsv (gen_cases.py)")
     for r in extra:
         app = apps.get(r["app"])
-        if app is None or r["app"] not in defaults:
+        vers = level1_versions(r["app"]) if app is not None else {}
+        if app is None or not any(k[0] == r["app"] for k in defaults):
             raise CaseError(f"{r['_where']}: {r['app']} is not a Level 1 benchmark with a default case")
+        if "@" in r["case"]:
+            raise CaseError(f"{r['_where']}: an extra case names no version ({r['case']!r}); a benchmark with versions gets "
+                            f"one case per version, <case>@<version>")
         env = parse_env(r["env"], r["_where"])
         bad = [k for k, _ in env if k not in set(x for x in app["extra_env"].split(",") if x)]
         if bad:
             raise CaseError(f"{r['_where']}: {bad} not in the benchmark's extra_env (Level 1 binaries read none by default)")
-        d = defaults[r["app"]]
-        rows.append((dict(d, case=r["case"], _where=r["_where"]), app, r["args"], env,
-                     r["timeout_s"] or d["timeout_s"], r["notes"]))
+        for ver in (list(vers) or [""]):
+            d = defaults[(r["app"], ver)]
+            rows.append((dict(d, case=r["case"] + (f"@{ver}" if ver else ""), _where=r["_where"]), app, r["args"], env,
+                         r["timeout_s"] or d["timeout_s"], r["notes"], ver))
 
     out, seen = [], set()
-    for r, app, args, env, timeout, notes in rows:
+    for r, app, args, env, timeout, notes, ver in rows:
         key = (r["app"], r["case"])
-        if not NAME_OK.match(r["case"]):
-            raise CaseError(f"{r['_where']}: case name {r['case']!r} must match [A-Za-z0-9._-]+")
+        if not CASE_OK.match(r["case"]):
+            raise CaseError(f"{r['_where']}: case name {r['case']!r} must match [A-Za-z0-9._-]+ (+ @<version>)")
         if key in seen:
             raise CaseError(f"{r['_where']}: duplicate case {r['app']}/{r['case']}")
         seen.add(key)
@@ -341,6 +413,7 @@ def level1_rows(build_root, backend):
             "fom_name": "", "fom_unit": "", "fom_better": "", "fom_source": "", "fom_regex": "",
             "roi_excludes": app["roi_excludes"], "verify_vs_roi": app["verify_vs_roi"],
             "notes": "; ".join(x for x in (app["notes"], notes) if x), "input_id": "", "nvtx_roi": "", "profile": "yes",
+            "version": ver,
         })
     return out, apps
 
@@ -348,7 +421,9 @@ def level1_rows(build_root, backend):
 def level1_registry_rows(backend):
     """Level 1 cases of the registered inputs: the registry's own executable (a materialized
     compile-time input's binary, e.g. another NPB class, is never replaced by the default one),
-    arguments and env; repository-relative paths resolved here, recorded relative in the identity."""
+    arguments and env; repository-relative paths resolved here, recorded relative in the identity.
+    A benchmark with versions has one case per input and version, <input_id>@<version>, running that
+    version's executable (the registry's {version} placeholder, resolved by gen_registry_cases.py)."""
     level1_backend(backend)
     apps = {r["app"]: r for r in read_table("level1_apps.tsv", L1_APP_COLS)}
     out, seen = [], set()
@@ -356,8 +431,10 @@ def level1_registry_rows(backend):
         app = apps.get(r["app"])
         if app is None:
             raise CaseError(f"{r['_where']}: {r['app']} has no row in cases/level1_apps.tsv")
-        if r["case"] != r["input_id"] or not NAME_OK.match(r["case"]):
-            raise CaseError(f"{r['_where']}: case must equal the input id and match [A-Za-z0-9._-]+")
+        want = f"{r['input_id']}@{r['version']}" if r["version"] else r["input_id"]
+        if r["case"] != want or not NAME_OK.match(r["input_id"]) or not CASE_OK.match(r["case"]):
+            raise CaseError(f"{r['_where']}: case must equal the input id (<input_id>@<version> with a version) and match "
+                            f"[A-Za-z0-9._-]+")
         if (r["app"], r["case"]) in seen:
             raise CaseError(f"{r['_where']}: duplicate registry case {r['app']}/{r['case']}")
         seen.add((r["app"], r["case"]))
@@ -373,7 +450,7 @@ def level1_registry_rows(backend):
             "fom_name": "", "fom_unit": "", "fom_better": "", "fom_source": "", "fom_regex": "",
             "roi_excludes": app["roi_excludes"], "verify_vs_roi": app["verify_vs_roi"],
             "notes": "; ".join(x for x in (app["notes"], "registry input" + ("" if r["materialized"] == "1" else ", NOT materialized")) if x),
-            "input_id": r["input_id"], "nvtx_roi": "", "profile": "yes",
+            "input_id": r["input_id"], "nvtx_roi": "", "profile": "yes", "version": r["version"],
         })
     return out, apps
 
@@ -822,12 +899,15 @@ def level3_registry_rows(backend):
 # ----------------------------------------------------------------- selection
 
 def select(rows, specs):
+    """`all`, `<app>`, `<app>/<case>`; for a benchmark with versions `<app>/<case>` without the @<version> selects
+    every version of that case (`<app>/<case>@<version>` one)."""
     if not specs or specs == ["all"]:
         return rows
     out, hit = [], set()
     for r in rows:
         for s in specs:
-            if s == r["app"] or s == f"{r['app']}/{r['case']}":
+            if s == r["app"] or s == f"{r['app']}/{r['case']}" or \
+                    (r.get("version") and s == f"{r['app']}/{r['case'].rsplit('@', 1)[0]}"):
                 out.append(r)
                 hit.add(s)
                 break
@@ -870,7 +950,7 @@ def render(rows):
     for r in rows:
         cells = []
         for k in ROW_FIELDS:
-            v = str(r[k])
+            v = str(r.get(k, "") if k == "version" else r[k])      # version: Level 1 only
             if "\t" in v or "\n" in v:
                 raise CaseError(f"{r['app']}/{r['case']}: field {k} contains a tab or newline")
             cells.append(v if v != "" else "-")
@@ -927,7 +1007,9 @@ def check_all(build_root=None):
     r1, _ = level1_registry_rows("CUDA")
     r2, _ = level2_registry_rows("CUDA")
     r3, _ = level3_registry_rows("CUDA")
-    msgs.append(f"registry: {len(r1)} Level 1, {len(r2)} Level 2 and {len(r3)} Level 3 registered inputs (cases/level<N>_registry.tsv)")
+    nv = sum(1 for r in r1 if r["version"])
+    msgs.append(f"registry: {len(r1)} Level 1 ({nv} of them input x version), {len(r2)} Level 2 and {len(r3)} Level 3 "
+                f"registered inputs (cases/level<N>_registry.tsv)")
     try:
         import gen_registry_cases
     except ImportError as exc:
@@ -964,6 +1046,9 @@ def check_all(build_root=None):
 
 
 def main(argv):
+    # run as a script this module is __main__; gen_registry_cases / buildcheck import it as `cases` -- one module
+    # object, so a CaseError raised through them is the one caught below (not a traceback)
+    sys.modules.setdefault("cases", sys.modules[__name__])
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
     r = sub.add_parser("resolve")

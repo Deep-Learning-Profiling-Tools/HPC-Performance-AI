@@ -5,7 +5,9 @@
 #   tools/timing/measure_level1.sh --registry --dry-run all             # the plan, with each executable's build check
 #   tools/timing/measure_level1.sh --build-root <tree> daxpy all_pairs_distance/n20000   # the case tables
 #
-# Selection: all | <benchmark> | <benchmark>/<case>. Cases: tools/timing/cases/level1*.tsv (case-table mode,
+# Selection: all | <benchmark> | <benchmark>/<case>; a benchmark with versions (inputs.yaml `versions:`) has one case per
+# version, <case>@<version> (registry: <input_id>@<version>): <benchmark>/<case> selects every version of the case,
+# <benchmark>/<case>@<version> one -- each runs its own executable, versions are never pooled. Cases: tools/timing/cases/level1*.tsv (case-table mode,
 # needs --build-root: an aggregate Level 1 build tree `cmake -S level1 -B <tree>` built from the current
 # sources -- there is no default) or, with --registry, cases/level1_registry.tsv (the registry names each
 # input's executable; --build-root is refused there).
