@@ -59,7 +59,6 @@ bool ChannelShuffleNCHW (T *X, int N, int C, int G, int numel, T *Y,
   const int S = (HxW + NUM_THREADS - 1) / NUM_THREADS;
 
   auto start = std::chrono::steady_clock::now();
-  HPCPERF_ROI_BEGIN_SYNC();  // tools/timing ROI: this timed GPU region
 
   if (N <= GridDimMaxY) {
     const dim3 dim_grid(S, N, C);
@@ -74,7 +73,6 @@ bool ChannelShuffleNCHW (T *X, int N, int C, int G, int numel, T *Y,
   }
 
   cudaDeviceSynchronize();
-  HPCPERF_ROI_END_SYNC();
   auto end = std::chrono::steady_clock::now();
   time = std::chrono::duration_cast<std::chrono::nanoseconds>(end - start).count();
 
@@ -92,7 +90,6 @@ bool ChannelShuffleNHWC (T *X, int N, int C, int G, int numel, T *Y,
   const int outer_size = N * HxW;
 
   auto start = std::chrono::steady_clock::now();
-  HPCPERF_ROI_BEGIN_SYNC();  // tools/timing ROI: this timed GPU region
 
   if (C <= 32) {
     for (int i = 0; i < repeat; i++)
@@ -109,7 +106,6 @@ bool ChannelShuffleNHWC (T *X, int N, int C, int G, int numel, T *Y,
   }
 
   cudaDeviceSynchronize();
-  HPCPERF_ROI_END_SYNC();
   auto end = std::chrono::steady_clock::now();
   time = std::chrono::duration_cast<std::chrono::nanoseconds>(end - start).count();
 
@@ -142,6 +138,7 @@ int main(int argc, char* argv[])
   float *d_X, *d_Y;
   int error;
 
+  cudaFree(0);  // tools/timing: CUDA context (+ EAGER module load) before the ROI, input-independent
   // limited by the global device memory
   for (int N = 1; N <= 64; N = N * 4) {
     for (int C = 32; C <= 512; C = C * 4) {
@@ -151,17 +148,21 @@ int main(int argc, char* argv[])
       const int numel = N * C * W * H; // assume no integer overflow
       size_t data_size_bytes = numel * sizeof(float);
 
+      HPCPERF_ROI_BEGIN_SYNC();  // tools/timing ROI (Level 1 rule): per configuration, entry 1: allocation, the input (its generation excluded) uploaded, the NHWC shuffle (timed launches), its output copied back; entry 2 below: the NCHW shuffle + its output copied back
       auto errorX = cudaMalloc((void**)&d_X, data_size_bytes);
       auto errorY = cudaMalloc((void**)&d_Y, data_size_bytes);
       if (errorX != cudaSuccess || errorY != cudaSuccess) {
         if (errorX == cudaSuccess) cudaFree(d_X);
         if (errorY == cudaSuccess) cudaFree(d_Y);
         printf("Device memory allocation failed. Exit\n");
+        HPCPERF_ROI_END_SYNC();  // tools/timing ROI: closed on the allocation-failure exit
         goto end;
       }
 
+      HPCPERF_ROI_EXCLUDE_BEGIN();  // tools/timing ROI: generating this configuration's input (input provision)
       h_X = (float*) malloc(data_size_bytes);
       for (int i = 0; i < numel; i++) h_X[i] = (float) i / numel;
+      HPCPERF_ROI_EXCLUDE_END();
 
       h_Y = (float*) malloc(data_size_bytes);
       h_Y_ref = (float*) malloc(data_size_bytes);
@@ -170,6 +171,7 @@ int main(int argc, char* argv[])
 
       ChannelShuffleNHWC (d_X, N, C, G, numel, d_Y, time, repeat);
       cudaMemcpy(h_Y, d_Y, data_size_bytes, cudaMemcpyDeviceToHost);
+      HPCPERF_ROI_END_SYNC();  // tools/timing ROI: the NHWC result of this configuration is in host memory
       { // tools/golden: the checked output of this (N, C) configuration and layout
         char hpcperf_name[64];
         snprintf(hpcperf_name, sizeof(hpcperf_name), "Y.nhwc.N%d.C%d", N, C);
@@ -187,8 +189,10 @@ int main(int argc, char* argv[])
         printf("Average time of channel shuffle (NHWC): %f (ms)\n", (time * 1e-6f) / repeat);
       }
 
+      HPCPERF_ROI_BEGIN_SYNC();  // tools/timing ROI (Level 1 rule): entry 2 of this configuration: the NCHW shuffle + its output copied back
       ChannelShuffleNCHW (d_X, N, C, G, numel, d_Y, time, repeat);
       cudaMemcpy(h_Y, d_Y, data_size_bytes, cudaMemcpyDeviceToHost);
+      HPCPERF_ROI_END_SYNC();  // tools/timing ROI: the NCHW result of this configuration is in host memory
       { // tools/golden: the checked output of this (N, C) configuration and layout
         char hpcperf_name[64];
         snprintf(hpcperf_name, sizeof(hpcperf_name), "Y.nchw.N%d.C%d", N, C);

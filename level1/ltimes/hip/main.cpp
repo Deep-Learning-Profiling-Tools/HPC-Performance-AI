@@ -66,6 +66,8 @@ int main(int argc, char** argv)
   allocAndInitData(elldat, elllen);
   allocAndInitData(psidat, psilen);
 
+  GPU_CHECK(cudaFree(0));  // tools/timing: CUDA context (+ EAGER module load) before the ROI, input-independent
+  HPCPERF_ROI_BEGIN_SYNC();  // tools/timing ROI (Level 1 rule): from the generated input in host memory: allocation, upload, the timed repetitions, result copy-back
   Real_ptr d_phi, d_ell, d_psi;
   GPU_CHECK(cudaMalloc(&d_phi, philen * sizeof(Real_type)));
   GPU_CHECK(cudaMalloc(&d_ell, elllen * sizeof(Real_type)));
@@ -79,7 +81,6 @@ int main(int argc, char** argv)
     dim3 nblocks((size_t)RP_DIVIDE_CEILING_INT(num_m, (Index_type)m_block_sz),
                  (size_t)RP_DIVIDE_CEILING_INT(num_g, (Index_type)g_block_sz),
                  (size_t)RP_DIVIDE_CEILING_INT(num_z, (Index_type)z_block_sz));
-    HPCPERF_ROI_BEGIN();  // tools/timing ROI: the timed repetition loop
     for (Index_type irep = 0; irep < run_reps; ++irep) {
       ltimes<<<nblocks, nthreads_per_block>>>(d_phi, d_ell, d_psi,
                                               num_d, num_m, num_g, num_z);
@@ -87,8 +88,8 @@ int main(int argc, char** argv)
   }
   GPU_CHECK(cudaGetLastError());
   GPU_CHECK(cudaDeviceSynchronize());
-  HPCPERF_ROI_END();
   GPU_CHECK(cudaMemcpy(phidat, d_phi, philen * sizeof(Real_type), cudaMemcpyDeviceToHost));
+  HPCPERF_ROI_END_SYNC();  // tools/timing ROI: the checked result is in host memory
   hpcperf_golden_output("phi", phidat, philen, "f64");   // tools/golden: the checked output
   cudaFree(d_phi); cudaFree(d_ell); cudaFree(d_psi);
 

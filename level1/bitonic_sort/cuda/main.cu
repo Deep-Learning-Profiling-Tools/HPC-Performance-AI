@@ -88,12 +88,13 @@ void ParallelBitonicSort(int input[], int n) {
   int size = pow(2, n);
   size_t size_bytes = sizeof(int) * size;
 
+  cudaFree(0);  // tools/timing: CUDA context (+ EAGER module load) before the ROI, input-independent
+  HPCPERF_ROI_BEGIN_SYNC();  // tools/timing ROI (Level 1 rule): from the generated array in host memory: allocation, upload, all sort steps, the array copied back
   int *d_input;
   cudaMalloc((void**)&d_input, size_bytes);
   cudaMemcpy(d_input, input, size_bytes, cudaMemcpyHostToDevice);
   
   auto start = std::chrono::steady_clock::now();
-  HPCPERF_ROI_BEGIN_SYNC();  // tools/timing ROI: this timed GPU region
 
   // step from 0, 1, 2, ...., n-1
   for (int step = 0; step < n; step++) {
@@ -111,12 +112,12 @@ void ParallelBitonicSort(int input[], int n) {
   } // end step
 
   cudaDeviceSynchronize();
-  HPCPERF_ROI_END_SYNC();
   auto end = std::chrono::steady_clock::now();
   auto time = std::chrono::duration_cast<std::chrono::nanoseconds>(end - start).count();
   printf("Total kernel execution time: %f (ms)\n", time * 1e-6f);
 
   cudaMemcpy(input, d_input, size_bytes, cudaMemcpyDeviceToHost);
+  HPCPERF_ROI_END_SYNC();  // tools/timing ROI: the checked result (the sorted array) is in host memory
   cudaFree(d_input);
 }
 

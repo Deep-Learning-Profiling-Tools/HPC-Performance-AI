@@ -423,18 +423,11 @@ void RunTest(
 {
     if (!g_report) printf("%s ", long_name); fflush(stdout);
 
-    // Run single test to verify (and code cache)
-    (*f)(d_pixels, width, height, d_hist, !g_report);
-
-    int compare = hpcperf_skip_verify() ? 0
-                  : CompareDeviceResults(h_hist, d_hist, ACTIVE_CHANNELS * NUM_BINS, true, g_verbose);
-    // default: nothing was compared (the CPU reference is skipped) -> SKIP_VERIFY, never PASS
-    if (hpcperf_skip_verify()) printf("SKIP_VERIFY\n");
-    else if (!g_report) printf("\t%s\n", compare ? "FAIL" : "PASS");
-    fflush(stdout);
+    // tools/timing (Level 1 ROI rule): upstream's untimed verification launch (also its warm-up) is removed -- no in-process warm-up (the measurement's whole-process warm-up run replaces it);
+    // its CPU check now runs on the timed iterations' histogram, after the ROI (below)
 
     // tools/golden: poison d_hist (all-ones bytes in every bin; d_hist is shared by both variants of a genre)
-    // after the verification launch and its CPU check, before the timed iterations, outside the ROI and the
+    // before the timed iterations, outside the ROI and the
     // per-launch GPU timer. Every launch rewrites all ACTIVE_CHANNELS * NUM_BINS bins of d_hist (the accumulation
     // kernel stores each total; nothing accumulates across launches), so correct timed iterations overwrite the
     // poison; timed iterations that do not run leave it in the capture below instead of the identical histogram.
@@ -442,21 +435,29 @@ void RunTest(
     cudaDeviceSynchronize();
 
     double elapsed_ms = 0;
-    HPCPERF_ROI_BEGIN_SYNC();  // tools/timing ROI: the timed iterations, not the verify/warm-up run before them
+    HPCPERF_ROI_BEGIN_SYNC();  // tools/timing ROI: this variant -- the timed iterations, the histogram copied back
     for (int i = 0; i < timing_iterations; i++)
     {
         elapsed_ms += (*f)(d_pixels, width, height, d_hist, false);
     }
-    HPCPERF_ROI_END_SYNC();
 
     {  // tools/golden: the checked output of this variant -- the histogram of the last timed iteration (bit-identical
-        // to the verification launch's histogram that CompareDeviceResults compares), copied to the host after the ROI
+        // to the one the CPU check below compares), copied to the host as the last step of the ROI
         std::vector<unsigned int> hpcperf_hist(ACTIVE_CHANNELS * NUM_BINS);
         cudaMemcpy(hpcperf_hist.data(), d_hist, sizeof(unsigned int) * ACTIVE_CHANNELS * NUM_BINS, cudaMemcpyDeviceToHost);
+        HPCPERF_ROI_END_SYNC();  // tools/timing ROI: this variant's result is in host memory
         char hpcperf_name[64];
         snprintf(hpcperf_name, sizeof(hpcperf_name), "hist.%s.%.4s", hpcperf_genre(d_pixels), short_name);
         hpcperf_golden_output(hpcperf_name, hpcperf_hist.data(), hpcperf_hist.size(), "u32");
     }
+
+    // CPU check (HPCPERF_CPU_REFERENCE=1 only) of the timed iterations' histogram
+    int compare = hpcperf_skip_verify() ? 0
+                  : CompareDeviceResults(h_hist, d_hist, ACTIVE_CHANNELS * NUM_BINS, true, g_verbose);
+    // default: nothing was compared (the CPU reference is skipped) -> SKIP_VERIFY, never PASS
+    if (hpcperf_skip_verify()) printf("SKIP_VERIFY\n");
+    else if (!g_report) printf("\t%s\n", compare ? "FAIL" : "PASS");
+    fflush(stdout);
 
     double avg_us = (elapsed_ms / timing_iterations) * 1000;    // average in us
     timings.push_back(std::pair<std::string, double>(short_name, avg_us));
@@ -489,6 +490,8 @@ void TestMethods(
     int         timing_iterations,
     double      bandwidth_GBs)
 {
+    cudaFree(0);  // tools/timing: CUDA context (+ EAGER module load) before the ROI, input-independent
+    HPCPERF_ROI_BEGIN_SYNC();  // tools/timing ROI (Level 1 rule): per genre, first entry = the set-up from this genre's image: allocation, upload, histogram buffers; then one entry per variant in RunTest (the timed iterations + the histogram copied back)
     // Copy data to gpu
     PixelType* d_pixels;
     size_t pixel_bytes = width * height * sizeof(PixelType);
@@ -504,6 +507,7 @@ void TestMethods(
     h_hist = (unsigned int *) malloc(histogram_bytes);
     cudaMalloc((void **) &d_hist, histogram_bytes);
 
+    HPCPERF_ROI_END_SYNC();  // tools/timing ROI: the set-up entry of this genre
     // Compute reference cpu histogram
     if (!hpcperf_skip_verify())
       HistogramGold<ACTIVE_CHANNELS, NUM_BINS>(h_pixels, width, height, h_hist);

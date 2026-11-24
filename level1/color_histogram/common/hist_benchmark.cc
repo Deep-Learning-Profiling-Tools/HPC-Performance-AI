@@ -37,6 +37,7 @@
  * DEALINGS WITH THE SOFTWARE.
  */
 
+#include "hpcperf_roi.h"  // tools/timing ROI markers (Level 1 rule: the ROI opens in Initialize())
 #include "hist_benchmark.h"
 #include "hpcperf_golden.h"
 #include "hpcperf_measure.h"
@@ -52,6 +53,8 @@ void HistBenchmark::Initialize() {
   for (uint32_t i = 0; i < num_pixel_; i++) {
     pixels_[i] = rand_r(&seed) % num_color_;
   }
+
+  HPCPERF_ROI_BEGIN_SYNC();  // tools/timing ROI (Level 1 rule): from the input (the pixels) generated above: output buffers, the backend's device set-up, the timed Run() repetitions; closed in BenchmarkRunner::Run
 
   histogram_ = new uint32_t[num_color_]();
 }

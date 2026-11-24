@@ -371,13 +371,11 @@ long render(unsigned char *img, int w, int h, int nsubsamples, const Sphere* sph
 
   gpuErrchk( cudaDeviceSynchronize() );
   auto start = std::chrono::steady_clock::now();
-  HPCPERF_ROI_BEGIN_SYNC();  // tools/timing ROI: this timed GPU region
 
   render_kernel <<< dim3((w+BLOCK_SIZE-1)/BLOCK_SIZE, (h+BLOCK_SIZE-1)/BLOCK_SIZE), 
                     dim3(BLOCK_SIZE, BLOCK_SIZE) >>> (d_img, d_spheres, plane, h, w, nsubsamples);
 
   gpuErrchk( cudaDeviceSynchronize() );
-  HPCPERF_ROI_END_SYNC();
   auto end = std::chrono::steady_clock::now();
   auto time = std::chrono::duration_cast<std::chrono::nanoseconds>(end - start).count();
 #ifdef DEBUG
@@ -403,6 +401,8 @@ int main(int argc, char **argv)
   Plane plane;
 
   init_scene(spheres, plane);
+  cudaFree(0);  // tools/timing: CUDA context (+ EAGER module load) before the ROI, input-independent
+  HPCPERF_ROI_BEGIN_SYNC();  // tools/timing ROI (Level 1 rule): from the scene: the LOOPMAX renders, each allocating, uploading, rendering and copying the image back
 
   unsigned char *img = ( unsigned char * )malloc( WIDTH * HEIGHT * 3 );
 
@@ -410,6 +410,7 @@ int main(int argc, char **argv)
   for( int i = 0; i < LOOPMAX; ++i ){
     time += render( img, WIDTH, HEIGHT, NSUBSAMPLES, spheres, plane );
   }
+  HPCPERF_ROI_END_SYNC();  // tools/timing ROI: the checked result (the image of the last render) is in host memory
   printf( "Average kernel time: %lf usec.\n", (double)time / (1e3 * LOOPMAX));
 
   saveppm( "ao.ppm", WIDTH, HEIGHT, img );

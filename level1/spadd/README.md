@@ -29,7 +29,13 @@ Documented deviations (packaging only): matrix values use a fixed-seed
 xorshift64* uniform(-50,50) instead of the Kokkos XorShift64 pool; the rowmap
 prefix sum replaces Kokkos parallel_scan with an equivalent exclusive scan;
 Kokkos' occupancy-recommended team size is fixed at 8 warps; input rows are
-sorted on the host during untimed setup (upstream sorts on device, untimed).
+sorted on the host (upstream sorts on device, untimed in perf_test).
+
+Runtime-measurement ROI (Level 1 rule, `tools/timing/roi/README.md`): the row sort is inside. The sorted
+algorithm needs sorted rows, the generator's rows are not sorted, and the sort can be optimized (on the device
+as upstream does, or with the unsorted algorithm), so it is part of the measured work (owner decision,
+2026-11-10). It is 73-94 % of the ROI on the registered inputs, and its host time is bimodal from run to run
+(about 1.06 or 2.0 us per row pair).
 
 ## Verified Environment
 

@@ -42,8 +42,10 @@ both; data files, build files, and validation scripts excluded).
 
 `Working` in the catalog above is a correctness statement; it says nothing about
 speed. Runtime is measured over each benchmark's **region of interest (ROI)** --
-the timed computation, without process start-up, input set-up, warm-up and
-verification -- which the sources mark with `tools/timing/roi/hpcperf_roi.h`
+from the input in host memory to the checked result in host memory (device allocation,
+uploads and the result copy-back inside; process start-up, the device context and
+verification outside; no in-process warm-up -- the "Level 1 rule" of
+`tools/timing/roi/README.md`, since 2026-11-09) -- which the sources mark with `tools/timing/roi/hpcperf_roi.h`
 (every benchmark, CUDA and HIP; a no-op unless measuring, so ctest is unchanged):
 
 ```bash

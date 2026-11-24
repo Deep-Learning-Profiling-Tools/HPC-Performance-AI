@@ -198,6 +198,8 @@ int main(int argc, char *argv []){
 				1);
 
 	time4 = get_time();
+	cudaFree(0);  // tools/timing: CUDA context (+ EAGER module load) before the ROI, input-independent
+	HPCPERF_ROI_BEGIN_SYNC();  // tools/timing ROI (Level 1 rule): from the input image (read + resized to Nr x Nc) in host memory: neighbour index tables, allocation, uploads, extract, the SRAD iterations, compress, the image copied back
 
 	//================================================================================80
 	// 	SETUP
@@ -296,7 +298,6 @@ int main(int argc, char *argv []){
 	// 	SCALE IMAGE DOWN FROM 0-255 TO 0-1 AND EXTRACT
 	//================================================================================80
 
-	HPCPERF_ROI_BEGIN_SYNC();  // tools/timing ROI: extract, the SRAD iterations, compress
 	extract<<<blocks, threads>>>(	Ne,
 									d_I);
 
@@ -428,7 +429,6 @@ int main(int argc, char *argv []){
 									d_I);
 
 	checkCUDAError("compress");
-	HPCPERF_ROI_END_SYNC();
 
 	time9 = get_time();
 
@@ -439,6 +439,7 @@ int main(int argc, char *argv []){
 	cudaMemcpy(image, d_I, mem_size, cudaMemcpyDeviceToHost);
 
 	checkCUDAError("copy back");
+	HPCPERF_ROI_END_SYNC();  // tools/timing ROI: the checked result (the filtered image) is in host memory
 	hpcperf_golden_output("image", image, Ne, "f32");   // tools/golden: the checked output (the float image before write_graphics truncates it; column-major Nr x Nc)
 
 	time10 = get_time();

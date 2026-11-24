@@ -438,6 +438,9 @@ int main(int argc, char** argv){
 		}
 	}
 
+	hipFree(0);  // tools/timing: create the device context (+ EAGER module load) before the ROI, input-independent
+	HPCPERF_ROI_BEGIN_SYNC();  // tools/timing ROI (Level 1 rule): from the generated matrix (makea, untimed in NPB) in host memory: start vectors, GPU set-up (allocation, upload), the NITER iterations
+
 	/* set starting vector to (1, 1, .... 1) */
 	for(i = 0; i < NA+1; i++){
 		x[i] = 1.0;
@@ -450,37 +453,8 @@ int main(int argc, char** argv){
 	}
 	zeta = 0.0;
 
-	/*
-	 * -------------------------------------------------------------------
-	 * ---->
-	 * do one iteration untimed to init all code and data page tables
-	 * ----> (then reinit, start timing, to niter its)
-	 * -------------------------------------------------------------------*/
-	for(it = 1; it <= 1; it++){
-		/* the call to the conjugate gradient routine */
-		conj_grad(colidx, rowstr, x, z, a, p, q, r, &rnorm);
-
-		/*
-		 * --------------------------------------------------------------------
-		 * zeta = shift + 1/(x.z)
-		 * so, first: (x.z)
-		 * also, find norm of z
-		 * so, first: (z.z)
-		 * --------------------------------------------------------------------
-		 */
-		norm_temp1 = 0.0;
-		norm_temp2 = 0.0;
-		for(j = 0; j < lastcol - firstcol + 1; j++){
-			norm_temp1 = norm_temp1 + x[j] * z[j];
-			norm_temp2 = norm_temp2 + z[j] * z[j];
-		}
-		norm_temp2 = 1.0 / sqrt(norm_temp2);
-
-		/* normalize z to obtain x */
-		for(j = 0; j < lastcol - firstcol + 1; j++){     
-			x[j] = norm_temp2 * z[j];
-		}
-	} /* end of do one iteration untimed */
+	/* tools/timing (Level 1 ROI rule): NPB's untimed start-up iteration (one host conj_grad) is removed -- no in-process
+	 * warm-up; the measurement's whole-process warm-up run replaces it. */
 
 	/* set starting vector to (1, 1, .... 1) */	
 	for(i = 0; i < NA+1; i++){
@@ -490,7 +464,6 @@ int main(int argc, char** argv){
 
 	setup_gpu();
 	timer_start(PROFILING_TOTAL_TIME);
-	HPCPERF_ROI_BEGIN_SYNC();  // tools/timing ROI: the timed power-method iterations (NPB's timed region)
 
 	/*
 	 * --------------------------------------------------------------------
@@ -521,7 +494,7 @@ int main(int argc, char** argv){
 		gpu_kernel_eleven(norm_temp2);
 	} /* end of main iter inv pow meth */
 
-	HPCPERF_ROI_END_SYNC();
+	HPCPERF_ROI_END_SYNC();  // tools/timing ROI: the result (zeta, the last ||r||) is on the host
 	timer_stop(PROFILING_TOTAL_TIME);
 
 	/*

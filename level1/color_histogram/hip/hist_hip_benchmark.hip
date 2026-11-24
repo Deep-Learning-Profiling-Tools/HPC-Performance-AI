@@ -80,7 +80,8 @@ __global__ void Histogram(uint32_t *pixels,
 }
 
 void HistHipBenchmark::Initialize() {
-  HistBenchmark::Initialize();
+  hipFree(0);  // tools/timing: device context (+ EAGER module load) before the ROI, input-independent
+  HistBenchmark::Initialize();  // loads / generates the input, then opens the ROI
 
   hipMalloc(&d_pixels_, num_pixel_ * sizeof(uint32_t));
   hipMalloc(&d_histogram_, num_color_ * sizeof(uint32_t));

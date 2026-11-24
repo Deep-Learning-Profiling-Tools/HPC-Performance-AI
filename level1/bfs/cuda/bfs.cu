@@ -134,6 +134,8 @@ void BFSGraph( int argc, char** argv)
 		fclose(fp);    
 
 	printf("Read File\n");
+	cudaFree(0);  // tools/timing: CUDA context (+ EAGER module load) before the ROI, input-independent
+	HPCPERF_ROI_BEGIN_SYNC();  // tools/timing ROI (Level 1 rule): from the graph read from the file: allocation, uploads, cost initialization, the frontier loop, the cost array copied back
 
 	//Copy the Node list to device memory
 	Node* d_graph_nodes;
@@ -184,7 +186,6 @@ void BFSGraph( int argc, char** argv)
 	printf("Start traversing the tree\n");
 	bool stop;
 	//Call the Kernel untill all the elements of Frontier are not false
-	HPCPERF_ROI_BEGIN_SYNC();  // tools/timing ROI: the BFS frontier loop (kernels + per-level stop flag)
 	do
 	{
 		//if no thread changes this value then the loop stops
@@ -202,13 +203,13 @@ void BFSGraph( int argc, char** argv)
 		k++;
 	}
 	while(stop);
-	HPCPERF_ROI_END_SYNC();
 
 
 	printf("Kernel Executed %d times\n",k);
 
 	// copy result from device to host
 	cudaMemcpy( h_cost, d_cost, sizeof(int)*no_of_nodes, cudaMemcpyDeviceToHost) ;
+	HPCPERF_ROI_END_SYNC();  // tools/timing ROI: the checked result (the hop counts) is in host memory
 	hpcperf_golden_output("cost", h_cost, no_of_nodes, "i32");   // tools/golden: the checked output (the hop counts written to result.txt)
 
 	//Store the result into a file

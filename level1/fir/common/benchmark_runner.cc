@@ -46,18 +46,17 @@ void BenchmarkRunner::Run() {
   benchmark_->Initialize();
   time_measurement_->End({"Initialize"});
 
+  // tools/timing (Level 1 ROI rule): no in-process warm-up -- upstream's warm_up_time_ Run() calls are removed (the
+  // measurement's whole-process warm-up run replaces them). The ROI opened inside Initialize(), right after the input
+  // was loaded / generated (common/*_benchmark.cc): output buffers, the backend's device set-up, the timed Run()s.
   time_measurement_->Start();
-  for (uint32_t i = 0; i < warm_up_time_; i++) {
-    benchmark_->Run();
-  }
   time_measurement_->End({"WarmUp"});
 
   time_measurement_->Start();
-  HPCPERF_ROI_BEGIN_SYNC();  // tools/timing ROI: the timed repetitions, not WarmUp/Verify
   for (uint32_t i = 0; i < repeat_time_; i++) {
     benchmark_->Run();
   }
-  HPCPERF_ROI_END_SYNC();
+  HPCPERF_ROI_END_SYNC();  // tools/timing ROI: the result of the last repetition is in host memory (Run() copies it back)
   time_measurement_->End({"Run"});
 
   // tools/golden: the outputs of the last timed repetition, captured after the ROI and

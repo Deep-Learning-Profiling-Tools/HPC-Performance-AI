@@ -173,6 +173,8 @@ int main(int argc, char** argv)
 #endif
   }
 
+  hipFree(0);  // tools/timing: device context before the ROI, input-independent
+  HPCPERF_ROI_BEGIN_SYNC();  // tools/timing ROI (Level 1 rule): from the generated keys in host memory: packing into 1-D arrays, allocation, uploads, the repeated launches, the hashes copied back
   // create the 1D data arrays for device offloading  
   uint64_t* d_out = (uint64_t*) malloc (sizeof(uint64_t) * 2 * numKeys);
   uint32_t* d_length = (uint32_t*) malloc (sizeof(uint32_t) * (numKeys+1));
@@ -192,10 +194,12 @@ int main(int argc, char** argv)
     memcpy(d_keys+d_length[i], keys[i], length[i]);
   }
 
+  HPCPERF_ROI_EXCLUDE_BEGIN();  // tools/timing ROI: a host check of the packing, not the computation
   // sanity check
   for (uint32_t i = 0; i < numKeys; i++) {
     assert (0 == memcmp(d_keys+d_length[i], keys[i], length[i]));
   }
+  HPCPERF_ROI_EXCLUDE_END();
 
   uint8_t* dev_keys;
   hipMalloc((void**)&dev_keys, sizeof(uint8_t)*total_length);
@@ -217,19 +221,18 @@ int main(int argc, char** argv)
 
   hipDeviceSynchronize();
   auto start = std::chrono::steady_clock::now();
-  HPCPERF_ROI_BEGIN_SYNC();  // tools/timing ROI: this timed GPU region
 
   for (uint32_t n = 0; n < repeat; n++)  
     MurmurHash3_x64_128_kernel<<<gridDim, blockDim>>>(
       dev_keys, dev_length, key_length, dev_out, numKeys);
 
   hipDeviceSynchronize();
-  HPCPERF_ROI_END_SYNC();
   auto end = std::chrono::steady_clock::now();
   auto time = std::chrono::duration_cast<std::chrono::nanoseconds>(end - start).count();
   printf("Average kernel execution time %f (s)\n", (time * 1e-9f) / repeat);
 
   hipMemcpy(d_out, dev_out, sizeof(uint64_t)*(numKeys*2), hipMemcpyDeviceToHost);
+  HPCPERF_ROI_END_SYNC();  // tools/timing ROI: the checked result (the hashes) is in host memory
   hpcperf_golden_output("hash", d_out, (size_t)numKeys * 2, "u64");   // tools/golden: the checked output
 
   if (hpcperf_skip_verify()) {

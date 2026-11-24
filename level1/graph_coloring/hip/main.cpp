@@ -219,6 +219,8 @@ int main(int argc, char** argv)
   generate_symmetric_graph(nv, nnzPerRow, xadj, adj);
   const Offset ne = xadj[nv];
   printf("Graph: %d vertices, %zu directed edges (symmetrized)\n", nv, (size_t)ne);
+  hipFree(0);  // tools/timing: device context before the ROI, input-independent
+  HPCPERF_ROI_BEGIN_SYNC();  // tools/timing ROI (Level 1 rule): from the generated graph in host memory: allocation, uploads, every repetition (colour reset, worklist init, the GPU phases, the host fallback), the colours copied back
 
   Offset* d_xadj; Ordinal* d_adj; color_t* d_colors;
   Ordinal *d_listA, *d_listB, *d_len;
@@ -245,7 +247,6 @@ int main(int argc, char** argv)
     const int max_iterations = 200;   // upstream max_number_of_iterations
     Ordinal numUncolored = nv;
     auto t0 = std::chrono::steady_clock::now();
-    HPCPERF_ROI_BEGIN_SYNC();  // tools/timing ROI: one coloring (GPU phases + host conflict fallback), per repetition
     int iter = 0;
     for (; (iter < max_iterations) && (numUncolored > 0); iter++) {
       // colorGreedy: chunk size 8, or 1 for short worklists (upstream rule)
@@ -287,12 +288,12 @@ int main(int argc, char** argv)
       }
       GPU_CHECK(cudaMemcpy(d_colors, h_colors.data(), nv * sizeof(color_t), cudaMemcpyHostToDevice));
     }
-    HPCPERF_ROI_END_SYNC();
     total_time += std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
     iters_used = iter;
   }
 
   GPU_CHECK(cudaMemcpy(h_colors.data(), d_colors, nv * sizeof(color_t), cudaMemcpyDeviceToHost));
+  HPCPERF_ROI_END_SYNC();  // tools/timing ROI: the checked result (the colours) is in host memory
   num_colors = *std::max_element(h_colors.begin(), h_colors.end());
   printf("Time: %f Num colors: %d Num Phases: %d\n", total_time / repeat, num_colors, iters_used);
 

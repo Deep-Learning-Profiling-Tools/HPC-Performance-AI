@@ -37,6 +37,7 @@
  * DEALINGS WITH THE SOFTWARE.
  */
 
+#include "hpcperf_roi.h"  // tools/timing ROI markers (Level 1 rule: the ROI opens in Initialize())
 #include "bs_benchmark.h"
 #include "hpcperf_golden.h"
 #include <cmath>
@@ -92,6 +93,8 @@ void BsBenchmark::Initialize() {
     rand_array_[i] =
         static_cast<float>(rand_r(&seed)) / static_cast<float>(RAND_MAX);
   }
+
+  HPCPERF_ROI_BEGIN_SYNC();  // tools/timing ROI (Level 1 rule): from the input (the random array) generated above: output buffers, the backend's device set-up, the timed Run() repetitions; closed in BenchmarkRunner::Run
 
   // setup the call Price array
   call_price_ = new float[num_tiles_ * tile_size_];

@@ -4,8 +4,10 @@
 #include <iostream>
 #include <chrono>
 #include <cstdlib>
+#include "hpcperf_roi.h"  // tools/timing ROI markers
 #include "bwt.hpp"
 #include "hpcperf_golden.h"
+void hpcperf_device_init();  // tools/timing: cuda/bwt.cu or hip/bwt.cu (the device context before the ROI)
 
 // HPC-Performance-AI correctness switch. The host-side CPU reference below runs ONLY on an
 // explicit offline request (HPCPERF_CPU_REFERENCE=1; tools/golden/hpcperf_golden.py make uses it
@@ -73,8 +75,11 @@ int main(int argc, char const *argv[])
   auto cpu_time = std::chrono::duration_cast<std::chrono::milliseconds>(NOW - start);
 
   // device run
+  hpcperf_device_init();
+  HPCPERF_ROI_BEGIN_SYNC();  // tools/timing ROI (Level 1 rule): the whole device transform bwt(): the sequence passed in, table + allocation + upload, the bitonic sort, the reconstruction, the copies back, the returned string
   start = NOW;
   auto gpu_seq = bwt(sequence);
+  HPCPERF_ROI_END_SYNC();  // tools/timing ROI: the checked result (the transform) is in host memory
   auto gpu_time = std::chrono::duration_cast<std::chrono::milliseconds>(NOW - start);
   // tools/golden: the checked output (the n transformed characters), after the timed device run
   hpcperf_golden_output("bwt", gpu_seq.data(), gpu_seq.size(), "u8");

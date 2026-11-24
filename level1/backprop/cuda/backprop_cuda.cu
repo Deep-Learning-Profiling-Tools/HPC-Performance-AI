@@ -82,6 +82,8 @@ void bpnn_train_cuda(BPNN *net, float *eo, float *eh)
   dim3  grid( 1 , num_blocks);
   dim3  threads(16 , 16);
   
+  cudaFree(0);  // tools/timing: CUDA context (+ EAGER module load) before the ROI, input-independent
+  HPCPERF_ROI_BEGIN_SYNC();  // tools/timing ROI (Level 1 rule): from the network (bpnn_create + load) in host memory: weight flattening, allocation, uploads, GPU forward, host output layer/errors, GPU weight adjust, weights copied back
   input_weights_one_dim = (float *) malloc((in + 1)* (hid + 1) * sizeof(float));
   input_weights_prev_one_dim = (float *) malloc((in + 1)* (hid + 1) * sizeof(float));
   partial_sum = (float *) malloc(num_blocks * WIDTH * sizeof(float));
@@ -121,7 +123,6 @@ void bpnn_train_cuda(BPNN *net, float *eo, float *eh)
 
   
   
-  HPCPERF_ROI_BEGIN_SYNC();  // tools/timing ROI: one training step: GPU forward, host output layer/errors, GPU weight adjust
   bpnn_layerforward_CUDA<<< grid, threads >>>(input_cuda,
 	                                          output_hidden_cuda,
 											  input_hidden_cuda,
@@ -179,7 +180,6 @@ void bpnn_train_cuda(BPNN *net, float *eo, float *eh)
 												input_prev_weights_cuda
 												);
 
-  HPCPERF_ROI_END_SYNC();
   /* [HPC-Performance-AI] return the output/hidden errors computed above, as the CPU bpnn_train
    * (backprop.c) does; upstream never wrote *eo / *eh, so the added check (facetrain.c) compared
    * uninitialized values. Host scalars after the ROI: no kernel, weight or timed work changes. */
@@ -187,6 +187,7 @@ void bpnn_train_cuda(BPNN *net, float *eo, float *eh)
   *eh = hid_err;
   cudaMemcpy(net->input_units, input_cuda, (in + 1) * sizeof(float), cudaMemcpyDeviceToHost);
   cudaMemcpy(input_weights_one_dim, input_hidden_cuda, (in + 1) * (hid + 1) * sizeof(float), cudaMemcpyDeviceToHost);
+  HPCPERF_ROI_END_SYNC();  // tools/timing ROI: the checked result (the adjusted input weights, the hidden weights) is in host memory; the reflection into the 2-D net below only feeds the check
     
   /* [HPC-Performance-AI] reflect the GPU-adjusted input weights back into the
    * 2D net structure so the result can be validated (upstream discarded them) */

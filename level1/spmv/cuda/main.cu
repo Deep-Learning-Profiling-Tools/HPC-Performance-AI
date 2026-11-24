@@ -251,6 +251,8 @@ int main(int argc, char** argv)
     }
   }
 
+  cudaFree(0);  // tools/timing: CUDA context (+ EAGER module load) before the ROI, input-independent
+  HPCPERF_ROI_BEGIN_SYNC();  // tools/timing ROI (Level 1 rule): from the generated matrix and vectors in host memory: allocation, uploads, launch parameters, the timed loop, y copied back
   // ----- device setup -----
   Offset* d_rowPtr; Ordinal* d_colInd; Scalar* d_values; Scalar* d_x; Scalar* d_y;
   GPU_CHECK(cudaMalloc(&d_rowPtr, (numRows + 1) * sizeof(Offset)));
@@ -269,14 +271,39 @@ int main(int argc, char** argv)
   dim3 block(vector_length, team_size, 1);
 
   // ----- upstream setup_test: one matvec + error check -----
-  spmv_kernel<<<worksets, block>>>(numRows, d_rowPtr, d_colInd, d_values, d_x, d_y, rows_per_team);
-  GPU_CHECK(cudaGetLastError());
-  GPU_CHECK(cudaDeviceSynchronize());
-  GPU_CHECK(cudaMemcpy(h_y, d_y, numRows * sizeof(Scalar), cudaMemcpyDeviceToHost));
-
+  // tools/timing (Level 1 ROI rule): the untimed setup_test SpMV (a warm-up and the checked SpMV) is removed -- no in-process warm-up (the measurement's whole-process warm-up run replaces it);
+  // the error check below runs on the timed loop's last SpMV (bit-identical: the kernel writes every y[iRow])
   int num_errors = 0;
   double total_error = 0.0;
-  if (cpu_gold) {  // upstream check_errors
+
+  HPCPERF_ROI_EXCLUDE_BEGIN_SYNC();  // tools/timing ROI: the golden poison is not part of the computation
+  // tools/golden: poison y on the device and in the host copy (all-ones bytes, a NaN in every f64) before the
+  // timed loop, excluded from the ROI and outside the per-launch timer. The kernel writes
+  // every y[iRow] (alpha = 1, beta = 0) and never reads y, so a correct timed loop overwrites the poison
+  // completely; a loop whose SpMV does not run leaves NaN in the capture below.
+  GPU_CHECK(cudaMemset(d_y, 0xFF, numRows * sizeof(Scalar)));
+  memset(h_y, 0xFF, numRows * sizeof(Scalar));
+  GPU_CHECK(cudaDeviceSynchronize());
+  HPCPERF_ROI_EXCLUDE_END();
+
+  // ----- upstream benchmark loop -----
+  double ave_time = 0.0, max_time = 0.0, min_time = 1.0e32;
+  for (int i = 0; i < loop; i++) {
+    auto t0 = std::chrono::steady_clock::now();
+    spmv_kernel<<<worksets, block>>>(numRows, d_rowPtr, d_colInd, d_values, d_x, d_y, rows_per_team);
+    GPU_CHECK(cudaDeviceSynchronize());
+    double t = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+    ave_time += t;
+    if (t > max_time) max_time = t;
+    if (t < min_time) min_time = t;
+  }
+  GPU_CHECK(cudaGetLastError());
+  // tools/golden: y after the timed loop (the result of its last SpMV), copied back as the last step of
+  // the ROI and captured after it
+  GPU_CHECK(cudaMemcpy(h_y, d_y, numRows * sizeof(Scalar), cudaMemcpyDeviceToHost));
+  HPCPERF_ROI_END_SYNC();  // tools/timing ROI: the checked result (y) is in host memory
+  hpcperf_golden_output("y", h_y, numRows, "f64");
+  if (cpu_gold) {  // upstream check_errors, since the Level 1 ROI rule on the timed loop's last SpMV
     hpcperf_golden_output("y.cpu", h_y_compare, numRows, "f64");   // the CPU gold standard (golden make only)
     double error = 0.0, sum = 0.0;
     for (int i = 0; i < numRows; i++) {
@@ -287,34 +314,6 @@ int main(int argc, char** argv)
     if ((error / sum) > 1e-5) ++num_errors;
     total_error += error;
   }
-
-  // tools/golden: poison y on the device and in the host copy (all-ones bytes, a NaN in every f64) after the
-  // checked SpMV above and before the timed loop, outside the ROI and the per-launch timer. The kernel writes
-  // every y[iRow] (alpha = 1, beta = 0) and never reads y, so a correct timed loop overwrites the poison
-  // completely; a loop whose SpMV does not run leaves NaN in the capture below instead of the identical result
-  // of the SpMV above.
-  GPU_CHECK(cudaMemset(d_y, 0xFF, numRows * sizeof(Scalar)));
-  memset(h_y, 0xFF, numRows * sizeof(Scalar));
-  GPU_CHECK(cudaDeviceSynchronize());
-
-  // ----- upstream benchmark loop -----
-  double ave_time = 0.0, max_time = 0.0, min_time = 1.0e32;
-  HPCPERF_ROI_BEGIN_SYNC();  // tools/timing ROI: the benchmark loop, not the warm-up call and check before it
-  for (int i = 0; i < loop; i++) {
-    auto t0 = std::chrono::steady_clock::now();
-    spmv_kernel<<<worksets, block>>>(numRows, d_rowPtr, d_colInd, d_values, d_x, d_y, rows_per_team);
-    GPU_CHECK(cudaDeviceSynchronize());
-    double t = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
-    ave_time += t;
-    if (t > max_time) max_time = t;
-    if (t < min_time) min_time = t;
-  }
-  HPCPERF_ROI_END_SYNC();
-  GPU_CHECK(cudaGetLastError());
-  // tools/golden: y after the timed loop (the result of its last SpMV; bit-identical to the single SpMV
-  // before the loop that the CPU check above compares), copied back and captured after the ROI
-  GPU_CHECK(cudaMemcpy(h_y, d_y, numRows * sizeof(Scalar), cudaMemcpyDeviceToHost));
-  hpcperf_golden_output("y", h_y, numRows, "f64");
 
   // upstream-style performance summary
   double matrix_size = 1.0 * ((nnz * (sizeof(Scalar) + sizeof(Ordinal)) + numRows * sizeof(Offset))) / 1024 / 1024;

@@ -343,6 +343,8 @@ int main(int argc, char** argv)
     for (auto& p : tmp) { Acol[k] = p.first; Aval[k] = p.second; k++; }
   }
   printf("A: %dx%d, %zu entries; computing C = A * A\n", m, n, (size_t)nnzA);
+  cudaFree(0);  // tools/timing: CUDA context (+ EAGER module load) before the ROI, input-independent
+  HPCPERF_ROI_BEGIN_SYNC();  // tools/timing ROI (Level 1 rule): from the generated (row-sorted) A in host memory: the host symbolic phase (C's structure), launch configuration, allocation, uploads, pool init, the numeric repetitions, C copied back
 
   // ---- symbolic (host, exact; substitution documented in the header) ----
   std::vector<Offset> Crow(m + 1, 0);
@@ -431,7 +433,6 @@ int main(int argc, char** argv)
   dim3 block(vector_size, team_size);
   int league = (m + team_work_size - 1) / team_work_size;
   double numeric_time = 0;
-  HPCPERF_ROI_BEGIN_SYNC();  // tools/timing ROI: the GPU numeric phase (the symbolic phase is a host substitute, excluded)
   for (int rep = 0; rep < repeat; rep++) {
     auto t0 = std::chrono::steady_clock::now();
     kkmem_numeric<<<league, block, shared_memory_size>>>(
@@ -442,16 +443,16 @@ int main(int argc, char** argv)
     GPU_CHECK(cudaDeviceSynchronize());
     numeric_time += std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
   }
-  HPCPERF_ROI_END_SYNC();
   printf("mm_time: %f (numeric phase, %d repeats)\n", numeric_time / repeat, repeat);
 
-  // C back to the host (after the ROI; D2H only) and captured: the outputs the check below compares.
+  // C back to the host (the last step of the ROI) and captured: the outputs the check below compares.
   // The GPU's in-row order is nondeterministic (hash accumulator, atomics), so each row is put in
   // canonical (column-sorted) order first, the same order the check compares in; this is a
   // canonicalization of the GPU result, not a CPU reference, and runs only when capturing.
   std::vector<Ordinal> Ccol(nnzC); std::vector<Scalar> Cval(nnzC);
   GPU_CHECK(cudaMemcpy(Ccol.data(), dCcol, nnzC * sizeof(Ordinal), cudaMemcpyDeviceToHost));
   GPU_CHECK(cudaMemcpy(Cval.data(), dCval, nnzC * sizeof(Scalar), cudaMemcpyDeviceToHost));
+  HPCPERF_ROI_END_SYNC();  // tools/timing ROI: the checked result (C; its row pointers come from the host symbolic phase) is in host memory
   if (hpcperf_golden_active()) {
     static_assert(sizeof(Offset) == 8 && sizeof(Ordinal) == 4, "golden dtypes u64 / i32");
     std::vector<std::pair<Ordinal, Scalar>> row;

@@ -131,13 +131,12 @@ void bs ( const size_t aSize,
   dim3 grids ((zSize + 255) / 256);
   dim3 blocks (256);
   auto start = std::chrono::steady_clock::now();
-  HPCPERF_ROI_BEGIN_SYNC();  // tools/timing ROI: this timed GPU region
+  HPCPERF_ROI_BEGIN_SYNC();  // tools/timing ROI: this variant's entry (its timed launches + its result copy-back)
 
   for (int i = 0; i < repeat; i++)
     kernel_BS<<<grids, blocks>>>(d_a, d_z, d_r, zSize, n);
 
   cudaDeviceSynchronize();
-  HPCPERF_ROI_END_SYNC();
   auto end = std::chrono::steady_clock::now();
   auto time = std::chrono::duration_cast<std::chrono::nanoseconds>(end - start).count();
   std::cout << "Average kernel execution time (bs1) " << (time * 1e-9f) / repeat << " (s)\n";
@@ -155,13 +154,12 @@ void bs2 ( const size_t aSize,
   dim3 grids ((zSize + 255) / 256);
   dim3 blocks (256);
   auto start = std::chrono::steady_clock::now();
-  HPCPERF_ROI_BEGIN_SYNC();  // tools/timing ROI: this timed GPU region
+  HPCPERF_ROI_BEGIN_SYNC();  // tools/timing ROI: this variant's entry (its timed launches + its result copy-back)
 
   for (int i = 0; i < repeat; i++)
     kernel_BS2<<<grids, blocks>>>(d_a, d_z, d_r, zSize, n);
 
   cudaDeviceSynchronize();
-  HPCPERF_ROI_END_SYNC();
   auto end = std::chrono::steady_clock::now();
   auto time = std::chrono::duration_cast<std::chrono::nanoseconds>(end - start).count();
   std::cout << "Average kernel execution time (bs2) " << (time * 1e-9f) / repeat << " (s)\n";
@@ -179,13 +177,12 @@ void bs3 ( const size_t aSize,
   dim3 grids ((zSize + 255) / 256);
   dim3 blocks (256);
   auto start = std::chrono::steady_clock::now();
-  HPCPERF_ROI_BEGIN_SYNC();  // tools/timing ROI: this timed GPU region
+  HPCPERF_ROI_BEGIN_SYNC();  // tools/timing ROI: this variant's entry (its timed launches + its result copy-back)
 
   for (int i = 0; i < repeat; i++)
     kernel_BS3<<<grids, blocks>>>(d_a, d_z, d_r, zSize, n);
 
   cudaDeviceSynchronize();
-  HPCPERF_ROI_END_SYNC();
   auto end = std::chrono::steady_clock::now();
   auto time = std::chrono::duration_cast<std::chrono::nanoseconds>(end - start).count();
   std::cout << "Average kernel execution time (bs3) " << (time * 1e-9f) / repeat << " (s)\n";
@@ -203,13 +200,12 @@ void bs4 ( const size_t aSize,
   dim3 grids ((zSize + 255) / 256);
   dim3 blocks (256);
   auto start = std::chrono::steady_clock::now();
-  HPCPERF_ROI_BEGIN_SYNC();  // tools/timing ROI: this timed GPU region
+  HPCPERF_ROI_BEGIN_SYNC();  // tools/timing ROI: this variant's entry (its timed launches + its result copy-back)
 
   for (int i = 0; i < repeat; i++)
     kernel_BS4<<<grids, blocks>>>(d_a, d_z, d_r, zSize, n);
 
   cudaDeviceSynchronize();
-  HPCPERF_ROI_END_SYNC();
   auto end = std::chrono::steady_clock::now();
   auto time = std::chrono::duration_cast<std::chrono::nanoseconds>(end - start).count();
   std::cout << "Average kernel execution time (bs4) " << (time * 1e-9f) / repeat << " (s)\n";
@@ -330,6 +326,8 @@ int main(int argc, char* argv[])
   // no-op. A pure insertion after upstream's generator; outside every timed region / ROI.
   for (size_t i = 0; i < zSize; i++)
     if (!(z[i] < a[N])) z[i] = std::nextafter(a[N], (Real_t)0);
+  cudaFree(0);  // tools/timing: CUDA context (+ EAGER module load) before the ROI, input-independent
+  HPCPERF_ROI_BEGIN_SYNC();  // tools/timing ROI (Level 1 rule): first entry = the shared set-up from the generated arrays: allocation, uploads; then one entry per search variant (bs*(): the timed launches; here: its result r copied back)
 
   Real_t* d_a;
   Real_t* d_z;
@@ -339,6 +337,7 @@ int main(int argc, char* argv[])
   cudaMalloc((void**)&d_r, sizeof(size_t)*zSize);
   cudaMemcpy(d_a, a, sizeof(Real_t)*aSize, cudaMemcpyHostToDevice);
   cudaMemcpy(d_z, z, sizeof(Real_t)*zSize, cudaMemcpyHostToDevice);
+  HPCPERF_ROI_END_SYNC();  // tools/timing ROI: the shared set-up entry
 
   static_assert(sizeof(size_t) == 8, "the results are captured as u64");
   const bool verify_results = !hpcperf_skip_verify();
@@ -350,6 +349,7 @@ int main(int argc, char* argv[])
   // the result back to the host after the timed region / ROI (a D2H copy only; upstream did it only
   // under -DDEBUG), captured for tools/golden before verify() clears it
   cudaMemcpy(r, d_r, sizeof(size_t)*zSize, cudaMemcpyDeviceToHost);
+  HPCPERF_ROI_END_SYNC();  // tools/timing ROI: this variant's result (r) is in host memory; the entry opened in bs*()
   hpcperf_golden_output("r.bs1", r, zSize, "u64");
   if (verify_results) verify_ok &= verify(a, z, r, aSize, zSize, "bs");
 
@@ -357,6 +357,7 @@ int main(int argc, char* argv[])
   bs2(aSize, zSize, d_a, d_z, d_r, N, repeat);
 
   cudaMemcpy(r, d_r, sizeof(size_t)*zSize, cudaMemcpyDeviceToHost);
+  HPCPERF_ROI_END_SYNC();  // tools/timing ROI: this variant's result (r) is in host memory; the entry opened in bs*()
   hpcperf_golden_output("r.bs2", r, zSize, "u64");
   if (verify_results) verify_ok &= verify(a, z, r, aSize, zSize, "bs2");
 
@@ -364,6 +365,7 @@ int main(int argc, char* argv[])
   bs3(aSize, zSize, d_a, d_z, d_r, N, repeat);
 
   cudaMemcpy(r, d_r, sizeof(size_t)*zSize, cudaMemcpyDeviceToHost);
+  HPCPERF_ROI_END_SYNC();  // tools/timing ROI: this variant's result (r) is in host memory; the entry opened in bs*()
   hpcperf_golden_output("r.bs3", r, zSize, "u64");
   if (verify_results) verify_ok &= verify(a, z, r, aSize, zSize, "bs3");
 
@@ -371,6 +373,7 @@ int main(int argc, char* argv[])
   bs4(aSize, zSize, d_a, d_z, d_r, N, repeat);
 
   cudaMemcpy(r, d_r, sizeof(size_t)*zSize, cudaMemcpyDeviceToHost);
+  HPCPERF_ROI_END_SYNC();  // tools/timing ROI: this variant's result (r) is in host memory; the entry opened in bs*()
   hpcperf_golden_output("r.bs4", r, zSize, "u64");
   if (verify_results) verify_ok &= verify(a, z, r, aSize, zSize, "bs4");
 

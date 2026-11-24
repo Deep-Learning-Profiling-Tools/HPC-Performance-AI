@@ -304,6 +304,8 @@ void run(XYZ *in, int in_size_i, int in_size_j, int out_size_i, int out_size_j, 
   std::cout << "host execution time: " << time << " ms" << std::endl;
   }
 
+  cudaFree(0);  // tools/timing: CUDA context (+ EAGER module load) before the ROI, input-independent
+  HPCPERF_ROI_BEGIN_SYNC();  // tools/timing ROI (Level 1 rule): from the control points in host memory: allocation, upload, the kernel, the surface copied back
   // Device run
 
   XYZ *d_in;
@@ -321,17 +323,16 @@ void run(XYZ *in, int in_size_i, int in_size_j, int out_size_i, int out_size_j, 
 
   cudaDeviceSynchronize();
   auto kstart = std::chrono::steady_clock::now();
-  HPCPERF_ROI_BEGIN_SYNC();  // tools/timing ROI: this timed GPU region
 
   BezierGPU <<< grid, block >>> (d_in, d_out, in_size_i, in_size_j, out_size_i, out_size_j);
 
   cudaDeviceSynchronize();
-  HPCPERF_ROI_END_SYNC();
   auto kend = std::chrono::steady_clock::now();
   auto ktime = std::chrono::duration_cast<std::chrono::milliseconds>(kend - kstart).count();
   std::cout << "kernel execution time: " << ktime << " ms" << std::endl;
 
   cudaMemcpy(gpu_out, d_out, out_size, cudaMemcpyDeviceToHost);
+  HPCPERF_ROI_END_SYNC();  // tools/timing ROI: the checked result (the surface) is in host memory
   // tools/golden: the checked output, the XYZ surface as a flat array of 3 * out_size_i * out_size_j FLOATs
   hpcperf_golden_output("surface", gpu_out, sizeof(XYZ) / sizeof(FLOAT) * (size_t)out_size_i * out_size_j,
                         sizeof(FLOAT) == 8 ? "f64" : "f32");

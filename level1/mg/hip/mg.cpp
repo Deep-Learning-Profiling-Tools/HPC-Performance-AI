@@ -455,28 +455,20 @@ int main(int argc, char** argv){
 	zero3(u,n1,n2,n3);
 	zran3(v,n1,n2,n3,nx[lt],ny[lt],k);
 
-	norm2u3(v,n1,n2,n3,&rnm2,&rnmu,nx[lt],ny[lt],nz[lt]);	
-
 	printf("\n\n NAS Parallel Benchmarks 4.1 HIP C++ version - MG Benchmark\n\n");
 	printf(" Size: %3dx%3dx%3d (class_npb %1c)\n", nx[lt], ny[lt], nz[lt], class_npb);
 	printf(" Iterations: %3d\n", nit);
 
-	resid(u,v,r,n1,n2,n3,a,k);
-	norm2u3(r,n1,n2,n3,&rnm2,&rnmu,nx[lt],ny[lt],nz[lt]);
-
-	/*
-	 * ---------------------------------------------------------------------
-	 * one iteration for startup
-	 * ---------------------------------------------------------------------
-	 */
-	mg3P(u,v,r,a,c,n1,n2,n3,k);
-	resid(u,v,r,n1,n2,n3,a,k);
+	/* tools/timing (Level 1 ROI rule): NPB's untimed start-up sequence (host norms, resid and one host mg3P iteration) is removed -- no in-process
+	 * warm-up; the measurement's whole-process warm-up run replaces it. */
 
 	setup(&n1,&n2,&n3,k);
 
 	zero3(u,n1,n2,n3);
 	zran3(v,n1,n2,n3,nx[lt],ny[lt],k);
 
+	hipFree(0);  // tools/timing: create the device context (+ EAGER module load) before the ROI, input-independent
+	HPCPERF_ROI_BEGIN_SYNC();  // tools/timing ROI (Level 1 rule): from the generated input (zran3, untimed in NPB) in host memory: GPU set-up (allocation, upload), the V-cycle iterations, the final norm on the host
 	setup_gpu(a,c);
 
 	timer_clear(PROFILING_TOTAL_TIME);
@@ -491,7 +483,6 @@ int main(int argc, char** argv){
 #endif
 
 	timer_start(PROFILING_TOTAL_TIME);
-	HPCPERF_ROI_BEGIN_SYNC();  // tools/timing ROI: the timed V-cycle iterations (NPB's timed region)
 
 	resid_gpu(u_device,v_device,r_device,n1,n2,n3,a_device,k);	
 	norm2u3_gpu(r_device,n1,n2,n3,&rnm2,&rnmu,nx[lt],ny[lt],nz[lt]);
@@ -501,7 +492,7 @@ int main(int argc, char** argv){
 	}
 	norm2u3_gpu(r_device,n1,n2,n3,&rnm2,&rnmu,nx[lt],ny[lt],nz[lt]);
 
-	HPCPERF_ROI_END_SYNC();
+	HPCPERF_ROI_END_SYNC();  // tools/timing ROI: the result (the residual norm rnm2) is on the host
 	timer_stop(PROFILING_TOTAL_TIME);
 	t = timer_read(PROFILING_TOTAL_TIME);  	
 

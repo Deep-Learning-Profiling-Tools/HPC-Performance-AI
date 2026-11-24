@@ -150,6 +150,8 @@ main ( int argc, char *argv[] )
     matrix_duplicate(m, &mm, matrix_dim);
   }
 
+  cudaFree(0);  // tools/timing: CUDA context (+ EAGER module load) before the ROI, input-independent
+  HPCPERF_ROI_BEGIN_SYNC();  // tools/timing ROI (Level 1 rule): from the matrix in host memory: allocation, upload, lud_cuda, the factors copied back
   cudaMalloc((void**)&d_m, 
              matrix_dim*matrix_dim*sizeof(float));
 
@@ -158,12 +160,11 @@ main ( int argc, char *argv[] )
   cudaMemcpy(d_m, m, matrix_dim*matrix_dim*sizeof(float), 
 	     cudaMemcpyHostToDevice);
 
-  HPCPERF_ROI_BEGIN_SYNC();  // tools/timing ROI: lud_cuda (the blocked decomposition), not the copies inside the upstream stopwatch
   lud_cuda(d_m, matrix_dim);
 
-  HPCPERF_ROI_END_SYNC();
   cudaMemcpy(m, d_m, matrix_dim*matrix_dim*sizeof(float), 
 	     cudaMemcpyDeviceToHost);
+  HPCPERF_ROI_END_SYNC();  // tools/timing ROI: the checked result (the packed L/U factors) is in host memory
 
   /* end of timing point */
   stopwatch_stop(&sw);

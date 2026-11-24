@@ -218,6 +218,8 @@ int main(int argc, char **argv) {
       data[i + ATTRIBUTES * j] = data_char[i + ATTRIBUTES * j] = random() % 3;
     }
   }
+  hipFree(0);  // tools/timing: device context before the ROI, input-independent
+  HPCPERF_ROI_BEGIN_SYNC();  // tools/timing ROI (Level 1 rule): first entry = the shared set-up from the generated data: allocation, upload; then one entry per kernel variant (the timed launches + its distance matrix copied back)
 
   /* allocate GPU memory */
   hipMalloc((void **)&data_char_device,
@@ -237,6 +239,7 @@ int main(int argc, char **argv) {
   dimGrid.y = INSTANCES;
 
 
+  HPCPERF_ROI_END_SYNC();  // tools/timing ROI: the shared set-up entry
   /* CPU reference for the three memcmp checks below; runs only with HPCPERF_CPU_REFERENCE=1 (golden make).
      Default: skipped; correctness = the captured outputs against the frozen golden reference (tools/golden) */
   auto start = std::chrono::steady_clock::now();
@@ -252,19 +255,19 @@ int main(int argc, char **argv) {
 
   hpcperf_poison_distance(distance_device, gpu_distance, INSTANCES * INSTANCES * sizeof(int));
   start = std::chrono::steady_clock::now();
-  HPCPERF_ROI_BEGIN_SYNC();  // tools/timing ROI: this timed GPU region
+  HPCPERF_ROI_BEGIN_SYNC();  // tools/timing ROI: this variant's entry (its timed launches + its result copy-back)
   for (int n = 0; n < iterations; n++) {
     /* register GPU kernel */
     hipMemset(distance_device, 0, INSTANCES * INSTANCES * sizeof(int));
     k1<<<dimGrid,dimBlock>>>(data_char_device, distance_device);
   }
   hipDeviceSynchronize();
-  HPCPERF_ROI_END_SYNC();
   end = std::chrono::steady_clock::now();
   elapsedTime = std::chrono::duration_cast<std::chrono::microseconds>(end - start).count();
 
   hipMemcpy(gpu_distance, distance_device,
              INSTANCES * INSTANCES * sizeof(int), hipMemcpyDeviceToHost);
+  HPCPERF_ROI_END_SYNC();  // tools/timing ROI: this variant's result is in host memory
   hpcperf_golden_output("distance.k1", gpu_distance, INSTANCES * INSTANCES, "i32");   // tools/golden: the checked output of k1
 
   printf("Average kernel execution time: %f (us)\n", elapsedTime / iterations);
@@ -277,19 +280,19 @@ int main(int argc, char **argv) {
 
   hpcperf_poison_distance(distance_device, gpu_distance, INSTANCES * INSTANCES * sizeof(int));
   start = std::chrono::steady_clock::now();
-  HPCPERF_ROI_BEGIN_SYNC();  // tools/timing ROI: this timed GPU region
+  HPCPERF_ROI_BEGIN_SYNC();  // tools/timing ROI: this variant's entry (its timed launches + its result copy-back)
   for (int n = 0; n < iterations; n++) {
     /* shared memory GPU kernel */
     hipMemset(distance_device, 0, INSTANCES * INSTANCES * sizeof(int));
     k2<<<dimGrid,dimBlock>>>(data_char_device, distance_device);
   }
   hipDeviceSynchronize();
-  HPCPERF_ROI_END_SYNC();
   end = std::chrono::steady_clock::now();
   elapsedTime = std::chrono::duration_cast<std::chrono::microseconds>(end - start).count();
 
   hipMemcpy(gpu_distance, distance_device,
              INSTANCES * INSTANCES * sizeof(int), hipMemcpyDeviceToHost);
+  HPCPERF_ROI_END_SYNC();  // tools/timing ROI: this variant's result is in host memory
   hpcperf_golden_output("distance.k2", gpu_distance, INSTANCES * INSTANCES, "i32");   // tools/golden: the checked output of k2
 
   printf("Average kernel execution time: %f (us)\n", elapsedTime / iterations);
@@ -302,19 +305,19 @@ int main(int argc, char **argv) {
 
   hpcperf_poison_distance(distance_device, gpu_distance, INSTANCES * INSTANCES * sizeof(int));
   start = std::chrono::steady_clock::now();
-  HPCPERF_ROI_BEGIN_SYNC();  // tools/timing ROI: this timed GPU region
+  HPCPERF_ROI_BEGIN_SYNC();  // tools/timing ROI: this variant's entry (its timed launches + its result copy-back)
   for (int n = 0; n < iterations; n++) {
     /* shared memory GPU kernel */
     hipMemset(distance_device, 0, INSTANCES * INSTANCES * sizeof(int));
     k3<<<dimGrid,dimBlock>>>(data_char_device, distance_device);
   }
   hipDeviceSynchronize();
-  HPCPERF_ROI_END_SYNC();
   end = std::chrono::steady_clock::now();
   elapsedTime = std::chrono::duration_cast<std::chrono::microseconds>(end - start).count();
 
   hipMemcpy(gpu_distance, distance_device,
              INSTANCES * INSTANCES * sizeof(int), hipMemcpyDeviceToHost);
+  HPCPERF_ROI_END_SYNC();  // tools/timing ROI: this variant's result is in host memory
   hpcperf_golden_output("distance.k3", gpu_distance, INSTANCES * INSTANCES, "i32");   // tools/golden: the checked output of k3
 
   printf("Average kernel execution time: %f (us)\n", elapsedTime / iterations);

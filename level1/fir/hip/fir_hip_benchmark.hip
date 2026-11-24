@@ -67,7 +67,8 @@ __global__ void fir_hip(float *input, float *output,
 }
 
 void FirHipBenchmark::Initialize() {
-  FirBenchmark::Initialize();
+  hipFree(0);  // tools/timing: device context (+ EAGER module load) before the ROI, input-independent
+  FirBenchmark::Initialize();  // loads / generates the input, then opens the ROI
   InitializeBuffers();
   InitializeData();
   // mem_manager_.reset(new HsaMemoryManager());

@@ -143,6 +143,8 @@ int main(int argc, char** argv){
 
 	verified = FALSE;		
 
+	hipFree(0);  // tools/timing: create the device context (+ EAGER module load) before the ROI, input-independent
+	HPCPERF_ROI_BEGIN_SYNC();  // tools/timing ROI (Level 1 rule): EP has no input data -- the multiplier, GPU set-up, the kernel, the partial sums copied back and reduced on the host
 	t1 = A;
 
 	for(i=0; i<MK+1; i++){
@@ -162,7 +164,6 @@ int main(int argc, char** argv){
 
 	timer_clear(PROFILING_TOTAL_TIME);
 	timer_start(PROFILING_TOTAL_TIME);
-	HPCPERF_ROI_BEGIN_SYNC();  // tools/timing ROI: the EP kernel
 
 	gpu_kernel<<<blocks_per_grid, 
 		threads_per_block>>>(q_device,
@@ -170,7 +171,6 @@ int main(int argc, char** argv){
 				sy_device,
 				an);
 
-	HPCPERF_ROI_END_SYNC();  // NPB's own timer stops before the kernel finishes; this does not
 	timer_stop(PROFILING_TOTAL_TIME);
 	tm = timer_read(PROFILING_TOTAL_TIME);		
 
@@ -188,6 +188,7 @@ int main(int argc, char** argv){
 	for(i=0; i<NQ; i++){
 		gc+=q[i];
 	}				
+	HPCPERF_ROI_END_SYNC();  // tools/timing ROI: the result (sx, sy, q, gc) is on the host
 
 	nit = 0;
 	verified = TRUE;

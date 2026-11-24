@@ -191,6 +191,8 @@ int main(int argc, char** argv)
 void run(int argc, char** argv)
 {
     init(argc, argv);
+    cudaFree(0);  // tools/timing: CUDA context (+ EAGER module load) before the ROI, input-independent
+    HPCPERF_ROI_BEGIN_SYNC();  // tools/timing ROI (Level 1 rule): from the generated wall in host memory: allocation, uploads, calc_path, the last row copied back
 
     /* --------------- pyramid parameters --------------- */
     int borderCols = (pyramid_height)*HALO;
@@ -210,12 +212,11 @@ void run(int argc, char** argv)
     cudaMemcpy(gpuWall, data+cols, sizeof(int)*(size-cols), cudaMemcpyHostToDevice);
 
 
-    HPCPERF_ROI_BEGIN_SYNC();  // tools/timing ROI: calc_path (all pyramid steps)
     int final_ret = calc_path(gpuWall, gpuResult, rows, cols, \
 	 pyramid_height, blockCols, borderCols);
 
-    HPCPERF_ROI_END_SYNC();
     cudaMemcpy(result, gpuResult[final_ret], sizeof(int)*cols, cudaMemcpyDeviceToHost);
+    HPCPERF_ROI_END_SYNC();  // tools/timing ROI: the checked result (the final DP row) is in host memory
     hpcperf_golden_output("result", result, cols, "i32");   // tools/golden: the checked output (the final DP row printed by BENCH_PRINT)
 
 

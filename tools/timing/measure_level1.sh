@@ -10,8 +10,11 @@
 # Protocol per case (tools/timing/lib/engine.sh has the details):
 #   1 warm-up run (discarded) + N clean runs (ROI timed by the markers, no profiler)
 #   + 1 profiled run (device activity clipped to the same markers).
-# The measured time is the ROI: the computation, without process start-up, set-up,
-# warm-up and verification. No CPU reference runs in a measurement: the benchmarks skip it
+# The measured time is the ROI (Level 1 rule, tools/timing/roi/README.md): from the input in host
+# memory to the checked result in host memory -- device allocation, uploads, the computation and the
+# result copy-back inside; process start-up, the device context (cudaFree(0) before BEGIN, modules
+# loaded with it under CUDA_MODULE_LOADING=EAGER) and verification outside; no in-process warm-up.
+# No CPU reference runs in a measurement: the benchmarks skip it
 # unless HPCPERF_CPU_REFERENCE=1 (tools/golden; never passed through the clean environment,
 # a reserved name for cases), and correctness is the separate golden check (tools/golden).
 # HPCPERF_SKIP_VERIFY=1 is still set: it switches off the checks that are not CPU references

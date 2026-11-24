@@ -62,7 +62,8 @@ __global__ void fir_cuda(float *input, float *output, float *coeff,
 }
 
 void FirCudaBenchmark::Initialize() {
-  FirBenchmark::Initialize();
+  cudaFree(0);  // tools/timing: device context (+ EAGER module load) before the ROI, input-independent
+  FirBenchmark::Initialize();  // loads / generates the input, then opens the ROI
   InitializeBuffers();
   InitializeData();
 }

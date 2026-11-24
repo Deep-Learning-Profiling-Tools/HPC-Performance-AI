@@ -105,6 +105,8 @@ int main(int argc, char* argv[])
 
   if (probe) probe_initial_v(v, v_new, x, y, x_points, y_points);
 
+  cudaFree(0);  // tools/timing: CUDA context (+ EAGER module load) before the ROI, input-independent
+  HPCPERF_ROI_BEGIN_SYNC();  // tools/timing ROI (Level 1 rule): from the initial fields in host memory: allocation, uploads, the time steps, u and v copied back
   double *d_u_new;
   cudaMalloc((void**)&d_u_new, grid_size);
 
@@ -134,7 +136,6 @@ int main(int argc, char* argv[])
 
   cudaDeviceSynchronize();
   auto start = std::chrono::steady_clock::now();
-  HPCPERF_ROI_BEGIN_SYNC();  // tools/timing ROI: this timed GPU region
 
   for(int itr = 0; itr < num_itrs; itr++){
 
@@ -150,13 +151,13 @@ int main(int argc, char* argv[])
   }
 
   cudaDeviceSynchronize();
-  HPCPERF_ROI_END_SYNC();
   auto end = std::chrono::steady_clock::now();
   auto time = std::chrono::duration_cast<std::chrono::nanoseconds>(end - start).count();
   printf("Total kernel execution time %f (s)\n", time * 1e-9f);
 
   cudaMemcpy(du, d_u, grid_size, cudaMemcpyDeviceToHost);
   cudaMemcpy(dv, d_v, grid_size, cudaMemcpyDeviceToHost);
+  HPCPERF_ROI_END_SYNC();  // tools/timing ROI: the checked result (u, v) is in host memory
   hpcperf_golden_output("du", du, (size_t)grid_elems, "f64");   // tools/golden: the checked outputs
   hpcperf_golden_output("dv", dv, (size_t)grid_elems, "f64");
 

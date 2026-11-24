@@ -125,6 +125,8 @@ void runTest( int argc, char** argv)
     for( int j=1; j< max_cols ; j++){    //please define your own sequence.
        input_itemsets[j] = rand() % 10 + 1;
 	}
+	cudaFree(0);  // tools/timing: CUDA context (+ EAGER module load) before the ROI, input-independent
+	HPCPERF_ROI_BEGIN_SYNC();  // tools/timing ROI (Level 1 rule): from the two generated sequences: the BLOSUM62 reference matrix, the gap boundary, allocation, uploads, both anti-diagonal sweeps, the DP matrix copied back, the host traceback (result.txt is written inside the traceback loop)
 
 
 	for (int i = 1 ; i < max_cols; i++){
@@ -152,7 +154,6 @@ void runTest( int argc, char** argv)
 
 	printf("Processing top-left matrix\n");
 	//process top-left matrix
-	HPCPERF_ROI_BEGIN_SYNC();  // tools/timing ROI: both anti-diagonal sweeps
 	for( int i = 1 ; i <= block_width ; i++){
 		dimGrid.x = i;
 		dimGrid.y = 1;
@@ -169,7 +170,6 @@ void runTest( int argc, char** argv)
 	}
 
 
-	HPCPERF_ROI_END_SYNC();
     cudaMemcpy(output_itemsets, matrix_cuda, sizeof(int) * size, cudaMemcpyDeviceToHost);
 	// tools/golden: the global alignment score of the two sequences, the DP cell (max_rows - 1, max_cols - 1). The
 	// upstream traceback below starts one row and one column earlier (max_rows - 2), so without this value the last DP
@@ -244,6 +244,7 @@ void runTest( int argc, char** argv)
 
 #endif
 
+	HPCPERF_ROI_END_SYNC();  // tools/timing ROI: the checked result (the score and the traceback) is in host memory
 	cudaFree(referrence_cuda);
 	cudaFree(matrix_cuda);
 

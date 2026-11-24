@@ -389,23 +389,24 @@ int main(int argc, char** argv){
 	printf(" Size:  %ld  (class %c)\n", (long)TOTAL_KEYS, CLASS);
 	printf(" Iterations:   %d\n", MAX_ITERATIONS);
 
+	hipFree(0);  // tools/timing: create the device context (+ EAGER module load) before the ROI, input-independent
+	HPCPERF_ROI_BEGIN_SYNC();  // tools/timing ROI (Level 1 rule): GPU set-up (allocation), the ranking iterations, the partial-verification count copied back; the key generation (untimed in NPB) is excluded
 	setup_gpu();
 
 #if defined(PROFILING)
 	timer_start(PROFILING_CREATE);
 #endif
 	/* generate random number sequence and subsequent keys on all procs */
+	HPCPERF_ROI_EXCLUDE_BEGIN_SYNC();  // tools/timing ROI: the input (the keys) is generated on the device -- input provision, not timed (NPB)
 	create_seq_gpu(314159265.00, /* random number gen seed */
 			1220703125.00); /* random number gen mult */
+	HPCPERF_ROI_EXCLUDE_END();  // create_seq_gpu ends with a device synchronize
 #if defined(PROFILING)
 	timer_stop(PROFILING_CREATE);
 #endif
 
-	/* 
-	 * do one interation for free (i.e., untimed) to guarantee initialization of  
-	 * all data and code pages and respective tables 
-	 */
-	rank_gpu(1);  
+	/* tools/timing (Level 1 ROI rule): NPB's untimed start-up ranking iteration (rank_gpu(1)) is removed -- no in-process
+	 * warm-up; the measurement's whole-process warm-up run replaces it. */
 
 	/* start verification counter */
 	passed_verification = 0;
@@ -420,12 +421,10 @@ int main(int argc, char** argv){
 	timer_start(PROFILING_TOTAL_TIME);
 #endif
 	/* this is the main iteration */
-	HPCPERF_ROI_BEGIN_SYNC();  // tools/timing ROI: the timed ranking iterations, not key generation / full_verify
 	for(iteration=1; iteration<=MAX_ITERATIONS; iteration++){
 		if(CLASS != 'S')printf( "        %ld\n", (long)iteration);		
 		rank_gpu(iteration);
 	}
-	HPCPERF_ROI_END_SYNC();
 #if defined(PROFILING)
 	timer_stop(PROFILING_RANK);
 #else
@@ -433,6 +432,7 @@ int main(int argc, char** argv){
 #endif
 
 	hipMemcpy(&passed_verification, passed_verification_device, size_passed_verification_device, hipMemcpyDeviceToHost);	
+	HPCPERF_ROI_END_SYNC();  // tools/timing ROI: the result (the partial-verification count) is on the host; full_verify is NPB's untimed check
 
 	/* 
 	 * this tests that keys are in sequence: sorting of last ranked key seq

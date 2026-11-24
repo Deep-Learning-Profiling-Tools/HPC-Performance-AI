@@ -25,8 +25,11 @@
 //  - Kokkos parallel_scan (rowmap prefix sum) is replaced by an equivalent
 //    hierarchical exclusive scan; Kokkos' occupancy-recommended team size is
 //    fixed at 8 warps/block (256 threads).
-//  - Input rows are sorted on the host during (untimed) setup; upstream sorts
-//    on device with KokkosSparse::sort_crs_matrix, also untimed.
+//  - Input rows are sorted on the host; upstream sorts on device with
+//    KokkosSparse::sort_crs_matrix, untimed in perf_test. The sorted algorithm
+//    needs sorted rows and the generator's are not, and the sort can be
+//    optimized (on the device, or the unsorted algorithm), so under the
+//    Level 1 rule it is inside the ROI (owner decision, 2026-11-10).
 //
 // Validation (added; upstream perf_test has no check): C is recomputed on the
 // CPU with the same merge order and compared exactly (structure) and
@@ -293,7 +296,9 @@ int main(int argc, char** argv)
   kk_sparseMatrix_generate(m, n, nnzA, 0, (n + 3) / 3, Aval, Arow, Acol);
   kk_sparseMatrix_generate(m, n, nnzB, 0, (n + 3) / 3, Bval, Brow, Bcol);
 
-  // ----- sorted algorithm: sort rows (untimed setup; upstream sort_crs_matrix)
+  cudaFree(0);  // tools/timing: CUDA context (+ EAGER module load) before the ROI, input-independent
+  HPCPERF_ROI_BEGIN_SYNC();  // tools/timing ROI (Level 1 rule): from the generated A and B in host memory: row sort, allocation, uploads, every repetition of symbolic + numeric (incl. the nnzC copy and C's allocation), C copied back
+  // ----- sorted algorithm: sort rows (upstream sort_crs_matrix; inside the Level 1 ROI)
   auto sort_rows = [](Ordinal rows, std::vector<Offset>& rp, std::vector<Ordinal>& ci, std::vector<Scalar>& v) {
     std::vector<std::pair<Ordinal, Scalar>> tmp;
     for (Ordinal i = 0; i < rows; i++) {
@@ -337,7 +342,6 @@ int main(int argc, char** argv)
   Offset nnzC = 0;
   double symbolicTime = 0, numericTime = 0;
 
-  HPCPERF_ROI_BEGIN_SYNC();  // tools/timing ROI: symbolic + numeric, all repetitions
   for (int rep = 0; rep < repeat; rep++) {
     // -------- symbolic --------
     auto t0 = std::chrono::steady_clock::now();
@@ -367,17 +371,17 @@ int main(int argc, char** argv)
     numericTime += std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
   }
 
-  HPCPERF_ROI_END_SYNC();
   printf("Mean total time:    %f\n", (symbolicTime + numericTime) / repeat);
   printf("Mean symbolic time: %f\n", symbolicTime / repeat);
   printf("Mean numeric time:  %f\n", numericTime / repeat);
   printf("C has %zu entries.\n", (size_t)nnzC);
 
-  // C back to the host (after the ROI; D2H only) and captured: the outputs the check below compares
+  // C back to the host (the last step of the ROI) and captured: the outputs the check below compares
   std::vector<Offset> Crow(m + 1); std::vector<Ordinal> Ccol(nnzC); std::vector<Scalar> Cval(nnzC);
   GPU_CHECK(cudaMemcpy(Crow.data(), dCrow, (m + 1) * sizeof(Offset), cudaMemcpyDeviceToHost));
   GPU_CHECK(cudaMemcpy(Ccol.data(), dCcol, nnzC * sizeof(Ordinal), cudaMemcpyDeviceToHost));
   GPU_CHECK(cudaMemcpy(Cval.data(), dCval, nnzC * sizeof(Scalar), cudaMemcpyDeviceToHost));
+  HPCPERF_ROI_END_SYNC();  // tools/timing ROI: the checked result (C) is in host memory
   {
     static_assert(sizeof(Offset) == 8 && sizeof(Ordinal) == 4, "golden dtypes u64 / i32");
     const uint64_t nnzC_u64 = nnzC;

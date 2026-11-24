@@ -31,6 +31,7 @@
  *   DEALINGS WITH THE SOFTWARE.
  */
 
+#include "hpcperf_roi.h"  // tools/timing ROI markers (Level 1 rule: the ROI opens in Initialize())
 #include "aes_benchmark.h"
 #include "hpcperf_golden.h"
 #include <inttypes.h>
@@ -42,6 +43,7 @@ void AesBenchmark::Initialize() {
 
   LoadKey();
 
+  HPCPERF_ROI_BEGIN_SYNC();  // tools/timing ROI (Level 1 rule): from the input (plaintext, key) loaded above: output buffers, the backend's device set-up, the timed Run() repetitions; closed in BenchmarkRunner::Run
   InitiateCiphertext(&ciphertext_);
 }
 

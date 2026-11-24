@@ -60,6 +60,8 @@ int main(int argc, char** argv)
     array[i]=rand()%2;
     checksum+=array[i];
   }
+  cudaFree(0);  // tools/timing: CUDA context (+ EAGER module load) before the ROI, input-independent
+  HPCPERF_ROI_BEGIN_SYNC();  // tools/timing ROI (Level 1 rule): first entry = the shared set-up from the generated array: device query, allocation, upload; then one entry per kernel variant and block size (the timed launches + its sum copied back)
 
   // Declare timers
   std::chrono::high_resolution_clock::time_point t1, t2;
@@ -78,12 +80,8 @@ int main(int argc, char** argv)
   cudaMemcpy(in,array,arrayLength*sizeof(int),cudaMemcpyHostToDevice);
   cudaDeviceSynchronize();
 
-  // warmup
-  for(int i=0;i<N;i++) {
-    cudaMemset(out,0,sizeof(int));
-    atomic_reduction<<< dim3(2048), dim3(256) >>>(in,out,arrayLength);
-  }
-  cudaDeviceSynchronize();
+  // tools/timing (Level 1 ROI rule): upstream's N untimed warm-up launches are removed -- no in-process warm-up (the measurement's whole-process warm-up run replaces it)
+  HPCPERF_ROI_END_SYNC();  // tools/timing ROI: the shared set-up entry
 
   float GB=(float)arrayLength*sizeof(int)*N;
   int sum;
@@ -104,12 +102,12 @@ int main(int argc, char** argv)
       kernel_name<<< dim3(grid_size), dim3(block_size) >>>(in,out,arrayLength); \
     } \
     cudaDeviceSynchronize(); \
-    HPCPERF_ROI_END_SYNC(); \
     t2 = std::chrono::high_resolution_clock::now(); \
     times =  std::chrono::duration_cast<std::chrono::duration<double> >(t2 - t1).count(); \
     std::cout << "Thread block size: " <<  block_size << ", "; \
     std::cout << "The average performance of reduction is "<< 1.0E-09 * GB/times<<" GBytes/sec"<<std::endl; \
     cudaMemcpy(&sum,out,sizeof(int),cudaMemcpyDeviceToHost); \
+    HPCPERF_ROI_END_SYNC();  /* tools/timing ROI: this variant's sum is in host memory */ \
     { /* tools/golden: the checked output (one int per kernel variant and block size) */ \
       char hpcperf_name[96]; \
       snprintf(hpcperf_name, sizeof(hpcperf_name), "sum.%s.b%d", #kernel_name, block_size); \

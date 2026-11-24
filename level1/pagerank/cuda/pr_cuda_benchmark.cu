@@ -44,7 +44,8 @@
 #include <cstring>
 
 void PrCudaBenchmark::Initialize() {
-  PrBenchmark::Initialize();
+  cudaFree(0);  // tools/timing: device context (+ EAGER module load) before the ROI, input-independent
+  PrBenchmark::Initialize();  // loads / generates the input, then opens the ROI
 
   cudaMalloc(&device_row_offsets, (num_nodes_ + 1) * sizeof(uint32_t));
   cudaMalloc(&device_column_numbers, (num_connections_) * sizeof(uint32_t));

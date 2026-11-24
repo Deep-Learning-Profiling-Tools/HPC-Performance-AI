@@ -38,6 +38,7 @@
  * DEALINGS WITH THE SOFTWARE.
  */
 
+#include "hpcperf_roi.h"  // tools/timing ROI markers (Level 1 rule: the ROI opens in Initialize())
 #include "fir_benchmark.h"
 #include "hpcperf_golden.h"
 #include "hpcperf_measure.h"
@@ -70,6 +71,8 @@ void FirBenchmark::Initialize() {
     coeff_[i] =
         static_cast<float>(rand_r(&seed)) / static_cast<float>(RAND_MAX);
   }
+
+  HPCPERF_ROI_BEGIN_SYNC();  // tools/timing ROI (Level 1 rule): from the input (signal, coefficients) generated above: output buffers, the backend's device set-up, the timed Run() repetitions; closed in BenchmarkRunner::Run
 }
 
 // tools/golden: the filtered signal Verify() compares with the CPU FIR (written back

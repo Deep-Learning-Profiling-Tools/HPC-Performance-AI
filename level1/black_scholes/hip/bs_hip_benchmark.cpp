@@ -98,7 +98,8 @@ __global__ void bs_hip(float *rand_array,
 }
 
 void BsHipBenchmark::Initialize() {
-  BsBenchmark::Initialize();
+  hipFree(0);  // tools/timing: device context (+ EAGER module load) before the ROI, input-independent
+  BsBenchmark::Initialize();  // loads / generates the input, then opens the ROI
 
   hipMalloc(&d_rand_array_, num_tiles_ * tile_size_ * sizeof(float));
   hipMalloc(&d_call_price_, num_tiles_ * tile_size_ * sizeof(float));

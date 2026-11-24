@@ -196,6 +196,8 @@ void Test()
       (ALGORITHM == BLOCK_SCAN_RAKING) ? 0 : (ALGORITHM == BLOCK_SCAN_RAKING_MEMOIZE) ? 1 : 2;
   const unsigned long long probe_seed = 0x5EED5CA9ull ^ (probe_alg << 32) ^ BLOCK_THREADS;   // per variant
   int h_aggregate = g_probe ? InitializeProbe(h_in, h_reference, TILE_SIZE, probe_seed) : Initialize(h_in, h_reference, TILE_SIZE);
+  hipFree(0);  // tools/timing: device context before the ROI, input-independent
+  HPCPERF_ROI_BEGIN_SYNC();  // tools/timing ROI (Level 1 rule): per variant: from its generated tile -- allocation, upload, the timed launches, the result copied back
 
   // Initialize device arrays
   int *d_in           = NULL;
@@ -219,40 +221,20 @@ void Test()
       (ALGORITHM == BLOCK_SCAN_RAKING) ? "BLOCK_SCAN_RAKING" : (ALGORITHM == BLOCK_SCAN_RAKING_MEMOIZE) ? "BLOCK_SCAN_RAKING_MEMOIZE" : "BLOCK_SCAN_WARP_SCANS",
       TILE_SIZE, repeat, grid_size, BLOCK_THREADS, ITEMS_PER_THREAD);
 
-  // Run aggregate/prefix kernel
-  for (int i = 0; i < 100; ++i) {
-    BlockPrefixSumKernel<BLOCK_THREADS, ITEMS_PER_THREAD, ALGORITHM><<<grid_size, BLOCK_THREADS>>>(
-        d_in,
-        d_out);
+  // tools/timing (Level 1 ROI rule): upstream's 100 untimed warm-up launches are removed -- no in-process warm-up (the measurement's whole-process warm-up run replaces it)
 
-    // Check results for the first warmup run (HPCPERF_CPU_REFERENCE=1 only, golden make)
-    if (i == 0 && !hpcperf_cpu_reference_enabled()) {
-      printf("SKIP_VERIFY\n");
-    } else if (i == 0) {
-      printf("\tOutput items: ");
-      int compare = CompareDeviceResults(h_reference, d_out, TILE_SIZE);
-      printf("%s\n", compare ? "FAIL" : "PASS");
-
-      // Check total aggregate
-      printf("\tAggregate: ");
-      compare = CompareDeviceResults(&h_aggregate, d_out + TILE_SIZE, 1);
-      printf("%s\n", compare ? "FAIL" : "PASS");
-    }
-  }
-  GPU_CHECK(hipDeviceSynchronize());
-
-  // tools/golden: poison d_out on the device and in the host copy (all-ones bytes, -1 in every int) after the
-  // warm-up launches (whose first one the CPU check above compares) and before the timed region, outside the ROI
-  // and the chrono timer. Every launch rewrites all TILE_SIZE + 1 ints of d_out, so correct timed launches
-  // overwrite the poison; timed launches that do not run leave -1 in the capture below instead of the identical
-  // result of the warm-up launches.
+  HPCPERF_ROI_EXCLUDE_BEGIN_SYNC();  // tools/timing ROI: the golden poison is not part of the computation
+  // tools/golden: poison d_out on the device and in the host copy (all-ones bytes, -1 in every int) before the
+  // timed launches, excluded from the ROI and outside the chrono timer. Every launch rewrites all TILE_SIZE + 1
+  // ints of d_out, so correct timed launches overwrite the poison; timed launches that do not run leave -1 in
+  // the capture below.
   GPU_CHECK(hipMemset(d_out, 0xFF, sizeof(int) * (TILE_SIZE + 1)));
   memset(h_gpu, 0xFF, sizeof(int) * (TILE_SIZE + 1));
   GPU_CHECK(hipDeviceSynchronize());
+  HPCPERF_ROI_EXCLUDE_END();
 
   // Run this several times and average the performance results
   auto start = std::chrono::steady_clock::now();
-  HPCPERF_ROI_BEGIN_SYNC();  // tools/timing ROI: this timed GPU region
   for (int i = 0; i < repeat; ++i)
   {
     // Run aggregate/prefix kernel
@@ -261,14 +243,28 @@ void Test()
         d_out);
   }
   GPU_CHECK(hipDeviceSynchronize());
-  HPCPERF_ROI_END_SYNC();
   auto end = std::chrono::steady_clock::now();
   auto elapsed = std::chrono::duration_cast<std::chrono::nanoseconds>(end - start).count();
 
   // tools/golden: the checked output of this variant = d_out after the timed launches (the last one), i.e. the
-  // TILE_SIZE exclusive prefix sums followed by the aggregate -- bit-identical to the first warm-up launch's
-  // output that the CPU check compares; a D2H copy after the ROI and the timer
+  // TILE_SIZE exclusive prefix sums followed by the aggregate (what the CPU check below compares); the D2H
+  // copy is the last step of the ROI
   GPU_CHECK(hipMemcpy(h_gpu, d_out, sizeof(int) * (TILE_SIZE + 1), hipMemcpyDeviceToHost));
+  HPCPERF_ROI_END_SYNC();  // tools/timing ROI: this variant's result is in host memory
+  // Check results (HPCPERF_CPU_REFERENCE=1 only, golden make) -- since the Level 1 ROI rule on the
+  // timed launches' output, after the ROI (upstream checked the first of its 100 warm-up launches)
+  if (!hpcperf_cpu_reference_enabled()) {
+    printf("SKIP_VERIFY\n");
+  } else {
+    printf("\tOutput items: ");
+    int compare = CompareDeviceResults(h_reference, d_out, TILE_SIZE);
+    printf("%s\n", compare ? "FAIL" : "PASS");
+
+    // Check total aggregate
+    printf("\tAggregate: ");
+    compare = CompareDeviceResults(&h_aggregate, d_out + TILE_SIZE, 1);
+    printf("%s\n", compare ? "FAIL" : "PASS");
+  }
   {
     char hpcperf_name[96];
     snprintf(hpcperf_name, sizeof(hpcperf_name), "scan.%s.t%d.i%d",

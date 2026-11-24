@@ -82,7 +82,6 @@ std::pair<std::string,int*> bwt_with_suffix_array(const std::string sequence) {
   char* d_sequence;
   hipMalloc(&d_sequence, n * sizeof(char));
   hipMemcpy(d_sequence, sequence.c_str(), n * sizeof(char), hipMemcpyHostToDevice);
-  HPCPERF_ROI_BEGIN_SYNC();  // tools/timing ROI: bitonic sort of the rotations + reconstruct
   for (int k = 2; k <= table_size; k <<= 1) {
     for (int j = k >> 1; j > 0; j = j >> 1) {
       bitonic_sort_step<<<numBlocks,blockSize>>>(d_table, table_size, j, k, d_sequence, n);
@@ -93,7 +92,6 @@ std::pair<std::string,int*> bwt_with_suffix_array(const std::string sequence) {
   hipMalloc(&d_transformed_sequence, seq_size_bytes);
   numBlocks = (n + blockSize - 1) / blockSize;
   reconstruct_sequence<<<numBlocks,blockSize>>>(d_table, d_sequence, d_transformed_sequence, n);
-  HPCPERF_ROI_END_SYNC();
   char* transformed_sequence_cstr = (char*) malloc(seq_size_bytes);
 
   hipMemcpy(transformed_sequence_cstr, d_transformed_sequence, seq_size_bytes, hipMemcpyDeviceToHost);
@@ -107,6 +105,11 @@ std::pair<std::string,int*> bwt_with_suffix_array(const std::string sequence) {
 
   return std::make_pair(transformed_sequence, table);
 }
+
+// tools/timing: creates the device context before the ROI (common/main.cpp calls it right before
+// HPCPERF_ROI_BEGIN_SYNC; the whole bwt() call, from the generated sequence to the returned transform,
+// is the ROI)
+void hpcperf_device_init() { hipFree(0); }
 
 std::string bwt(const std::string sequence) {
   auto data = bwt_with_suffix_array(sequence);

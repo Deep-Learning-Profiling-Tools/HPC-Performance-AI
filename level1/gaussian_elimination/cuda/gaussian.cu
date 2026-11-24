@@ -157,6 +157,8 @@ int main(int argc, char *argv[])
     }
 
     //InitProblemOnce(filename);
+    cudaFree(0);  // tools/timing: CUDA context (+ EAGER module load) before the ROI, input-independent
+    HPCPERF_ROI_BEGIN_SYNC();  // tools/timing ROI (Level 1 rule): from the matrix and right-hand side in host memory: multiplier init, allocation, uploads, the Fan1/Fan2 elimination, copies back, host back substitution
     InitPerRun();
     //begin timing
     struct timeval time_start;
@@ -170,6 +172,7 @@ int main(int argc, char *argv[])
     gettimeofday(&time_end, NULL);
     unsigned int time_total = (time_end.tv_sec * 1000000 + time_end.tv_usec) - (time_start.tv_sec * 1000000 + time_start.tv_usec);
     
+    HPCPERF_ROI_EXCLUDE_BEGIN();  // tools/timing ROI: printing the eliminated matrices (bulk output), not part of the result
     if (verbose) {
         printf("Matrix m is: \n");
         PrintMat(m, Size, Size);
@@ -180,7 +183,9 @@ int main(int argc, char *argv[])
         printf("Array b is: \n");
         PrintAry(b, Size);
     }
+    HPCPERF_ROI_EXCLUDE_END();
     BackSub();
+    HPCPERF_ROI_END_SYNC();  // tools/timing ROI: the result (the solution x = finalVec, by host back substitution) is in host memory
     if (verbose) {
         printf("The final solution is: \n");
         PrintAry(finalVec,Size);
@@ -362,7 +367,6 @@ void ForwardSub()
     // begin timing kernels
     struct timeval time_start;
     gettimeofday(&time_start, NULL);
-	HPCPERF_ROI_BEGIN_SYNC();  // tools/timing ROI: the Fan1/Fan2 elimination loop
 	for (t=0; t<(Size-1); t++) {
 		Fan1<<<dimGrid,dimBlock>>>(m_cuda,a_cuda,Size,t);
 		cudaDeviceSynchronize();
@@ -370,7 +374,6 @@ void ForwardSub()
 		cudaDeviceSynchronize();
 		checkCUDAError("Fan2");
 	}
-	HPCPERF_ROI_END_SYNC();
 	// end timing kernels
 	struct timeval time_end;
     gettimeofday(&time_end, NULL);
@@ -380,9 +383,11 @@ void ForwardSub()
 	cudaMemcpy(m, m_cuda, Size * Size * sizeof(float),cudaMemcpyDeviceToHost );
 	cudaMemcpy(a, a_cuda, Size * Size * sizeof(float),cudaMemcpyDeviceToHost );
 	cudaMemcpy(b, b_cuda, Size * sizeof(float),cudaMemcpyDeviceToHost );
+	HPCPERF_ROI_EXCLUDE_BEGIN_SYNC();  // tools/timing ROI: device clean-up, not part of the result
 	cudaFree(m_cuda);
 	cudaFree(a_cuda);
 	cudaFree(b_cuda);
+	HPCPERF_ROI_EXCLUDE_END();
 }
 
 /*------------------------------------------------------

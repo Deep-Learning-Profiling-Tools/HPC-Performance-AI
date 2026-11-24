@@ -46,7 +46,8 @@
 #include <cstring>
 
 void PrHipBenchmark::Initialize() {
-  PrBenchmark::Initialize();
+  hipFree(0);  // tools/timing: device context (+ EAGER module load) before the ROI, input-independent
+  PrBenchmark::Initialize();  // loads / generates the input, then opens the ROI
   hipMalloc(&device_row_offsets, (num_nodes_ + 1) * sizeof(uint32_t));
   hipMalloc(&device_column_numbers, (num_connections_) * sizeof(uint32_t));
   hipMalloc(&device_values, (num_connections_) * sizeof(float));

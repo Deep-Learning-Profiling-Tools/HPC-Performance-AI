@@ -345,27 +345,13 @@ int main(int argc, char** argv){
 	boolean verified;
 	char class_npb;	
 
-	/*
-	 * ---------------------------------------------------------------------
-	 * run the entire problem once to make sure all data is touched. 
-	 * this reduces variable startup costs, which is important for such a 
-	 * short benchmark. the other NPB 2 implementations are similar. 
-	 * ---------------------------------------------------------------------
-	 */	
+	/* tools/timing (Level 1 ROI rule): NPB's untimed start-up pass over the whole problem (init_ui, index map, initial conditions, FFT tables, one forward FFT,
+	 * "to make sure all data is touched") is removed -- no in-process
+	 * warm-up; the measurement's whole-process warm-up run replaces it. */
 	setup();
+	cudaFree(0);  // tools/timing: create the device context (+ EAGER module load) before the ROI, input-independent
+	HPCPERF_ROI_BEGIN_SYNC();  // tools/timing ROI (Level 1 rule): NPB FT times all of its operations (input = the class): GPU set-up (allocation), index map, initial conditions, FFT tables, forward FFT, the evolve/FFT/checksum iterations, the checksums copied back
 	setup_gpu();
-	init_ui_gpu(u0_device, u1_device, twiddle_device);
-#pragma omp parallel
-	{
-		if(omp_get_thread_num()==TASK_INDEXMAP){
-			compute_indexmap_gpu(twiddle_device);
-		}else if(omp_get_thread_num()==TASK_INITIAL_CONDITIONS){
-			compute_initial_conditions_gpu(u1_device);
-		}else if(omp_get_thread_num()==TASK_INIT_UI){
-			fft_init_gpu(MAXDIM);
-		}		
-	}cudaDeviceSynchronize();
-	fft_gpu(1, u1_device, u0_device);
 
 	/*
 	 * ---------------------------------------------------------------------
@@ -402,7 +388,6 @@ int main(int argc, char** argv){
 			fft_init_gpu(MAXDIM);
 		}		
 	}cudaDeviceSynchronize();
-	HPCPERF_ROI_BEGIN_SYNC();  // tools/timing ROI: forward FFT + evolve/FFT/checksum iterations; not the set-up or verify()
 	fft_gpu(1, u1_device, u0_device);
 	for(iter=1; iter<=niter; iter++){
 		evolve_gpu(u0_device, u1_device, twiddle_device);
@@ -410,8 +395,8 @@ int main(int argc, char** argv){
 		checksum_gpu(iter, u1_device);
 	}
 
-	HPCPERF_ROI_END_SYNC();
 	cudaMemcpy(sums, sums_device, size_sums_device, cudaMemcpyDeviceToHost);
+	HPCPERF_ROI_END_SYNC();  // tools/timing ROI: the result (the checksums) is on the host
 	for(iter=1; iter<=niter; iter++){
 		printf("T = %5d     Checksum = %22.12e %22.12e\n", iter, sums[iter].real, sums[iter].imag);
 	}		

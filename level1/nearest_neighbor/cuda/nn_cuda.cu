@@ -101,6 +101,8 @@ int main(int argc, char* argv[])
 
     int numRecords = loadData(filename,records,locations);
     if (resultsCount > numRecords) resultsCount = numRecords;
+    cudaFree(0);  // tools/timing: CUDA context (+ EAGER module load) before the ROI, input-independent
+    HPCPERF_ROI_BEGIN_SYNC();  // tools/timing ROI (Level 1 rule): from the records loaded from the file: launch configuration, allocation, upload, distance kernel, distances copied back, host k-nearest selection
 
     //for(i=0;i<numRecords;i++)
     //  printf("%s, %f, %f\n",(records[i].recString),locations[i].lat,locations[i].lng);
@@ -169,7 +171,6 @@ int main(int argc, char* argv[])
     /**
     * Execute kernel
     */
-    HPCPERF_ROI_BEGIN_SYNC();  // tools/timing ROI: distance kernel, copy back, host k-nearest selection
     euclid<<< gridDim, threadsPerBlock >>>(d_locations,d_distances,numRecords,lat,lng);
     cudaDeviceSynchronize();
 

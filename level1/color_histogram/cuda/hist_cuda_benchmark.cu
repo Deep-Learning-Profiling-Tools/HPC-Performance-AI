@@ -75,7 +75,8 @@ __global__ void Histogram(uint32_t *pixels, uint32_t *histogram,
 }
 
 void HistCudaBenchmark::Initialize() {
-  HistBenchmark::Initialize();
+  cudaFree(0);  // tools/timing: device context (+ EAGER module load) before the ROI, input-independent
+  HistBenchmark::Initialize();  // loads / generates the input, then opens the ROI
 
   cudaMalloc(&d_pixels_, num_pixel_ * sizeof(uint32_t));
   cudaMalloc(&d_histogram_, num_color_ * sizeof(uint32_t));

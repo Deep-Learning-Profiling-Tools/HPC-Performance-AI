@@ -73,6 +73,8 @@ int main(int argc, char* argv[])
     g[i] = dist(gen);
     r[i] = p[i] = dist(gen);
   }
+  hipFree(0);  // tools/timing: device context before the ROI, input-independent
+  HPCPERF_ROI_BEGIN_SYNC();  // tools/timing ROI (Level 1 rule): from the generated vectors in host memory: allocation, uploads, the repeated launches, p copied back
 
   float *d_m, *d_v, *d_g, *d_p;
 
@@ -104,7 +106,6 @@ int main(int argc, char* argv[])
 
   hipDeviceSynchronize();
   auto start = std::chrono::steady_clock::now();
-  HPCPERF_ROI_BEGIN_SYNC();  // tools/timing ROI: this timed GPU region
 
   for (int i = 0; i < repeat; i++) {
     adam<float, float><<<grids, blocks>>> (
@@ -120,12 +121,12 @@ int main(int argc, char* argv[])
   }
 
   hipDeviceSynchronize();
-  HPCPERF_ROI_END_SYNC();
   auto end = std::chrono::steady_clock::now();
   auto time = std::chrono::duration_cast<std::chrono::nanoseconds>(end - start).count();
   printf("Average kernel execution time %f (ms)\n", time * 1e-6f / repeat);
 
   hipMemcpy(p, d_p, size_bytes, hipMemcpyDeviceToHost); 
+  HPCPERF_ROI_END_SYNC();  // tools/timing ROI: the checked result (p) is in host memory
   hpcperf_golden_output("p", p, vector_size, "f32");   // tools/golden: the checked output
 
   hipFree(d_p);

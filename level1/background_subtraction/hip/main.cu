@@ -99,6 +99,8 @@ int main(int argc, char* argv[]) {
   unsigned char *Tn = (unsigned char*) malloc (imgSize_bytes);
   unsigned char *Tn_ref = (unsigned char*) malloc (imgSize_bytes);
 
+  hipFree(0);  // tools/timing: device context before the ROI, input-independent
+  HPCPERF_ROI_BEGIN_SYNC();  // tools/timing ROI (Level 1 rule): from the frame size: allocation, the initial background/threshold uploaded (their generation excluded), the frame loop (frame generation excluded, frame upload inside), Tn/Bn copied back
   unsigned char *d_Img, *d_Img1, *d_Img2;
   unsigned char *d_Bn, *d_Mp, *d_Tn;
   hipMalloc((void**)&d_Img, imgSize_bytes);
@@ -108,6 +110,7 @@ int main(int argc, char* argv[]) {
   hipMalloc((void**)&d_Mp, imgSize_bytes);
   hipMalloc((void**)&d_Tn, imgSize_bytes);
 
+  HPCPERF_ROI_EXCLUDE_BEGIN_SYNC();  // tools/timing ROI: generating the initial background (input provision)
   std::mt19937 generator( 123 );
   std::uniform_int_distribution<int> distribute( 0, 255 );
 
@@ -115,6 +118,7 @@ int main(int argc, char* argv[]) {
     Bn_ref[j] = Bn[j] = distribute(generator);
     Tn_ref[j] = Tn[j] = 128;
   }
+  HPCPERF_ROI_EXCLUDE_END();
 
   hipMemcpy(d_Bn, Bn, imgSize_bytes, hipMemcpyHostToDevice);
   hipMemcpy(d_Tn, Tn, imgSize_bytes, hipMemcpyHostToDevice);
@@ -124,7 +128,6 @@ int main(int argc, char* argv[]) {
 
   long time = 0;
 
-  HPCPERF_ROI_BEGIN_SYNC();  // tools/timing ROI: the frame loop; frame generation and CPU reference excluded
   for (int i = 0; i < repeat; i++) {
 
     HPCPERF_ROI_EXCLUDE_BEGIN();  // synthetic frame generation (a camera in real use)
@@ -171,13 +174,13 @@ int main(int argc, char* argv[]) {
       HPCPERF_ROI_EXCLUDE_END();
     }
   }
-  HPCPERF_ROI_END_SYNC();
 
   float kernel_time = (repeat <= 2) ? 0 : (time * 1e-3f) / (repeat - 2);
   printf("Average kernel execution time: %f (us)\n", kernel_time);
 
   hipMemcpy(Tn, d_Tn, imgSize_bytes, hipMemcpyDeviceToHost);
   hipMemcpy(Bn, d_Bn, imgSize_bytes, hipMemcpyDeviceToHost);
+  HPCPERF_ROI_END_SYNC();  // tools/timing ROI: the checked result (Tn, Bn) is in host memory
   hpcperf_golden_output("Tn", Tn, imgSize, "u8");   // tools/golden: the checked outputs
   hpcperf_golden_output("Bn", Bn, imgSize, "u8");
 

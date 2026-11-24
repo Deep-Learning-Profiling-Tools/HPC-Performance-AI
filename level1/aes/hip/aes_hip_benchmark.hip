@@ -39,7 +39,8 @@
 #include <memory>
 
 void AesHipBenchmark::Initialize() {
-  AesBenchmark::Initialize();
+  hipFree(0);  // tools/timing: device context (+ EAGER module load) before the ROI, input-independent
+  AesBenchmark::Initialize();  // loads / generates the input, then opens the ROI
 
   hipMalloc(&d_ciphertext_, text_length_ * sizeof(uint8_t));
   hipMalloc(&d_key_, kExpandedKeyLengthInBytes);

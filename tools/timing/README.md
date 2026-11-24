@@ -62,7 +62,10 @@ HPCPERF_ROI_END_SYNC();              /* before verification and final output */
 
 Inside the ROI: every step's work, including per-step copies, halo exchanges and
 per-step scalar diagnostics. Outside or excluded: start-up, input set-up and its
-one-time upload, warm-up, verification, bulk output. The markers are a no-op
+one-time upload, warm-up, verification, bulk output. **Level 1 since 2026-11-09** follows its own
+rule ([roi/README.md](roi/README.md), "Level 1 rule"): from the input in host memory to the checked
+result in host memory -- device allocation, uploads and the result copy-back inside, the device
+context (`cudaFree(0)` + `CUDA_MODULE_LOADING=EAGER`) outside, no in-process warm-up. The markers are a no-op
 unless measuring, so builds, ctest and `validate.sh` are unchanged. The API
 (C/C++, Fortran, Python), the placement rule and how to onboard an application:
 [roi/README.md](roi/README.md). All 50 Level 1 benchmarks (CUDA and HIP sources)

@@ -222,6 +222,8 @@ int main(int argc, char** argv)
 
   // ------------------------- GPU (upstream Base_CUDA) ----------------------
   Data g; setUp(g, size, probe);
+  GPU_CHECK(cudaFree(0));  // tools/timing: CUDA context (+ EAGER module load) before the ROI, input-independent
+  HPCPERF_ROI_BEGIN_SYNC();  // tools/timing ROI (Level 1 rule): from the generated input in host memory: allocation, upload, the timed repetitions, result copy-back
 #define DDECL(n) Real_ptr d_##n;
   ENERGY_ARRAYS(DDECL)
 #undef DDECL
@@ -230,7 +232,6 @@ int main(int argc, char** argv)
   ENERGY_ARRAYS(DALLOC)
 #undef DALLOC
 
-  HPCPERF_ROI_BEGIN();  // tools/timing ROI: the timed repetition loop
   for (Index_type irep = 0; irep < run_reps; ++irep) {
     const size_t grid_size = RP_DIVIDE_CEILING_INT(iend, block_size);
     energycalc1<<<grid_size, block_size>>>(d_e_new, d_e_old, d_delvc,
@@ -252,9 +253,9 @@ int main(int argc, char** argv)
   }
   GPU_CHECK(cudaGetLastError());
   GPU_CHECK(cudaDeviceSynchronize());
-  HPCPERF_ROI_END();
   GPU_CHECK(cudaMemcpy(g.e_new, d_e_new, bytes, cudaMemcpyDeviceToHost));
   GPU_CHECK(cudaMemcpy(g.q_new, d_q_new, bytes, cudaMemcpyDeviceToHost));
+  HPCPERF_ROI_END_SYNC();  // tools/timing ROI: the checked result is in host memory
   hpcperf_golden_output("e_new", g.e_new, size, "f64");   // tools/golden: the checked outputs
   hpcperf_golden_output("q_new", g.q_new, size, "f64");
 #define DFREE(n) cudaFree(d_##n);

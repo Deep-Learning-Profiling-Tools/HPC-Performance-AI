@@ -97,6 +97,8 @@ int main(int argc, char *argv[]) {
 
   int repeat = atoi(argv[5]);
 
+  hipFree(0);  // tools/timing: device context before the ROI, input-independent
+  HPCPERF_ROI_BEGIN_SYNC();  // tools/timing ROI (Level 1 rule): first entry = the shared set-up: allocation, the image (its generation excluded) uploaded; then one entry per filter radius (the timed launches + its image copied back)
   float *d_src, *d_dst;
   hipMalloc((void**)&d_dst, img_size * sizeof(float));
   hipMalloc((void**)&d_src, img_size * sizeof(float));
@@ -106,30 +108,33 @@ int main(int argc, char *argv[]) {
   float *h_dst = (float*) malloc (img_size * sizeof(float));
   float *r_dst = (float*) malloc (img_size * sizeof(float));
 
+  HPCPERF_ROI_EXCLUDE_BEGIN();  // tools/timing ROI: generating the image (input provision)
   srand(123);
   for (int i = 0; i < img_size; i++)
     h_src[i] = rand() % 256;
+  HPCPERF_ROI_EXCLUDE_END();
 
   hipMemcpy(d_src, h_src, img_size * sizeof(float), hipMemcpyHostToDevice); 
+  HPCPERF_ROI_END_SYNC();  // tools/timing ROI: the shared set-up entry
 
   dim3 threads (16, 16);
   dim3 blocks ((w+15)/16, (h+15)/16);
 
   hipDeviceSynchronize();
   auto start = std::chrono::steady_clock::now();
-  HPCPERF_ROI_BEGIN_SYNC();  // tools/timing ROI: this timed GPU region
+  HPCPERF_ROI_BEGIN_SYNC();  // tools/timing ROI: this variant's entry (its timed launches + its result copy-back)
 
   for (int i = 0; i < repeat; i++)
     bilateralFilter<3><<<blocks, threads>>>(
         d_src, d_dst, w, h, a_square, variance_I, variance_spatial);
 
   hipDeviceSynchronize();
-  HPCPERF_ROI_END_SYNC();
   auto end = std::chrono::steady_clock::now();
   auto time = std::chrono::duration_cast<std::chrono::nanoseconds>(end - start).count();
   printf("Average kernel execution time (3x3) %f (ms)\n", (time * 1e-6f) / repeat);
 
   hipMemcpy(h_dst, d_dst, img_size * sizeof(float), hipMemcpyDeviceToHost); 
+  HPCPERF_ROI_END_SYNC();  // tools/timing ROI: this variant's result is in host memory
   hpcperf_golden_output("dst.r3", h_dst, img_size, "f32");   // tools/golden: the checked output of the 3x3 filter
 
   // verify (HPCPERF_CPU_REFERENCE=1 only, golden make; default: the captured outputs against the
@@ -148,19 +153,19 @@ int main(int argc, char *argv[]) {
 
   hipDeviceSynchronize();
   start = std::chrono::steady_clock::now();
-  HPCPERF_ROI_BEGIN_SYNC();  // tools/timing ROI: this timed GPU region
+  HPCPERF_ROI_BEGIN_SYNC();  // tools/timing ROI: this variant's entry (its timed launches + its result copy-back)
 
   for (int i = 0; i < repeat; i++)
     bilateralFilter<6><<<blocks, threads>>>(
         d_src, d_dst, w, h, a_square, variance_I, variance_spatial);
 
   hipDeviceSynchronize();
-  HPCPERF_ROI_END_SYNC();
   end = std::chrono::steady_clock::now();
   time = std::chrono::duration_cast<std::chrono::nanoseconds>(end - start).count();
   printf("Average kernel execution time (6x6) %f (ms)\n", (time * 1e-6f) / repeat);
 
   hipMemcpy(h_dst, d_dst, img_size * sizeof(float), hipMemcpyDeviceToHost); 
+  HPCPERF_ROI_END_SYNC();  // tools/timing ROI: this variant's result is in host memory
   hpcperf_golden_output("dst.r6", h_dst, img_size, "f32");   // tools/golden: the checked output of the 6x6 filter
 
   if (hpcperf_cpu_reference_enabled()) {   // HPCPERF_CPU_REFERENCE=1 only (golden make)
@@ -176,19 +181,19 @@ int main(int argc, char *argv[]) {
 
   hipDeviceSynchronize();
   start = std::chrono::steady_clock::now();
-  HPCPERF_ROI_BEGIN_SYNC();  // tools/timing ROI: this timed GPU region
+  HPCPERF_ROI_BEGIN_SYNC();  // tools/timing ROI: this variant's entry (its timed launches + its result copy-back)
 
   for (int i = 0; i < repeat; i++)
     bilateralFilter<9><<<blocks, threads>>>(
         d_src, d_dst, w, h, a_square, variance_I, variance_spatial);
 
   hipDeviceSynchronize();
-  HPCPERF_ROI_END_SYNC();
   end = std::chrono::steady_clock::now();
   time = std::chrono::duration_cast<std::chrono::nanoseconds>(end - start).count();
   printf("Average kernel execution time (9x9) %f (ms)\n", (time * 1e-6f) / repeat);
 
   hipMemcpy(h_dst, d_dst, img_size * sizeof(float), hipMemcpyDeviceToHost); 
+  HPCPERF_ROI_END_SYNC();  // tools/timing ROI: this variant's result is in host memory
   hpcperf_golden_output("dst.r9", h_dst, img_size, "f32");   // tools/golden: the checked output of the 9x9 filter
 
   if (hpcperf_cpu_reference_enabled()) {   // HPCPERF_CPU_REFERENCE=1 only (golden make)

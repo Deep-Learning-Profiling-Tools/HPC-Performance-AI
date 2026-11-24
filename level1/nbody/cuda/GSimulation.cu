@@ -90,6 +90,8 @@ void GSimulation::Start() {
   InitVel();
   InitAcc();
   InitMass();
+  cudaFree(0);  // tools/timing: CUDA context (+ EAGER module load) before the ROI, input-independent
+  HPCPERF_ROI_BEGIN_SYNC();  // tools/timing ROI (Level 1 rule): from the initialized particles in host memory: allocation, uploads, all integration steps (the per-step energy copied back); the result (the kinetic energy of the last step) is on the host at the END below
 
 #ifdef DEBUG
   PrintHeader();
@@ -118,7 +120,6 @@ void GSimulation::Start() {
   TimeInterval t0;
   int nsteps = get_nsteps();
   // Looping across integration steps
-  HPCPERF_ROI_BEGIN_SYNC();  // tools/timing ROI: all integration steps
   for (int s = 1; s <= nsteps; ++s) {
     TimeInterval ts0;
 

@@ -96,7 +96,8 @@ __global__ void bs_cuda(float *rand_array, float *d_call_price_,
 }
 
 void BsCudaBenchmark::Initialize() {
-  BsBenchmark::Initialize();
+  cudaFree(0);  // tools/timing: device context (+ EAGER module load) before the ROI, input-independent
+  BsBenchmark::Initialize();  // loads / generates the input, then opens the ROI
 
   cudaMalloc(&d_rand_array_, num_tiles_ * tile_size_ * sizeof(float));
   cudaMalloc(&d_call_price_, num_tiles_ * tile_size_ * sizeof(float));

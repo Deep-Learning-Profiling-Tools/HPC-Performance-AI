@@ -37,6 +37,7 @@
  * DEALINGS WITH THE SOFTWARE.
  */
 
+#include "hpcperf_roi.h"  // tools/timing ROI markers (Level 1 rule: the ROI opens in Initialize())
 #include "pr_benchmark.h"
 #include "hpcperf_golden.h"
 #include <cmath>
@@ -47,6 +48,8 @@
 
 void PrBenchmark::Initialize() {
   LoadInputFile();
+
+  HPCPERF_ROI_BEGIN_SYNC();  // tools/timing ROI (Level 1 rule): from the input (the graph) loaded above: output buffers, the backend's device set-up, the timed Run() repetitions; closed in BenchmarkRunner::Run
 
   page_rank_ = new float[num_nodes_];
 }

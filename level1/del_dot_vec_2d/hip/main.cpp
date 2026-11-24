@@ -172,6 +172,8 @@ int main(int argc, char** argv)
 
   // ------------------------- GPU (upstream Base_CUDA) ----------------------
   Data g; setUp(g, domain);
+  GPU_CHECK(cudaFree(0));  // tools/timing: CUDA context (+ EAGER module load) before the ROI, input-independent
+  HPCPERF_ROI_BEGIN_SYNC();  // tools/timing ROI (Level 1 rule): from the generated input in host memory: allocation, upload, the timed repetitions, result copy-back
   Real_ptr d_x, d_y, d_xdot, d_ydot, d_div; Index_ptr d_rz;
   GPU_CHECK(cudaMalloc(&d_x, rbytes));    GPU_CHECK(cudaMalloc(&d_y, rbytes));
   GPU_CHECK(cudaMalloc(&d_xdot, rbytes)); GPU_CHECK(cudaMalloc(&d_ydot, rbytes));
@@ -190,7 +192,6 @@ int main(int argc, char** argv)
     NDSET2D(domain.jp, d_y, y1,y2,y3,y4) ;
     NDSET2D(domain.jp, d_xdot, fx1,fx2,fx3,fx4) ;
     NDSET2D(domain.jp, d_ydot, fy1,fy2,fy3,fy4) ;
-    HPCPERF_ROI_BEGIN();  // tools/timing ROI: the timed repetition loop
     for (Index_type irep = 0; irep < run_reps; ++irep) {
       const size_t grid_size = RP_DIVIDE_CEILING_INT(iend, (Index_type)block_size);
       deldotvec2d<<<grid_size, block_size>>>(d_div,
@@ -201,8 +202,8 @@ int main(int argc, char** argv)
   }
   GPU_CHECK(cudaGetLastError());
   GPU_CHECK(cudaDeviceSynchronize());
-  HPCPERF_ROI_END();
   GPU_CHECK(cudaMemcpy(g.div, d_div, rbytes, cudaMemcpyDeviceToHost));
+  HPCPERF_ROI_END_SYNC();  // tools/timing ROI: the checked result is in host memory
   hpcperf_golden_output("div", g.div, array_length, "f64");   // tools/golden: the checked output
   cudaFree(d_x); cudaFree(d_y); cudaFree(d_xdot); cudaFree(d_ydot);
   cudaFree(d_div); cudaFree(d_rz);

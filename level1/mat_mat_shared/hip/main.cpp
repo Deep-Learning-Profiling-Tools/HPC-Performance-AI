@@ -103,6 +103,8 @@ int main(int argc, char** argv)
   }
   allocAndInitDataConst(C, len, 0.0);
 
+  GPU_CHECK(cudaFree(0));  // tools/timing: CUDA context (+ EAGER module load) before the ROI, input-independent
+  HPCPERF_ROI_BEGIN_SYNC();  // tools/timing ROI (Level 1 rule): from the generated input in host memory: allocation, upload, the timed repetitions, result copy-back
   Real_ptr dA, dB, dC;
   GPU_CHECK(cudaMalloc(&dA, bytes));
   GPU_CHECK(cudaMalloc(&dB, bytes));
@@ -115,15 +117,14 @@ int main(int argc, char** argv)
     dim3 blockDim(TL_SZ, TL_SZ, 1);
     dim3 gridDim((size_t)RP_DIVIDE_CEILING_INT(N, TL_SZ),
                  (size_t)RP_DIVIDE_CEILING_INT(N, TL_SZ), 1);
-    HPCPERF_ROI_BEGIN();  // tools/timing ROI: the timed repetition loop
     for (Index_type irep = 0; irep < run_reps; ++irep) {
       mat_mat_shared<<<gridDim, blockDim>>>(N, dC, dA, dB);
     }
   }
   GPU_CHECK(cudaGetLastError());
   GPU_CHECK(cudaDeviceSynchronize());
-  HPCPERF_ROI_END();
   GPU_CHECK(cudaMemcpy(C, dC, bytes, cudaMemcpyDeviceToHost));
+  HPCPERF_ROI_END_SYNC();  // tools/timing ROI: the checked result is in host memory
   hpcperf_golden_output("C", C, len, "f64");   // tools/golden: the checked output
   cudaFree(dA); cudaFree(dB); cudaFree(dC);
 

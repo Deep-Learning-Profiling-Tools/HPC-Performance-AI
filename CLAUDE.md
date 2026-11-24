@@ -227,9 +227,13 @@ Design, changed files and extension interfaces: `tools/timing/DESIGN.md`.
 - The measured time is the **ROI** (region of interest) the sources mark with
   `tools/timing/roi/hpcperf_roi.h` (C/C++; Fortran module + C shim; Python twin):
   after set-up and warm-up, before verification and final output; bulk output and
-  in-loop checks are carved out with `HPCPERF_ROI_EXCLUDE_*`. All 50 Level 1
-  benchmarks (CUDA + HIP sources) and all 26 Level 2 apps carry markers as PURE
-  INSERTIONS (Level 1 CMake include path; Level 2 `build.sh` exports `CPATH`). A
+  in-loop checks are carved out with `HPCPERF_ROI_EXCLUDE_*`. **Level 1 since
+  2026-11-09** ("Level 1 rule" in `tools/timing/roi/README.md`): from the input in host
+  memory to the checked result in host memory (device set-up, uploads and the result
+  copy-back inside; `cudaFree(0)` before BEGIN + `CUDA_MODULE_LOADING=EAGER`; no in-process
+  warm-up -- upstream warm-ups removed). All 50 Level 1
+  benchmarks (CUDA + HIP sources) and all 26 Level 2 apps carry markers (Level 2 as PURE
+  INSERTIONS; Level 1 CMake include path; Level 2 `build.sh` exports `CPATH`). A
   no-op unless `HPCPERF_ROI_LOG` is set or a profiler is injected, so ctest and
   validate.sh are unchanged. Placement rule: `tools/timing/roi/README.md`. A new
   app without markers fails `tools/timing/tests/run_all.sh` and measures `roi_missing` (FAIL).

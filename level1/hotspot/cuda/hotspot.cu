@@ -318,6 +318,8 @@ void run(int argc, char** argv)
 	
     readinput(FilesavingTemp, grid_rows, grid_cols, tfile);
     readinput(FilesavingPower, grid_rows, grid_cols, pfile);
+    cudaFree(0);  // tools/timing: CUDA context (+ EAGER module load) before the ROI, input-independent
+    HPCPERF_ROI_BEGIN_SYNC();  // tools/timing ROI (Level 1 rule): from the temperature and power grids read from the files: allocation, uploads, compute_tran_temp, the field copied back
 
     float *MatrixTemp[2], *MatrixPower;
     cudaMalloc((void**)&MatrixTemp[0], sizeof(float)*size);
@@ -327,12 +329,11 @@ void run(int argc, char** argv)
     cudaMalloc((void**)&MatrixPower, sizeof(float)*size);
     cudaMemcpy(MatrixPower, FilesavingPower, sizeof(float)*size, cudaMemcpyHostToDevice);
     printf("Start computing the transient temperature\n");
-    HPCPERF_ROI_BEGIN_SYNC();  // tools/timing ROI: compute_tran_temp (all simulation iterations)
     int ret = compute_tran_temp(MatrixPower,MatrixTemp,grid_cols,grid_rows, \
 	 total_iterations,pyramid_height, blockCols, blockRows, borderCols, borderRows);
-    HPCPERF_ROI_END_SYNC();
 	printf("Ending simulation\n");
     cudaMemcpy(MatrixOut, MatrixTemp[ret], sizeof(float)*size, cudaMemcpyDeviceToHost);
+    HPCPERF_ROI_END_SYNC();  // tools/timing ROI: the checked result (the temperature field) is in host memory
     hpcperf_golden_output("temperature", MatrixOut, size, "f32");   // tools/golden: the checked output (the field written to output.out)
 
     writeoutput(MatrixOut,grid_rows, grid_cols, ofile);
