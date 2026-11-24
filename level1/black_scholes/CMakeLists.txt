@@ -11,31 +11,25 @@ set_property(CACHE BACKEND PROPERTY STRINGS CUDA HIP)
 
 include(CTest)
 
+# the frozen driver: <backend>/main.cc + common/bs_benchmark.cc (upstream's BsBenchmark: the input, the CPU
+# reference Verify, the golden capture); the implementation: <backend>/impl/default.* (interface <backend>/impl/impl.h)
 set(COMMON_SRCS
-    common/bs_benchmark.cc
-    common/benchmark_runner.cc
-    common/time_measurement_impl.cc
-    common/time_keeper_impl.cc
-    common/time_keeper_summary_printer.cc
-    common/timer_impl.cc)
+    common/bs_benchmark.cc)
 
 if(BACKEND STREQUAL "CUDA")
     enable_language(CUDA)
-    add_executable(black_scholes_cuda cuda/main.cc cuda/bs_cuda_benchmark.cu ${COMMON_SRCS})
+    add_executable(black_scholes_cuda cuda/main.cc cuda/impl/default.cu ${COMMON_SRCS})
     target_include_directories(black_scholes_cuda PRIVATE common cuda ${CMAKE_CUDA_TOOLKIT_INCLUDE_DIRECTORIES})
     set(_hpcperf_target black_scholes_cuda)
 elseif(BACKEND STREQUAL "HIP")
     enable_language(HIP)
-    add_executable(black_scholes_hip hip/main.cc hip/bs_hip_benchmark.cpp ${COMMON_SRCS})
+    add_executable(black_scholes_hip hip/main.cc hip/impl/default.cpp ${COMMON_SRCS})
     target_include_directories(black_scholes_hip PRIVATE common hip)
-    set_source_files_properties(hip/bs_hip_benchmark.cpp PROPERTIES LANGUAGE HIP)
-    # [HPC-Performance-AI fix] hip/main.cc includes bs_hip_benchmark.h -> <hip/hip_runtime.h>, which a plain C++
-    # compilation rejects (no HIP platform defined): it is a HIP source
-    set_source_files_properties(hip/main.cc PROPERTIES LANGUAGE HIP)
-    # tools/timing ROI: the files with the ROI markers are compiled as HIP like the backend's own source, so that
-    # hpcperf_roi.h selects ROCTX (__HIP_PLATFORM_AMD__ is defined for HIP sources only); as CXX they would annotate
-    # with NVTX, invisible to rocprof (UNTESTED: no ROCm)
-    set_source_files_properties(common/bs_benchmark.cc common/benchmark_runner.cc PROPERTIES LANGUAGE HIP)
+    # tools/timing ROI: hip/main.cc carries the ROI markers (and hipFree(0), <hip/hip_runtime.h>, which a plain C++
+    # compilation rejects); it is compiled as HIP like the implementation, so that hpcperf_roi.h selects ROCTX
+    # (__HIP_PLATFORM_AMD__ is defined for HIP sources only); as CXX it would annotate with NVTX, invisible to rocprof
+    # (UNTESTED: no ROCm)
+    set_source_files_properties(hip/main.cc hip/impl/default.cpp PROPERTIES LANGUAGE HIP)
     set(_hpcperf_target black_scholes_hip)
 else()
     message(FATAL_ERROR "Unknown BACKEND '${BACKEND}'; expected CUDA or HIP")

@@ -21,7 +21,7 @@
 /* capacitance fitting factor	*/
 #define FACTOR_CHIP	0.5
 
-#include "opt1.cu"
+#include "impl/impl.h"   // the implementation: cuda/impl/default.cu (formerly cuda/opt1.cu, #included here)
 
 /* HPC-Performance-AI correctness switch. The host-side CPU reference below runs ONLY on an
    explicit offline request (HPCPERF_CPU_REFERENCE=1; tools/golden/hpcperf_golden.py make uses it
@@ -209,7 +209,22 @@ int main(int argc, char** argv)
 
     memcpy(tempCopy,tempIn, size * sizeof(float));
 
-    hotspot_opt1(powerIn, tempIn, tempOut, numCols, numRows, layers, Cap, Rx, Ry, Rz, dt,iterations);
+    // tools/golden: the result field is poisoned (all-ones bytes, NaN) before the ROI, so an implementation that does
+    // not write it fails the check instead of passing on stale memory
+    memset(tempOut, 0xFF, size * sizeof(float));
+    Input in = {powerIn, tempIn, numCols, numRows, layers, Cap, Rx, Ry, Rz, dt, iterations};
+    Output out = {tempOut};
+
+    cudaFree(0);  // tools/timing: CUDA context (+ EAGER module load) before the ROI, input-independent
+    HPCPERF_ROI_BEGIN_SYNC();  // tools/timing ROI (Level 1 rule): one entry, the whole task of the implementation
+    impl_run(in, out);
+    HPCPERF_ROI_END_SYNC();  // tools/timing ROI: the checked result (the final temperature field) is in host memory
+    // [HPC-Performance-AI fix] a failed run must not exit 0: the device calls of the implementation need not be checked
+    // (upstream's are not), so an allocation, launch or copy error may still be pending here
+    { cudaError_t hpcperf_err = cudaDeviceSynchronize();
+      if (hpcperf_err == cudaSuccess) hpcperf_err = cudaGetLastError();
+      if (hpcperf_err != cudaSuccess) { fprintf(stderr, "CUDA error: %s\n", cudaGetErrorString(hpcperf_err)); exit(1); } }
+    impl_release();
     hpcperf_golden_output("tempOut", tempOut, (size_t)size, "f32");   /* tools/golden: the checked output */
 
     if (hpcperf_skip_verify()) {

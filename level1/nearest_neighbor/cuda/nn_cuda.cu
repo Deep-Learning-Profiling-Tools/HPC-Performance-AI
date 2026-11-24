@@ -2,6 +2,10 @@
  * nn.cu
  * Nearest Neighbor
  *
+ * The frozen DRIVER (HPC-Performance-AI, 2026-11-24): the command line, the records loaded from the file list into
+ * host memory, the device queries, the device context, one timed call of the implementation (cuda/impl/default.cu,
+ * interface cuda/impl/impl.h) as the region of interest, the device-error check, the golden capture and the printed
+ * records.
  */
 
 #include "hpcperf_roi.h"
@@ -18,16 +22,9 @@
 #include <vector>
 #include <algorithm>   // std::sort of the captured top-k copy (tools/golden)
 #include "cuda.h"
-
-#define min( a, b )			a > b ? b : a
-#define ceilDiv( a, b )		( a + b - 1 ) / b
-#define print( x )			printf( #x ": %lu\n", (unsigned long) x )
-#define DEBUG				false
-
-#define DEFAULT_THREADS_PER_BLOCK 256
+#include "impl/impl.h"
 
 #define MAX_ARGS 10
-#define REC_LENGTH 53 // size of a record in db
 #define LATITUDE_POS 28	// character position of the latitude value in each record
 #define OPEN 10000	// initial value of nearest neighbors
 // [HPC-Performance-AI fix] the longest path accepted: Linux PATH_MAX (4096 bytes including the NUL) - 1, i.e. the
@@ -40,39 +37,10 @@
     fprintf(stderr, "error: %s failed: %s\n", #call, cudaGetErrorString(nn_err_)); exit(1); } } while (0)
 
 
-typedef struct latLong
-{
-  float lat;
-  float lng;
-} LatLong;
-
-typedef struct record
-{
-  char recString[REC_LENGTH];
-  float distance;
-} Record;
-
 int loadData(char *filename,std::vector<Record> &records,std::vector<LatLong> &locations);
-void findLowest(std::vector<Record> &records,float *distances,int numRecords,int topN);
 void printUsage();
 int parseCommandline(int argc, char *argv[], char* filename,int *r,float *lat,float *lng,
                      int *q, int *t, int *p, int *d);
-
-/**
-* Kernel
-* Executed on GPU
-* Calculates the Euclidean distance from each record in the database to the target position
-*/
-__global__ void euclid(LatLong *d_locations, float *d_distances, int numRecords,float lat, float lng)
-{
-	//int globalId = gridDim.x * blockDim.x * blockIdx.y + blockDim.x * blockIdx.x + threadIdx.x;
-	int globalId = blockDim.x * ( gridDim.x * blockIdx.y + blockIdx.x ) + threadIdx.x; // more efficient
-    LatLong *latLong = d_locations+globalId;
-    if (globalId < numRecords) {
-        float *dist=d_distances+globalId;
-        *dist = (float)sqrt((lat-latLong->lat)*(lat-latLong->lat)+(lng-latLong->lng)*(lng-latLong->lng));
-	}
-}
 
 /**
 * This program finds the k-nearest neighbors
@@ -108,84 +76,29 @@ int main(int argc, char* argv[])
 	NN_CUDA_CHECK(cudaGetDeviceProperties( &deviceProp, 0 ));
 	cudaDeviceSynchronize();
 	unsigned long maxGridX = deviceProp.maxGridSize[0];
-	unsigned long threadsPerBlock = min( deviceProp.maxThreadsPerBlock, DEFAULT_THREADS_PER_BLOCK );
 	size_t totalDeviceMemory;
 	size_t freeDeviceMemory;
 	NN_CUDA_CHECK(cudaMemGetInfo(  &freeDeviceMemory, &totalDeviceMemory ));
 	cudaDeviceSynchronize();
-	unsigned long usableDeviceMemory = freeDeviceMemory * 85 / 100; // 85% arbitrary throttle to compensate for known CUDA bug
-	unsigned long maxThreads = usableDeviceMemory / 12; // 4 bytes in 3 vectors per thread
+
+    // tools/golden: the distance of every record is poisoned (NaN; loadData leaves it unset) before the ROI, so an
+    // implementation that does not report a record's distance fails the check instead of passing on stale memory
+    for (int g = 0; g < numRecords; g++) records[g].distance = NAN;
+    Input in = {locations.data(), numRecords, lat, lng, resultsCount, maxGridX, deviceProp.maxThreadsPerBlock,
+                freeDeviceMemory};
+    Output out = {records.data()};
+
     cudaFree(0);  // tools/timing: CUDA context (+ EAGER module load) before the ROI, input-independent
-    HPCPERF_ROI_BEGIN_SYNC();  // tools/timing ROI (Level 1 rule): from the records loaded from the file: input-size check, launch configuration, allocation, upload, distance kernel, distances copied back, host k-nearest selection
-
-    //for(i=0;i<numRecords;i++)
-    //  printf("%s, %f, %f\n",(records[i].recString),locations[i].lat,locations[i].lng);
-
-
-    //Pointers to host memory
-	float *distances;
-	//Pointers to device memory
-	LatLong *d_locations;
-	float *d_distances;
-
-
-	// Scaling calculations - added by Sam Kauffman (the input-independent device queries: before the ROI, above)
-	if ( numRecords > maxThreads )
-	{
-		fprintf( stderr, "Error: Input too large.\n" );
-		exit( 1 );
-	}
-	unsigned long blocks = ceilDiv( numRecords, threadsPerBlock ); // extra threads will do nothing
-	unsigned long gridY = ceilDiv( blocks, maxGridX );
-	unsigned long gridX = ceilDiv( blocks, gridY );
-	// There will be no more than (gridY - 1) extra blocks
-	dim3 gridDim( gridX, gridY );
-
-	if ( DEBUG )
-	{
-		print( totalDeviceMemory ); // 804454400
-		print( freeDeviceMemory );
-		print( usableDeviceMemory );
-		print( maxGridX ); // 65535
-		print( deviceProp.maxThreadsPerBlock ); // 1024
-		print( threadsPerBlock );
-		print( maxThreads );
-		print( blocks ); // 130933
-		print( gridY );
-		print( gridX );
-	}
-
-	/**
-	* Allocate memory on host and device
-	*/
-	distances = (float *)malloc(sizeof(float) * numRecords);
-	if (distances == NULL) {   // [HPC-Performance-AI fix] unchecked upstream
-		fprintf(stderr, "error: cannot allocate the host distances of %d records\n", numRecords);
-		exit(1);
-	}
-	NN_CUDA_CHECK(cudaMalloc((void **) &d_locations,sizeof(LatLong) * numRecords));
-	NN_CUDA_CHECK(cudaMalloc((void **) &d_distances,sizeof(float) * numRecords));
-
-   /**
-    * Transfer data from host to device
-    */
-    NN_CUDA_CHECK(cudaMemcpy( d_locations, &locations[0], sizeof(LatLong) * numRecords, cudaMemcpyHostToDevice));
-
-    /**
-    * Execute kernel
-    */
-    euclid<<< gridDim, threadsPerBlock >>>(d_locations,d_distances,numRecords,lat,lng);
-    cudaDeviceSynchronize();
-
-    //Copy data from device memory to host memory
-    cudaMemcpy( distances, d_distances, sizeof(float)*numRecords, cudaMemcpyDeviceToHost );
-
-	// find the resultsCount least distances
-    findLowest(records,distances,numRecords,resultsCount);
-    HPCPERF_ROI_END_SYNC();
-    // [HPC-Performance-AI fix] after the ROI: an error of the kernel launch, the synchronization or the copy back
-    // (all unchecked inside the ROI, as upstream) is still pending here and fails the run instead of printing garbage
-    NN_CUDA_CHECK(cudaGetLastError());
+    HPCPERF_ROI_BEGIN_SYNC();  // tools/timing ROI (Level 1 rule): one entry, the whole task of the implementation
+    impl_run(in, out);
+    HPCPERF_ROI_END_SYNC();  // tools/timing ROI: the checked result (the k nearest records and their distances) is in host memory
+    // [HPC-Performance-AI fix] a failed run must not exit 0: the device calls of the implementation need not be checked
+    // (upstream's kernel launch, synchronization and copy back are not), so an error may still be pending here and
+    // fails the run instead of printing garbage
+    { cudaError_t hpcperf_err = cudaDeviceSynchronize();
+      if (hpcperf_err == cudaSuccess) hpcperf_err = cudaGetLastError();
+      if (hpcperf_err != cudaSuccess) { fprintf(stderr, "CUDA error: %s\n", cudaGetErrorString(hpcperf_err)); exit(1); } }
+    impl_release();
     if (hpcperf_golden_active()) {
       // tools/golden: the checked outputs: the k reported distances (records[i].distance, printed below),
       // sorted ascending exactly as verify.py compares them (findLowest already leaves them ascending)
@@ -215,10 +128,6 @@ int main(int argc, char* argv[])
     for(i=0;i<resultsCount;i++) {
       printf("%s --> Distance=%f\n",records[i].recString,records[i].distance);
     }
-    free(distances);
-    //Free memory
-	cudaFree(d_locations);
-	cudaFree(d_distances);
 
 }
 
@@ -323,39 +232,6 @@ int loadData(char *filename,std::vector<Record> &records,std::vector<LatLong> &l
     return recNum;
 }
 
-void findLowest(std::vector<Record> &records,float *distances,int numRecords,int topN){
-  int i,j;
-  float val;
-  int minLoc;
-  Record tempRec;   // [HPC-Performance-AI fix] was `Record *tempRec` (see the swap below)
-  float tempDist;
-
-  for(i=0;i<topN;i++) {
-    minLoc = i;
-    for(j=i;j<numRecords;j++) {
-      val = distances[j];
-      if (val < distances[minLoc]) minLoc = j;
-    }
-    // swap locations and distances
-    // [HPC-Performance-AI fix] upstream swapped through a pointer to records[i] taken before records[i] was
-    // overwritten (`tempRec = &records[i]; records[i] = records[minLoc]; records[minLoc] = *tempRec;`), so
-    // records[minLoc] got its own value back and the record that sat at position i was lost while its distance
-    // moved to minLoc: once a lost record is among the topN it is reported as a duplicate of an earlier record
-    // with the lost record's distance (cane4, -lat 30 -lng 90: correct up to -r 363; at -r 364 one duplicate, at
-    // -r 42764 only 21447 distinct records). The distances were always right. Swap by value; the k <= 363
-    // queries (the registered cane4-k5 included) print and capture byte-identical output.
-    tempRec = records[i];
-    records[i] = records[minLoc];
-    records[minLoc] = tempRec;
-
-    tempDist = distances[i];
-    distances[i] = distances[minLoc];
-    distances[minLoc] = tempDist;
-
-    // add distance to the min we just found
-    records[i].distance = distances[i];
-  }
-}
 
 // [HPC-Performance-AI fix] option values are parsed completely: upstream's atoi / atof turned a missing value into
 // a NULL dereference (SIGSEGV) and a malformed one ("abc", "5x", an out-of-range number) silently into 0 or a

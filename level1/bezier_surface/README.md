@@ -22,6 +22,17 @@ Reproduce the toolchain from the repository root: `./setup_env.sh` then
 CUDA: working (configure + build + run + validation verified on B200)
 HIP: extracted, untested (no AMD GPU / ROCm on the development machine)
 
+## Structure: frozen driver + implementation (2026-11-24)
+
+| file | role |
+|---|---|
+| `cuda/main.cu` | the **driver** (frozen): the options (`-f`, `-m`, `-n`) with their checks and the `-n` resolution guard, reading the control points (`read_input`) into host memory, the CPU reference `BezierCPU` (`HPCPERF_CPU_REFERENCE=1` only), the poisoned result surface, `cudaFree(0)`, the ROI around one `impl_run(in, out)`, the device-error check, `impl_release()`, the golden capture of `surface`, `compare_output` and the prints |
+| `cuda/impl/impl.h` | the **interface**: upstream's `FLOAT` / `XYZ`, `Input {in, in_size_i, in_size_j, out_size_i, out_size_j}`, `Output {surface}`, `impl_run`, `impl_release` |
+| `cuda/impl/default.cu` | the **implementation** (the only one; executable `bezier_surface_cuda`): `BezierBlend` and the `BezierGPU` kernel, device allocation (upstream's `int` buffer sizes, formerly in `run()`), the upload of the control points, one launch in blocks of 256 threads, the copy-back of the surface |
+| `hip/` | the same layout for HIP (untested: no ROCm; the launch keeps upstream HIP's `hipLaunchKernelGGL`) |
+
+One fixed launch configuration: blocks of 256 threads, upstream's default work-group size. Upstream's `-g <G>` option set it at run time; the launch configuration belongs to the implementation now, so the driver refuses `-g` with an error and exit 1 (no registered input passes it; `-g 0` used to divide by zero, fixed 2026-10-28, see below). `BezierBlend` exists twice: the kernel's copy in the implementation and the CPU reference's copy in the driver, which is `static` there (an `inline` function with external linkage in both translation units would be merged by the linker, so a changed implementation could change the CPU reference). Upstream's chrono timers -- around the kernel (with the two `cudaDeviceSynchronize` that only served it) and around the CPU reference -- and their "kernel execution time" / "host execution time" prints are gone. The result buffer is poisoned (all-ones bytes, NaN) before the ROI, so an implementation that writes nothing fails the comparison. Kernel and the order of the device calls are upstream's; the kernel's SASS and the host code of `BezierCPU` are identical to the pre-split build's (cuobjdump / objdump of both B200 builds, 2026-11-24), so the surface is bit-identical by construction (not re-run: no GPU was used for the split).
+
 ## Build
 
 ```bash
@@ -58,9 +69,9 @@ ctest --test-dir build/bezier_surface/cuda --output-on-failure
 
 **Measurement switch.** By default the host-side CPU reference is skipped and the benchmark prints `SKIP_VERIFY` (exit 0), so a plain run, ctest, `tools/inputs` and `tools/timing` never execute it; `HPCPERF_CPU_REFERENCE=1` (offline, golden make only) turns it on, `HPCPERF_SKIP_VERIFY=1` keeps it off regardless. Output capture (`HPCPERF_GOLDEN_DUMP`) is outside the timed region. See [tools/golden/hpcperf_golden.h](../../tools/golden/hpcperf_golden.h) and [tools/timing/README.md](../../tools/timing/README.md).
 
-**Measurement markers.** The region of interest `tools/timing` measures (Level 1 rule: from the input in host memory to the checked result in host memory) is marked with `hpcperf_roi.h` in `run()` of `cuda/main.cu` and `hip/main.cu` (same placement). Before `HPCPERF_ROI_BEGIN_SYNC`: reading the control points (`read_input`), the host output buffers, the CPU reference `BezierCPU` (`HPCPERF_CPU_REFERENCE=1` only), then `cudaFree(0)` (`hipFree(0)`) so the device context is created outside. Inside: the device allocation, the upload of the control points, the one `BezierGPU` launch inside upstream's chrono timer with its "kernel execution time" print, and the copy-back of the surface; nothing is excluded. After `HPCPERF_ROI_END_SYNC`: a device-error check (the device calls inside the ROI are unchecked, as upstream, so a failed allocation, launch or copy exits 1), the golden capture of the surface, and `compare_output` against the CPU reference (`HPCPERF_CPU_REFERENCE=1` only). Insertions only (context call, markers, error check; the fixes above are separate); a no-op unless measuring, so ctest is unaffected. Placement rule: [tools/timing/roi/README.md](../../tools/timing/roi/README.md).
+**Measurement markers.** One ROI entry (Level 1 rule: from the input in host memory to the checked result in host memory), in `run()` of `cuda/main.cu` (`hip/main.cu` the same): before `HPCPERF_ROI_BEGIN_SYNC` reading the control points (`read_input`), the host output buffers (the result poisoned), the CPU reference `BezierCPU` (`HPCPERF_CPU_REFERENCE=1` only), then `cudaFree(0)` (`hipFree(0)`) so the device context is created outside; inside exactly `impl_run(in, out)` -- the device allocation, the upload of the control points, the one `BezierGPU` launch and the copy-back of the surface; nothing is excluded and no timer runs. After `HPCPERF_ROI_END_SYNC`: a device-error check (the implementation's device calls are unchecked, as upstream's, so a failed allocation, launch or copy exits 1), `impl_release()` (device frees), the golden capture of the surface, and `compare_output` against the CPU reference (`HPCPERF_CPU_REFERENCE=1` only). A no-op unless measuring, so ctest is unaffected. Placement rule: [tools/timing/roi/README.md](../../tools/timing/roi/README.md).
 
 ## LOC
 
-CUDA: 274 (1 source file, cuda/ + common/; non-blank non-comment lines, recounted 2026-11-24 -- method in level1/README.md)
-HIP: 270 (1 source file, hip/ + common/)
+CUDA: 318 (3 source files, cuda/ + common/: driver `main.cu` 223, `impl/impl.h` 25, `impl/default.cu` 70; non-blank non-comment lines, recounted 2026-11-24 after the driver / implementation split -- method in level1/README.md)
+HIP: 318 (3 source files, hip/ + common/; same split)

@@ -112,8 +112,8 @@ their schema (`hpcperf-timing-1`).
 ### 4.2 Level 1 (`level1/`, commit `e6f9a44` and earlier)
 
 * All Level 1 benchmarks (50 then, 45 since the Kokkos Kernels ports and NPB is were removed 2026-11-24): `#include "hpcperf_roi.h"` and `HPCPERF_ROI_*` markers in the CUDA
-  sources and in the 40 HIP ports (Hetero-Mark's shared `common/benchmark_runner.cc`
-  covers both), a 3-line `target_include_directories` block in each `CMakeLists.txt`,
+  sources and in the 40 HIP ports (then Hetero-Mark's shared `common/benchmark_runner.cc`
+  covered both; since the 2026-11-24 driver/implementation split each driver holds its one entry), a 3-line `target_include_directories` block in each `CMakeLists.txt`,
   and a "Measurement markers" paragraph in each benchmark README. Pure insertions then;
   Rodinia's CRLF line endings preserved. Since the Level 1 rule of 2026-11-09 (commit `f89a2f6`) no
   longer pure insertions: the ROI spans input in host memory to checked result in host memory, every
@@ -123,7 +123,8 @@ their schema (`hpcperf-timing-1`).
   CPU reference while measuring; default off, ctest unchanged; commit `8daa974` -- since
   2026-10-26 the CPU reference is off by default everywhere, `tools/golden`), and two
   off-by-default cross-check switches, `HPCPERF_L1_PHASE_TIMING=1` (Hetero-Mark phase
-  table) and `-DHPCPERF_NPB_PROFILING=ON` (NPB per-kernel table) (commit `6589737`).
+  table) and `-DHPCPERF_NPB_PROFILING=ON` (NPB per-kernel table) (commit `6589737`; both removed 2026-11-24 with the
+  driver/implementation split: timers no longer live in the benchmarks).
 * `level1/README.md`: the runtime-measurement section.
 
 ### 4.3 Level 2 (`level2/`, one commit per application)

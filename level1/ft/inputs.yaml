@@ -9,11 +9,14 @@ entry:
   kind: binary
   path: build/ft/cuda/ft_cuda
 timing:
-  scope: NPB's own timer of the benchmark's timed section (class B; printed with 2 decimals)
-  kind: total
-  unit: s
-  regex: ^\s*Time in seconds\s*=\s*(?P<value>[0-9.]+)
-  select: only
+  kind: roi
+  scope: 'the ROI log (tools/timing/roi): the one entry cuda/main.cu opens around impl_run (cuda/impl/default.cu) --
+    FT has no input data and NPB times all of its operations: the GPU set-up (allocation), the index map, the initial
+    conditions, the FFT tables, the forward FFT and the niter evolve / inverse FFT / checksum iterations, to the
+    checksums in host memory (Level 1 rule)'
+  reason: 'NPB''s own timer of the timed section (and upstream''s per-kernel PROFILING table, with the device
+    synchronizations that only served it) was removed with the driver / implementation split (2026-11-24): the
+    report''s ''Time in seconds'' and ''Mop/s total'' print 0.00; the measured time is the ROI'
 baseline:
   method: 'built-in NPB verification against the class reference value: ''Verification = SUCCESSFUL'''
   reference: this build's first measured run (self baseline); see method

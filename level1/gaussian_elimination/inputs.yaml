@@ -9,20 +9,23 @@ entry:
   kind: binary
   path: build/gaussian_elimination/cuda/gaussian_elimination_cuda
 timing:
-  scope: the benchmark's own timer over the Fan1/Fan2 kernels of the elimination (memory transfers excluded; 'Time
-    total' printed separately)
-  kind: total
-  unit: s
-  regex: ^Time for CUDA kernels:\s*(?P<value>[0-9.eE+-]+) sec
-  select: only
+  kind: roi
+  scope: 'the ROI log (tools/timing/roi): the one entry cuda/gaussian.cu opens around impl_run (cuda/impl/default.cu),
+    from the system read from the file or generated (-s) in host memory to the solution in host memory -- the zeroed
+    multiplier matrix, device allocation, the uploads, the Size - 1 Fan1 / Fan2 steps, the copy-back of m, a and b,
+    the host back substitution (Level 1 rule)'
+  reason: 'upstream''s gettimeofday timers (''Time total (including memory transfers)'' and ''Time for CUDA kernels'',
+    formerly read here) were removed with the driver / implementation split (2026-11-24); the measured time is the ROI'
 baseline:
   method: no PASS line; verify.py checks the printed solution's residual against the system the benchmark solved
     (file, or the generated Toeplitz system for -s) -- the registry's correctness check (check:)
   reference: this build's first measured run (self baseline); see method
   quantities:
-  - name: total_time_line
+  # the former quantity total_time_line ('Time total' of upstream's timers) went with the timers (2026-11-24); the
+  # solution header that verify.py parses after (printed unless -q, which no registered input uses), diagnostic only
+  - name: solution_line
     role: diagnostic
-    regex: ^Time total
+    regex: ^The final solution is
     compare:
       rule: present
 coverage:

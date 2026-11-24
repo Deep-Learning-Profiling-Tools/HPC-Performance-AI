@@ -14,7 +14,9 @@ include(CTest)
 
 if(BACKEND STREQUAL "CUDA")
     enable_language(CUDA)
-    add_executable(backprop_cuda cuda/backprop.c cuda/backprop_cuda.cu cuda/facetrain.c cuda/imagenet.c)
+    # the frozen driver (cuda/backprop_cuda.cu, cuda/facetrain.c, cuda/imagenet.c, cuda/backprop.c) + the implementation
+    # (cuda/impl/default.cu, which includes cuda/impl/backprop_cuda_kernel.cu; interface cuda/impl/impl.h)
+    add_executable(backprop_cuda cuda/backprop.c cuda/backprop_cuda.cu cuda/facetrain.c cuda/imagenet.c cuda/impl/default.cu)
 else()
     message(FATAL_ERROR "BACKEND '${BACKEND}' not available: upstream Rodinia has no HIP implementation (HIP pending)")
 endif()

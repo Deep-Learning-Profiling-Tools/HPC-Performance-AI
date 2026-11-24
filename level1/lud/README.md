@@ -22,6 +22,16 @@ Reproduce the toolchain from the repository root: `./setup_env.sh` then
 CUDA: working (configure + build + run + validation verified on B200)
 HIP: pending (upstream provides no HIP implementation)
 
+## Structure: frozen driver + implementation (2026-11-24)
+
+| file | role |
+|---|---|
+| `cuda/lud.cu`, `common/common.{c,h}` | the **driver** (frozen; with `cuda/impl/`): the options, the matrix in host memory (`create_matrix` for `-s`, or the `-i` file; with `HPCPERF_CPU_REFERENCE=1 -v` also its copy for `lud_verify`), the poisoned result matrix (separate from the input: upstream factored `m` in place), `cudaFree(0)`, the ROI around one `impl_run(in, out)`, the device-error check, `impl_release()`, the capture of `lu` and, offline only, `lud_verify` |
+| `cuda/impl/impl.h` | the **interface**: `Input {m, matrix_dim}`, `Output {lu}`, `impl_run`, `impl_release` |
+| `cuda/impl/default.cu` | the **implementation** (the only one; executable `lud_cuda`; formerly `cuda/lud_kernel.cu`): the kernels `lud_diagonal`, `lud_perimeter`, `lud_internal`, `lud_cuda` with `BLOCK_SIZE` = 16 (upstream's only launch configuration), device allocation, the upload, the copy-back of the factors |
+
+Upstream's stopwatch (`stopwatch_start` / `stopwatch_stop` and the `Time consumed(ms)` line) and the `WG size of kernel` line are removed; the stopwatch functions stay unused in `common/common.c`. Kernels, launch configuration and the order of the device calls are upstream's; the SASS of all three kernels is identical to the pre-split build's (cuobjdump of both B200 builds, 2026-11-24), so the factors are unchanged by construction (not re-run: no GPU was used for the split). The `Time consumed` figures quoted below are historical (measured before the split).
+
 ## Build
 
 ```bash
@@ -147,9 +157,9 @@ result is deterministic (factor sha256 identical across every run of the default
 needed: the residual against the regenerated input decides correctness, and the factors themselves legitimately
 differ between implementations (condition number 4.7e5 / 2.3e6).
 
-**Measurement markers.** The region of interest `tools/timing` measures (Level 1 rule: from the input in host memory to the checked result in host memory) is marked with `hpcperf_roi.h` in `cuda/lud.cu`, one entry. Before `HPCPERF_ROI_BEGIN_SYNC`: the matrix in host memory (`create_matrix` for `-s`, or the `-i` file; with `HPCPERF_CPU_REFERENCE=1 -v` also its copy for `lud_verify`) and `cudaFree(0)` (device context). Inside: the device allocation, the upload, `lud_cuda` (the blocked diagonal / perimeter / internal launches) and the copy-back of the packed factors; upstream's stopwatch (`Time consumed`) starts after the allocation and covers the upload, the kernels and the copy-back. No excludes. After `HPCPERF_ROI_END_SYNC`: a device-error check (a failed allocation, launch or copy exits 1; it precedes upstream's stopwatch stop, which therefore also covers this synchronization of the already finished copy), the `Time consumed` line, the capture of `lu` and, offline only, `lud_verify`. Not a pure insertion (2026-11-24): upstream's `lud_cuda` allocated an n*n host buffer `m_debug` that it never used or freed, inside the ROI; it is removed (`cuda/lud_kernel.cu`). A no-op unless measuring, so ctest is unaffected. Placement rule: [tools/timing/roi/README.md](../../tools/timing/roi/README.md).
+**Measurement markers.** One ROI entry (Level 1 rule: from the input in host memory to the checked result in host memory), in `cuda/lud.cu`: before `HPCPERF_ROI_BEGIN_SYNC` the matrix in host memory (`create_matrix` for `-s`, or the `-i` file; with `HPCPERF_CPU_REFERENCE=1 -v` also its copy for `lud_verify`), the poisoned result matrix and `cudaFree(0)` (device context); inside exactly `impl_run(in, out)` -- the device allocation, the upload, `lud_cuda` (the blocked diagonal / perimeter / internal launches) and the copy-back of the packed factors. No excludes. After `HPCPERF_ROI_END_SYNC`: a device-error check (a failed allocation, launch or copy exits 1), `impl_release()` (device free), the capture of `lu` and, offline only, `lud_verify`. Not pure insertions: upstream's `lud_cuda` allocated an n*n host buffer `m_debug` that it never used or freed, inside the ROI; it is removed (2026-11-24, now `cuda/impl/default.cu`), and so is upstream's stopwatch. A no-op unless measuring, so ctest is unaffected. Placement rule: [tools/timing/roi/README.md](../../tools/timing/roi/README.md).
 
 ## LOC
 
-CUDA: 484 (4 source files, cuda/ + common/; non-blank non-comment lines, recounted 2026-11-24 -- method in level1/README.md)
+CUDA: 502 (5 source files, cuda/ + common/: driver `lud.cu` 118, `common/common.c` 176, `common/common.h` 44, `impl/impl.h` 12, `impl/default.cu` 152; non-blank non-comment lines, recounted 2026-11-24 after the driver / implementation split -- method in level1/README.md)
 HIP: - (pending)

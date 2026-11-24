@@ -9,15 +9,13 @@ entry:
   kind: binary
   path: build/murmurhash3/cuda/murmurhash3_cuda
 timing:
-  scope: the benchmark's own timer around the hash kernel averaged over `repeat` launches (main_compute = average
-    x repeat)
-  kind: per_iteration
-  unit: s
-  regex: ^Average kernel execution time (?P<value>[0-9.eE+-]+) \(s\)
-  select: only
-  work:
-    key: repeat
-    offset: 0
+  kind: roi
+  scope: 'the ROI log (tools/timing/roi): the one entry cuda/main.cu opens around impl_run (cuda/impl/default.cu),
+    from the generated keys in host memory to the hashes in host memory -- the packing of the keys into one byte
+    array with an offset array, device allocation, the uploads, the `repeat` launches of the hash kernel, the
+    copy-back (Level 1 rule); nothing is excluded'
+  reason: 'upstream''s chrono timer around the launches (''Average kernel execution time'') was removed when the
+    program was split into a frozen driver and an implementation (2026-11-24); the measured time is the ROI'
 baseline:
   method: 'the 128-bit hashes against the frozen B200 golden reference (`check:` / `golden:` below); the upstream host
     MurmurHash3_x64_128 reference (cuda/murmurhash3.cu) runs only once, offline, to validate that reference (tools/golden

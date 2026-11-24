@@ -11,13 +11,10 @@ set_property(CACHE BACKEND PROPERTY STRINGS CUDA HIP)
 
 include(CTest)
 
+# the frozen driver: <backend>/main.cc + common/aes_benchmark.cc (upstream's AesBenchmark: the input, the CPU
+# reference Verify, the golden capture); the implementation: <backend>/impl/default.* (interface <backend>/impl/impl.h)
 set(COMMON_SRCS
-    common/aes_benchmark.cc
-    common/benchmark_runner.cc
-    common/time_measurement_impl.cc
-    common/time_keeper_impl.cc
-    common/time_keeper_summary_printer.cc
-    common/timer_impl.cc)
+    common/aes_benchmark.cc)
 
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 # Deterministic input generation (upstream data server is offline; input
@@ -31,18 +28,17 @@ endif()
 
 if(BACKEND STREQUAL "CUDA")
     enable_language(CUDA)
-    add_executable(aes_cuda cuda/main.cc cuda/aes_cuda_benchmark.cu ${COMMON_SRCS})
+    add_executable(aes_cuda cuda/main.cc cuda/impl/default.cu ${COMMON_SRCS})
     target_include_directories(aes_cuda PRIVATE common cuda ${CMAKE_CUDA_TOOLKIT_INCLUDE_DIRECTORIES})
     set(_hpcperf_target aes_cuda)
 elseif(BACKEND STREQUAL "HIP")
     enable_language(HIP)
-    add_executable(aes_hip hip/main.cc hip/aes_hip_benchmark.hip ${COMMON_SRCS})
+    add_executable(aes_hip hip/main.cc hip/impl/default.hip ${COMMON_SRCS})
     target_include_directories(aes_hip PRIVATE common hip)
-    set_source_files_properties(hip/aes_hip_benchmark.hip PROPERTIES LANGUAGE HIP)
-    # tools/timing ROI: the files with the ROI markers are compiled as HIP like the backend's own source, so that
-    # hpcperf_roi.h selects ROCTX (__HIP_PLATFORM_AMD__ is defined for HIP sources only); as CXX they would annotate
-    # with NVTX, invisible to rocprof (UNTESTED: no ROCm)
-    set_source_files_properties(common/aes_benchmark.cc common/benchmark_runner.cc PROPERTIES LANGUAGE HIP)
+    # tools/timing ROI: hip/main.cc carries the ROI markers (and hipFree(0)); it is compiled as HIP like the
+    # implementation, so that hpcperf_roi.h selects ROCTX (__HIP_PLATFORM_AMD__ is defined for HIP sources only); as
+    # CXX it would annotate with NVTX, invisible to rocprof (UNTESTED: no ROCm)
+    set_source_files_properties(hip/main.cc hip/impl/default.hip PROPERTIES LANGUAGE HIP)
     set(_hpcperf_target aes_hip)
 else()
     message(FATAL_ERROR "Unknown BACKEND '${BACKEND}'; expected CUDA or HIP")

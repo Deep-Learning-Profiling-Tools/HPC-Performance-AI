@@ -37,7 +37,6 @@
  * DEALINGS WITH THE SOFTWARE.
  */
 
-#include "hpcperf_roi.h"  // tools/timing ROI markers (Level 1 rule: the ROI opens in Initialize())
 #include "pr_benchmark.h"
 #include "hpcperf_golden.h"
 #include <cmath>
@@ -45,6 +44,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <iostream>  // std::cerr (upstream got it through benchmark.h -> cpu_gpu_activity_logger.h)
 
 void PrBenchmark::Initialize() {
   LoadInputFile();
@@ -58,9 +58,11 @@ void PrBenchmark::Initialize() {
     exit(2);
   }
 
-  HPCPERF_ROI_BEGIN_SYNC();  // tools/timing ROI (Level 1 rule): from the input (the graph) loaded above: output buffers, the backend's device set-up, the timed Run() repetitions; closed in BenchmarkRunner::Run
-
+  // HPC-Performance-AI (driver / implementation split): the result buffer, allocated before the ROI (upstream: right
+  // after it opened) and poisoned (all-ones bytes, NaN; tools/golden) so that an implementation that does not write
+  // it fails the golden check instead of passing on stale memory
   page_rank_ = new float[num_nodes_];
+  memset(page_rank_, 0xFF, num_nodes_ * sizeof(float));
 }
 
 void PrBenchmark::LoadInputFile() {
@@ -96,7 +98,7 @@ void PrBenchmark::LoadInputFile() {
 }
 
 // tools/golden: the PageRank vector Verify() compares with the CPU implementation
-// (written back by the last timed Run(); a no-op unless HPCPERF_GOLDEN_DUMP is set)
+// (the result of the implementation, captured by the driver after the ROI; a no-op unless HPCPERF_GOLDEN_DUMP is set)
 void PrBenchmark::CaptureGoldenOutputs() {
   hpcperf_golden_output("page_rank", page_rank_, num_nodes_, "f32");
 }
@@ -152,27 +154,6 @@ void PrBenchmark::CpuPageRankUpdate(float *input, float *output) {
       new_value += values_[j] * input[column_numbers_[j]];
     }
     output[i] = new_value;
-  }
-}
-
-void PrBenchmark::Summarize() {
-  printf("%d nodes, %d connections processed\n", num_nodes_, num_connections_);
-  DumpConnections();
-  DumpPageRanks(page_rank_);
-}
-
-void PrBenchmark::DumpConnections() {
-  for (uint32_t i = 0; i < num_nodes_; i++) {
-    printf("Node %d is referenced by: \n", i);
-    for (uint32_t j = row_offsets_[i]; j < row_offsets_[i + 1]; j++) {
-      printf("\tnode %d with strength %e, \n", column_numbers_[j], values_[j]);
-    }
-  }
-}
-
-void PrBenchmark::DumpPageRanks(float *page_rank) {
-  for (uint32_t i = 0; i < num_nodes_; i++) {
-    printf("Node %d gets value %e\n", i, page_rank[i]);
   }
 }
 

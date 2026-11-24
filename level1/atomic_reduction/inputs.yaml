@@ -7,12 +7,39 @@ selector: null
 default_input: default
 entry:
   kind: binary
-  path: build/atomic_reduction/cuda/atomic_reduction_cuda
+  path: build/atomic_reduction/cuda/atomic_reduction_{version}_cuda
+# one implementation per version (cuda/impl/<id>.cu), linked with the frozen driver cuda/main.cu into its own
+# executable (entry path, {version} = id); outputs = the golden output names the version captures. One launch
+# configuration per version: upstream's first block size, 128 (upstream also ran 256, 512 and 1024)
+versions:
+- id: v1
+  impl: cuda/impl/v1.cu
+  outputs: [sum.atomic_reduction.b128]
+  summary: 'kernel atomic_reduction: one element per thread and grid-stride step, one atomicAdd per thread'
+- id: v2
+  impl: cuda/impl/v2.cu
+  outputs: [sum.atomic_reduction_v2.b128]
+  summary: 'kernel atomic_reduction_v2: 2 consecutive elements per step, grid blocks/2'
+- id: v4
+  impl: cuda/impl/v4.cu
+  outputs: [sum.atomic_reduction_v4.b128]
+  summary: 'kernel atomic_reduction_v4: 4 consecutive elements per step, grid blocks/4'
+- id: v8
+  impl: cuda/impl/v8.cu
+  outputs: [sum.atomic_reduction_v8.b128]
+  summary: 'kernel atomic_reduction_v8: 8 consecutive elements per step, grid blocks/8'
+- id: v16
+  impl: cuda/impl/v16.cu
+  outputs: [sum.atomic_reduction_v16.b128]
+  summary: 'kernel atomic_reduction_v16: 16 consecutive elements per step, grid blocks/16'
 timing:
-  kind: none
-  status: NEEDS_TIMING_SUPPORT
-  reason: 'the program prints a throughput, not a time: one chrono line per variant (''Thread block size: <b>, The
-    average performance of reduction is <x> GBytes/sec'', 20 lines for 5 kernels x 4 block sizes), no total'
+  kind: roi
+  scope: 'the ROI log (tools/timing/roi): the one entry cuda/main.cu opens around impl_run, from the generated array
+    in host memory to the sum in host memory -- device allocation, the upload, the N clears and launches of the
+    version''s kernel at block size 128, the copy-back (Level 1 rule)'
+  reason: 'upstream printed a chrono-timed throughput per kernel and block size, no time; its timers and the
+    throughput print were removed when the program was split into a frozen driver and one implementation per version
+    (2026-11-24); the measured time is the ROI'
 baseline:
   method: 'the 20 reduction sums (5 kernels x 4 block sizes) against the frozen B200 golden reference (`check:` /
     `golden:` below); the upstream check (sum == the host checksum of the input) runs only once, offline, to validate

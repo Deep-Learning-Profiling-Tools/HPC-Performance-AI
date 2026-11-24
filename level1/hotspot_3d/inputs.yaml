@@ -9,12 +9,13 @@ entry:
   kind: binary
   path: build/hotspot_3d/cuda/hotspot_3d_cuda
 timing:
-  scope: the benchmark's own timer around the 3D stencil iterations (printed with 3 decimals -- coarser than a 100-iteration
-    run on the 64x64x8 grid)
-  kind: total
-  unit: s
-  regex: '^Time: (?P<value>[0-9.]+) \(s\)'
-  select: only
+  kind: roi
+  scope: 'the ROI log (tools/timing/roi): the one entry cuda/3D.cu opens around impl_run (cuda/impl/default.cu), from
+    the power and temperature grids read from the files in host memory to the final temperature field in host memory
+    -- the stencil coefficients, device allocation, the uploads, the launches of all `iterations` time steps, the
+    copy-back of the final iterate (Level 1 rule)'
+  reason: 'upstream''s own timer around the stencil iterations (the ''Time: <s> (s)'' line, 3 decimals) was removed with
+    the driver / implementation split (2026-11-24); the measured time is the ROI'
 baseline:
   method: 'the temperature field tempOut against the frozen B200 golden reference (`check:` / `golden:` below); the
     built-in CPU reference computeTempCPU (cuda/3D.cu, RMSE ''Accuracy'' enforced <= 1e-2 by verify.py) runs only once,

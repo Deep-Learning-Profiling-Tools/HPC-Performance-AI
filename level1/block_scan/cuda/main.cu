@@ -25,16 +25,21 @@
  * SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  *
  ******************************************************************************/
+// block_scan: the frozen DRIVER (HeCBench block-scan-cuda). It generates the tile (upstream's h_in[i] = i % 17, or the
+// correctness probe's signed tile with `--probe`) and the host reference prefix sums in host memory, creates the
+// device context and times one call of the linked implementation (cuda/impl/<version>.cu, interface
+// cuda/impl/impl.h) as the region of interest; then the device-error check, the golden capture, the optional check
+// against the host reference and the prints. One executable per version (block_scan_<version>_cuda): upstream ran
+// the three BlockScan algorithms at six (threads, items per thread) pairs one after the other in one process (18
+// variants, each with 100 untimed warm-up launches and a chrono timer); here each version is one algorithm at
+// upstream's first pair (1024 threads x 1 item) in its own process, and its ROI is the only measured time.
 #include "hpcperf_roi.h"
 #include "hpcperf_golden.h"
 #include <stdio.h>
 #include <string.h>
-#include <chrono>
-#include <cub/block/block_load.cuh>
-#include <cub/block/block_store.cuh>
-#include <cub/block/block_scan.cuh>
-
 #include <cstdlib>
+#include <cuda_runtime.h>
+#include "impl/impl.h"
 
 // HPC-Performance-AI correctness switch. The host-side CPU reference below runs ONLY on an
 // explicit offline request (HPCPERF_CPU_REFERENCE=1; tools/golden/hpcperf_golden.py make uses it
@@ -47,92 +52,9 @@ static bool hpcperf_skip_verify() {
 }
 
 
-using namespace cub;
-
-#define GPU_CHECK(x) do { \
-  cudaError_t err = x; \
-  if (err != cudaSuccess) { \
-    printf("CUDA error %s:%d: %s\n", __FILE__, __LINE__, cudaGetErrorString(err)); \
-    exit(1); \
-  } \
-} while (0)
-
 int grid_size = 1;
 int repeat = 100;
-bool g_verbose = false;
 bool g_probe = false;   // correctness-probe tile data (InitializeProbe, `--probe`); never a performance input
-
-  template <typename T>
-int CompareDeviceResults(T *h_reference, T *d_data, size_t num_items)
-{
-  // Allocate array on host
-  T *h_data = (T*) malloc(num_items * sizeof(T));
-
-  // Copy data back
-  GPU_CHECK(cudaMemcpy(h_data, d_data, sizeof(T) * num_items, cudaMemcpyDeviceToHost));
-
-  // Check
-  int retval = memcmp(h_data, h_reference, num_items * sizeof(T));
-
-  // Cleanup
-  if (h_data) free(h_data);
-
-  return retval;
-}
-
-/**
- * Simple kernel for performing a block-wide exclusive prefix sum over integers
- */
-template <int                     BLOCK_THREADS,
-          int                     ITEMS_PER_THREAD,
-          BlockScanAlgorithm      ALGORITHM>
-__global__ void BlockPrefixSumKernel(
-    const int   *d_in,          // Tile of input
-    int         *d_out)         // Tile of output
-{
-  // Specialize BlockLoad type for our thread block (uses warp-striped loads for coalescing, then transposes in shared memory to a blocked arrangement)
-  typedef BlockLoad<int, BLOCK_THREADS, ITEMS_PER_THREAD, BLOCK_LOAD_WARP_TRANSPOSE> BlockLoadT;
-
-  // Specialize BlockStore type for our thread block (uses warp-striped loads for coalescing, then transposes in shared memory to a blocked arrangement)
-  typedef BlockStore<int, BLOCK_THREADS, ITEMS_PER_THREAD, BLOCK_STORE_WARP_TRANSPOSE> BlockStoreT;
-
-  // Specialize BlockScan type for our thread block
-  typedef BlockScan<int, BLOCK_THREADS, ALGORITHM> BlockScanT;
-
-  // Shared memory
-  __shared__ union
-  {
-    typename BlockLoadT::TempStorage    load;
-    typename BlockStoreT::TempStorage   store;
-    typename BlockScanT::TempStorage    scan;
-  } temp_storage;
-
-  // Per-thread tile data
-  int data[ITEMS_PER_THREAD];
-
-  // Load items into a blocked arrangement
-  BlockLoadT(temp_storage.load).Load(d_in, data);
-
-  // Barrier for smem reuse
-  __syncthreads();
-
-  // Compute exclusive prefix sum
-  int aggregate;
-  BlockScanT(temp_storage.scan).ExclusiveSum(data, data, aggregate);
-
-  // Barrier for smem reuse
-  __syncthreads();
-
-  // Store items from a blocked arrangement
-  BlockStoreT(temp_storage.store).Store(d_out, data);
-
-  // Store aggregate and elapsed clocks
-  if (threadIdx.x == 0)
-  {
-    d_out[BLOCK_THREADS * ITEMS_PER_THREAD] = aggregate;
-  }
-}
-
 
 /**
  * Initialize exclusive prefix sum problem (and solution).
@@ -155,8 +77,8 @@ int Initialize(
 
 
 /**
- * tools/golden correctness probe (`--probe`, registry input probe-randsigned; set-up data only: the kernels, the 18
- * variants, the grid and the timed launches are unchanged). Upstream's tile h_in[i] = i % 17 is a fixed pattern of
+ * tools/golden correctness probe (`--probe`, registry input probe-randsigned; set-up data only: the kernel, the
+ * grid and the launches are unchanged). Upstream's tile h_in[i] = i % 17 is a fixed pattern of
  * small non-negative values whose prefix sums stay <= 8166: a scan that never reads d_in (the closed form of the
  * pattern, or the 1025 frozen output values written as constants), a scan in f32 (exact up to 2^24) or in 16-bit
  * integers (exact up to 32767) reproduces the output of every performance input; and since all 18 variants scan
@@ -187,122 +109,12 @@ int InitializeProbe(
 }
 
 
-/**
- * Test thread block scan
- */
-template <
-int                 BLOCK_THREADS,
-          int                 ITEMS_PER_THREAD,
-  BlockScanAlgorithm  ALGORITHM>
-void Test()
-{
-  const int TILE_SIZE = BLOCK_THREADS * ITEMS_PER_THREAD;
-
-  // Allocate host arrays
-  int *h_in        = new int[TILE_SIZE];
-  int *h_reference = new int[TILE_SIZE];
-  int *h_gpu       = new int[TILE_SIZE + 1];
-
-  // Initialize problem and reference output on host
-  const unsigned long long probe_alg =   // 0 / 1 / 2, independent of the enum's values (CUB vs hipCUB)
-      (ALGORITHM == BLOCK_SCAN_RAKING) ? 0 : (ALGORITHM == BLOCK_SCAN_RAKING_MEMOIZE) ? 1 : 2;
-  const unsigned long long probe_seed = 0x5EED5CA9ull ^ (probe_alg << 32) ^ BLOCK_THREADS;   // per variant
-  int h_aggregate = g_probe ? InitializeProbe(h_in, h_reference, TILE_SIZE, probe_seed) : Initialize(h_in, h_reference, TILE_SIZE);
-  cudaFree(0);  // tools/timing: CUDA context (+ EAGER module load) before the ROI, input-independent
-  HPCPERF_ROI_BEGIN_SYNC();  // tools/timing ROI (Level 1 rule): per variant: from its generated tile -- allocation, upload, the timed launches, the result copied back
-
-  // Initialize device arrays
-  int *d_in           = NULL;
-  int *d_out          = NULL;
-  GPU_CHECK(cudaMalloc((void**)&d_in, sizeof(int) * TILE_SIZE));
-  GPU_CHECK(cudaMalloc((void**)&d_out, sizeof(int) * (TILE_SIZE + 1)));
-
-  // Display input problem data
-  if (g_verbose)
-  {
-    printf("Input data: ");
-    for (int i = 0; i < TILE_SIZE; i++)
-      printf("%d, ", h_in[i]);
-    printf("\n\n");
-  }
-
-  // Copy problem to device
-  GPU_CHECK(cudaMemcpy(d_in, h_in, sizeof(int) * TILE_SIZE, cudaMemcpyHostToDevice));
-
-  printf("BlockScan algorithm %s on %d items (%d timing iterations, %d blocks, %d threads, %d items per thread):\n",
-      (ALGORITHM == BLOCK_SCAN_RAKING) ? "BLOCK_SCAN_RAKING" : (ALGORITHM == BLOCK_SCAN_RAKING_MEMOIZE) ? "BLOCK_SCAN_RAKING_MEMOIZE" : "BLOCK_SCAN_WARP_SCANS",
-      TILE_SIZE, repeat, grid_size, BLOCK_THREADS, ITEMS_PER_THREAD);
-
-  // tools/timing (Level 1 ROI rule): upstream's 100 untimed warm-up launches are removed -- no in-process warm-up (the measurement's whole-process warm-up run replaces it)
-
-  HPCPERF_ROI_EXCLUDE_BEGIN_SYNC();  // tools/timing ROI: the golden poison is not part of the computation
-  // tools/golden: poison d_out on the device and in the host copy (all-ones bytes, -1 in every int) before the
-  // timed launches, excluded from the ROI and outside the chrono timer. Every launch rewrites all TILE_SIZE + 1
-  // ints of d_out, so correct timed launches overwrite the poison; timed launches that do not run leave -1 in
-  // the capture below.
-  GPU_CHECK(cudaMemset(d_out, 0xFF, sizeof(int) * (TILE_SIZE + 1)));
-  memset(h_gpu, 0xFF, sizeof(int) * (TILE_SIZE + 1));
-  GPU_CHECK(cudaDeviceSynchronize());
-  HPCPERF_ROI_EXCLUDE_END();
-
-  // Run this several times and average the performance results
-  auto start = std::chrono::steady_clock::now();
-  for (int i = 0; i < repeat; ++i)
-  {
-    // Run aggregate/prefix kernel
-    BlockPrefixSumKernel<BLOCK_THREADS, ITEMS_PER_THREAD, ALGORITHM><<<grid_size, BLOCK_THREADS>>>(
-        d_in,
-        d_out);
-  }
-  GPU_CHECK(cudaDeviceSynchronize());
-  auto end = std::chrono::steady_clock::now();
-  auto elapsed = std::chrono::duration_cast<std::chrono::nanoseconds>(end - start).count();
-
-  // tools/golden: the checked output of this variant = d_out after the timed launches (the last one), i.e. the
-  // TILE_SIZE exclusive prefix sums followed by the aggregate (what the CPU check below compares); the D2H
-  // copy is the last step of the ROI
-  GPU_CHECK(cudaMemcpy(h_gpu, d_out, sizeof(int) * (TILE_SIZE + 1), cudaMemcpyDeviceToHost));
-  HPCPERF_ROI_END_SYNC();  // tools/timing ROI: this variant's result is in host memory
-  // [HPC-Performance-AI fix] a failed run must not exit 0: every runtime call above is GPU_CHECKed, but a launch
-  // error of the timed kernels (unchecked, as upstream) is not returned by them and is still pending here
-  { cudaError_t hpcperf_err = cudaDeviceSynchronize();
-    if (hpcperf_err == cudaSuccess) hpcperf_err = cudaGetLastError();
-    if (hpcperf_err != cudaSuccess) { fprintf(stderr, "CUDA error: %s\n", cudaGetErrorString(hpcperf_err)); exit(1); } }
-  // Check results (HPCPERF_CPU_REFERENCE=1 only, golden make) -- since the Level 1 ROI rule on the
-  // timed launches' output, after the ROI (upstream checked the first of its 100 warm-up launches)
-  if (hpcperf_skip_verify()) {
-    printf("SKIP_VERIFY\n");
-  } else {
-    printf("\tOutput items: ");
-    int compare = CompareDeviceResults(h_reference, d_out, TILE_SIZE);
-    printf("%s\n", compare ? "FAIL" : "PASS");
-
-    // Check total aggregate
-    printf("\tAggregate: ");
-    compare = CompareDeviceResults(&h_aggregate, d_out + TILE_SIZE, 1);
-    printf("%s\n", compare ? "FAIL" : "PASS");
-  }
-  {
-    char hpcperf_name[96];
-    snprintf(hpcperf_name, sizeof(hpcperf_name), "scan.%s.t%d.i%d",
-             (ALGORITHM == BLOCK_SCAN_RAKING) ? "raking" : (ALGORITHM == BLOCK_SCAN_RAKING_MEMOIZE) ? "raking_memoize" : "warp_scans",
-             BLOCK_THREADS, ITEMS_PER_THREAD);
-    hpcperf_golden_output(hpcperf_name, h_gpu, TILE_SIZE + 1, "i32");
-  }
-
-  // Display timing results
-  float avg_millis        = elapsed * 1e-6 / repeat;
-  float avg_items_per_sec = float(TILE_SIZE) * grid_size / avg_millis / 1000.0f;
-
-  printf("\tAverage kernel time: %.4f ms\n", avg_millis);
-  printf("\tAverage million items / sec: %.4f\n", avg_items_per_sec);
-
-  // Cleanup
-  if (h_in) delete[] h_in;
-  if (h_reference) delete[] h_reference;
-  if (h_gpu) delete[] h_gpu;
-  if (d_in) GPU_CHECK(cudaFree(d_in));
-  if (d_out) GPU_CHECK(cudaFree(d_out));
+// [HPC-Performance-AI fix] a failed run must not exit 0: a launch error of an implementation's kernels need not be
+// returned by its checked runtime calls and may still be pending after the ROI; checked there
+static void hpcperf_check_device(const char *where) {
+  cudaError_t hpcperf_err = cudaDeviceSynchronize();
+  if (hpcperf_err == cudaSuccess) hpcperf_err = cudaGetLastError();
+  if (hpcperf_err != cudaSuccess) { fprintf(stderr, "CUDA error after %s: %s\n", where, cudaGetErrorString(hpcperf_err)); exit(1); }
 }
 
 
@@ -322,31 +134,63 @@ int main(int argc, char** argv)
   g_probe = (argc == 4);
   if (g_probe) printf("correctness probe: signed tile values in [-2^21, 2^21) (set-up data only)\n");
 
-  // Run tests
-  Test<1024, 1, BLOCK_SCAN_RAKING>();
-  Test<512, 2, BLOCK_SCAN_RAKING>();
-  Test<256, 4, BLOCK_SCAN_RAKING>();
-  Test<128, 8, BLOCK_SCAN_RAKING>();
-  Test<64, 16, BLOCK_SCAN_RAKING>();
-  Test<32, 32, BLOCK_SCAN_RAKING>();
+  // the registered launch configuration's tile layout (part of the golden output names and of the probe seed)
+  const int BLOCK_THREADS = 1024;
+  const int ITEMS_PER_THREAD = 1;
+  static_assert(BLOCK_THREADS * ITEMS_PER_THREAD == TILE_SIZE, "the registered tile");
 
-  printf("-------------\n");
+  // Allocate host arrays
+  int *h_in        = new int[TILE_SIZE];
+  int *h_reference = new int[TILE_SIZE];
+  int *h_gpu       = new int[TILE_SIZE + 1];
 
-  Test<1024, 1, BLOCK_SCAN_RAKING_MEMOIZE>();
-  Test<512, 2, BLOCK_SCAN_RAKING_MEMOIZE>();
-  Test<256, 4, BLOCK_SCAN_RAKING_MEMOIZE>();
-  Test<128, 8, BLOCK_SCAN_RAKING_MEMOIZE>();
-  Test<64, 16, BLOCK_SCAN_RAKING_MEMOIZE>();
-  Test<32, 32, BLOCK_SCAN_RAKING_MEMOIZE>();
+  // Initialize problem and reference output on host
+  const unsigned long long probe_alg =   // 0 / 1 / 2: raking / raking_memoize / warp_scans (upstream's 18 variants)
+      (strcmp(impl_version, "raking") == 0) ? 0 : (strcmp(impl_version, "raking_memoize") == 0) ? 1 : 2;
+  const unsigned long long probe_seed = 0x5EED5CA9ull ^ (probe_alg << 32) ^ BLOCK_THREADS;   // per variant
+  int h_aggregate = g_probe ? InitializeProbe(h_in, h_reference, TILE_SIZE, probe_seed) : Initialize(h_in, h_reference, TILE_SIZE);
 
-  printf("-------------\n");
+  // tools/golden: the output is poisoned (all-ones bytes, -1 in every int) before the ROI, so an implementation that
+  // does not write it fails the check instead of passing on stale memory
+  memset(h_gpu, 0xFF, sizeof(int) * (TILE_SIZE + 1));
+  Input in = {h_in, grid_size, repeat};
+  Output out = {h_gpu};
 
-  Test<1024, 1, BLOCK_SCAN_WARP_SCANS>();
-  Test<512, 2, BLOCK_SCAN_WARP_SCANS>();
-  Test<256, 4, BLOCK_SCAN_WARP_SCANS>();
-  Test<128, 8, BLOCK_SCAN_WARP_SCANS>();
-  Test<64, 16, BLOCK_SCAN_WARP_SCANS>();
-  Test<32, 32, BLOCK_SCAN_WARP_SCANS>();
+  cudaFree(0);  // tools/timing: CUDA context (+ EAGER module load) before the ROI, input-independent
+  HPCPERF_ROI_BEGIN_SYNC();  // tools/timing ROI (Level 1 rule): one entry, the whole task of the linked implementation
+  impl_run(in, out);
+  HPCPERF_ROI_END_SYNC();  // tools/timing ROI: the prefix sums and the aggregate are in host memory
+  hpcperf_check_device(impl_version);  // [HPC-Performance-AI fix] a failed run must not exit 0
+  impl_release();
+
+  printf("BlockScan algorithm %s on %d items (%d timing iterations, %d blocks, %d threads, %d items per thread):\n",
+      (strcmp(impl_version, "raking") == 0) ? "BLOCK_SCAN_RAKING" : (strcmp(impl_version, "raking_memoize") == 0) ? "BLOCK_SCAN_RAKING_MEMOIZE" : "BLOCK_SCAN_WARP_SCANS",
+      TILE_SIZE, repeat, grid_size, BLOCK_THREADS, ITEMS_PER_THREAD);
+
+  // Check results (HPCPERF_CPU_REFERENCE=1 only, golden make): the copied-back output of the launches, after the ROI
+  // (upstream checked the first of its 100 warm-up launches, compared on the device copy)
+  if (hpcperf_skip_verify()) {
+    printf("SKIP_VERIFY\n");
+  } else {
+    printf("\tOutput items: ");
+    int compare = memcmp(h_gpu, h_reference, TILE_SIZE * sizeof(int));
+    printf("%s\n", compare ? "FAIL" : "PASS");
+
+    // Check total aggregate
+    printf("\tAggregate: ");
+    compare = memcmp(h_gpu + TILE_SIZE, &h_aggregate, sizeof(int));
+    printf("%s\n", compare ? "FAIL" : "PASS");
+  }
+  {
+    char hpcperf_name[96];  // tools/golden: the checked output of this version (scan.<version>.t1024.i1)
+    snprintf(hpcperf_name, sizeof(hpcperf_name), "scan.%s.t%d.i%d", impl_version, BLOCK_THREADS, ITEMS_PER_THREAD);
+    hpcperf_golden_output(hpcperf_name, h_gpu, TILE_SIZE + 1, "i32");
+  }
+
+  // Cleanup
+  if (h_in) delete[] h_in;
+  if (h_reference) delete[] h_reference;
+  if (h_gpu) delete[] h_gpu;
 
   return 0;
 }

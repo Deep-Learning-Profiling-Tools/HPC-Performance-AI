@@ -7,12 +7,27 @@ selector: null
 default_input: w1920-h1080
 entry:
   kind: binary
-  path: build/histogram/cuda/histogram_cuda
+  path: build/histogram/cuda/histogram_{version}_cuda
+# one implementation per version (cuda/impl/<id>.cu), linked with the frozen driver cuda/main.cu into its own
+# executable (entry path, {version} = id); outputs = the golden output names the version captures (one run still
+# computes the three pixel genres)
+versions:
+- id: smem
+  impl: cuda/impl/smem.cu
+  outputs: [hist.uchar1.smem, hist.uchar4.smem, hist.float4.smem]
+  summary: 'privatized per-block histograms in shared memory (atomicAdd), stored to a partial-histogram buffer, then
+    summed per bin'
+- id: gmem
+  impl: cuda/impl/gmem.cu
+  outputs: [hist.uchar1.gmem, hist.uchar4.gmem, hist.float4.gmem]
+  summary: 'per-block histograms in global memory (atomicAdd), then summed per bin'
 timing:
-  kind: none
-  status: NEEDS_TIMING_SUPPORT
-  reason: each of the 6 variants (3 pixel genres x shared / global atomics) prints its own 'Avg time' (us per
-    iteration, an event timer around its two kernels only); no total
+  kind: roi
+  scope: 'the ROI log (tools/timing/roi): the one entry cuda/main.cu opens around the three impl_run calls (uchar1,
+    uchar4, float4), from the image and its conversions in host memory to the three histograms in host memory -- per
+    genre device allocation, the upload, the `iterations` histogram computations, the copy-back (Level 1 rule)'
+  reason: 'upstream''s per-variant GPU event timers (''Avg time'') were removed when the program was split into a
+    frozen driver and one implementation per version (2026-11-24); the measured time is the ROI'
 baseline:
   method: 'the six histograms (3 genres x shared/global atomics) against the frozen B200 golden reference (`check:` /
     `golden:` below); the upstream CPU histogram HistogramGold (cuda/histogram_compare.cu) runs only once, offline, to

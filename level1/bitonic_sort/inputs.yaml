@@ -9,11 +9,12 @@ entry:
   kind: binary
   path: build/bitonic_sort/cuda/bitonic_sort_cuda
 timing:
-  scope: the benchmark's own timer over all bitonic stages of the sort (total)
-  kind: total
-  unit: ms
-  regex: '^Total kernel execution time: (?P<value>[0-9.eE+-]+) \(ms\)'
-  select: only
+  kind: roi
+  scope: 'the ROI log (tools/timing/roi): the one entry cuda/main.cu opens around impl_run (cuda/impl/default.cu),
+    from the generated sequence in host memory to the sorted sequence in host memory -- device allocation, the upload,
+    the launches of all bitonic steps and stages, the copy-back (Level 1 rule)'
+  reason: 'upstream''s chrono timer over the sort (''Total kernel execution time'') was removed when the program was
+    split into a frozen driver and an implementation (2026-11-24); the measured time is the ROI'
 baseline:
   method: 'the sorted array against the frozen B200 golden reference (`check:` / `golden:` below), compared by
     sha256; the upstream CPU reference (serial BitonicSort + memcmp) runs only once, offline, to validate that

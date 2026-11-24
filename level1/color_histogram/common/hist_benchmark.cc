@@ -37,12 +37,12 @@
  * DEALINGS WITH THE SOFTWARE.
  */
 
-#include "hpcperf_roi.h"  // tools/timing ROI markers (Level 1 rule: the ROI opens in Initialize())
 #include "hist_benchmark.h"
 #include "hpcperf_golden.h"
 #include "hpcperf_measure.h"
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 
 void HistBenchmark::Initialize() {
   pixels_ = new uint32_t[num_pixel_];
@@ -54,13 +54,15 @@ void HistBenchmark::Initialize() {
     pixels_[i] = rand_r(&seed) % num_color_;
   }
 
-  HPCPERF_ROI_BEGIN_SYNC();  // tools/timing ROI (Level 1 rule): from the input (the pixels) generated above: output buffers, the backend's device set-up, the timed Run() repetitions; closed in BenchmarkRunner::Run
-
+  // HPC-Performance-AI (driver / implementation split): the result buffer, allocated before the ROI (upstream: zeroed
+  // right after it opened, which the GPU result overwrote completely) and poisoned (all-ones bytes; tools/golden) so
+  // that an implementation that does not write it fails the golden check instead of passing on stale memory
   histogram_ = new uint32_t[num_color_]();
+  memset(histogram_, 0xFF, num_color_ * sizeof(uint32_t));
 }
 
 // tools/golden: the histogram Verify() compares bin by bin with the CPU histogram
-// (written back by the last timed Run(); a no-op unless HPCPERF_GOLDEN_DUMP is set)
+// (the result of the implementation, captured by the driver after the ROI; a no-op unless HPCPERF_GOLDEN_DUMP is set)
 void HistBenchmark::CaptureGoldenOutputs() {
   hpcperf_golden_output("histogram", histogram_, num_color_, "u32");
 }
@@ -84,20 +86,6 @@ void HistBenchmark::Verify() {
   if (!has_error) {
     printf("Passed.\n");
   }
-}
-
-void HistBenchmark::Summarize() {
-  printf("Image: \n");
-  for (uint32_t i = 0; i < num_pixel_; i++) {
-    printf("%d ", pixels_[i]);
-  }
-  printf("\n");
-
-  printf("Histogram: \n");
-  for (uint32_t i = 0; i < num_color_; i++) {
-    printf("%d ", histogram_[i]);
-  }
-  printf("\n");
 }
 
 void HistBenchmark::Cleanup() {

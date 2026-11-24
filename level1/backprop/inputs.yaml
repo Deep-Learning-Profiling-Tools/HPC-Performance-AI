@@ -9,10 +9,14 @@ entry:
   kind: binary
   path: build/backprop/cuda/backprop_cuda
 timing:
-  kind: none
-  status: NEEDS_TIMING_SUPPORT
-  reason: the CUDA port prints no timer (only progress lines and SKIP_VERIFY; with HPCPERF_CPU_REFERENCE=1 the error
-    lines and PASS/FAIL)
+  kind: roi
+  scope: 'the ROI log (tools/timing/roi): the one entry cuda/backprop_cuda.cu (bpnn_train_cuda) opens around impl_run
+    (cuda/impl/default.cu), from the network built and loaded in host memory to the trained weights in host memory --
+    the input weights flattened, device allocation, the uploads, the forward kernel and the partial sums copied back,
+    the host hidden units, output layer, errors and hidden-weight update, the weight-adjust kernel, the copy-back of
+    the input units and the adjusted input weights (Level 1 rule)'
+  reason: 'the CUDA port prints no timer (only progress lines and SKIP_VERIFY); the measured time is the ROI of the
+    driver / implementation split (2026-11-24)'
 baseline:
   method: 'the trained weights (input and hidden layer) against the frozen B200 golden reference (`check:` / `golden:`
     below); the added check''s CPU training step (upstream bpnn_train on a cloned network, cuda/facetrain.c) runs only

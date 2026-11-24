@@ -22,6 +22,17 @@ Reproduce the toolchain from the repository root: `./setup_env.sh` then
 CUDA: working (configure + build + run + validation verified on B200)
 HIP: extracted, untested (no AMD GPU / ROCm on the development machine)
 
+## Structure: frozen driver + implementation (2026-11-24)
+
+| file | role |
+|---|---|
+| `cuda/main.cu` | the **driver** (frozen): the optional arguments, RAJAPerf's input (the 15 arrays and four scalars of upstream setUp from `common/rp_common.hpp`'s ported DataUtils, or the probe data with `--probe` / `--probe-cutoffs`) in host memory, the two poisoned result buffers, `cudaFree(0)`, the ROI around one `impl_run(in, out)`, the device-error check, `impl_release()`, the golden capture of `e_new` and `q_new`, the CPU reference (upstream Base_Seq, `HPCPERF_CPU_REFERENCE=1` only) and the prints |
+| `cuda/impl/impl.h` | the **interface**: `Input {e_new, e_old, delvc, p_new, p_old, q_new, q_old, work, compHalfStep, pHalfStep, bvc, pbvc, ql_old, qq_old, vnewc, rho0, e_cut, emin, q_cut, size, reps}`, `Output {e_new, q_new}`, `impl_run`, `impl_release` |
+| `cuda/impl/default.cu` | the **implementation** (the only one; executable `energy_cuda`): the six upstream Base_CUDA kernels, device allocation and upload of the 15 arrays, the `reps` repetitions of the six launches (blocks of 256 threads, upstream's default_gpu_block_size), the copy-back of `e_new` and `q_new` |
+| `hip/main.cpp`, `hip/impl/` | byte-identical copies built as HIP (`common/rp_common.hpp` maps the CUDA runtime calls), comments aside (untested: no ROCm) |
+
+The driver now keeps the inputs `e_new`, `q_new` and the results in separate host buffers (upstream updated them in place); the result buffers are poisoned (all-ones bytes, NaN) before the ROI, so an implementation that writes nothing fails the comparison. The port had no timer, so nothing timing-related was removed. Kernel code, launch configuration and the order of the device calls are upstream's; the SASS of all six kernels is identical to the pre-split build's (cuobjdump of both sm_100 builds, 2026-11-24), so the outputs are bit-identical by construction (not re-run: no GPU was used for the split).
+
 ## Build
 
 ```bash
@@ -89,9 +100,9 @@ Measured on the B200 against a scratch reference (2026-10-28): each candidate th
 
 **Correctness switch.** By default the CPU reference is skipped: the benchmark prints `SKIP_VERIFY` (never PASS) and exits 0, so ctest, `tools/inputs` and `tools/timing` never run it and nothing falls back to it. `HPCPERF_CPU_REFERENCE=1` runs it (offline only; `HPCPERF_SKIP_VERIFY=1` still forces the skip); `HPCPERF_GOLDEN_DUMP=<dir>` captures the outputs ([tools/golden/hpcperf_golden.h](../../tools/golden/hpcperf_golden.h)).
 
-**Measurement markers.** The region of interest `tools/timing` measures is marked with `hpcperf_roi.h` in `cuda/main.cu`; `hip/main.cpp` is a byte-identical copy built as HIP (`common/rp_common.hpp` maps the CUDA runtime calls to HIP), so the HIP placement is the same. One entry, Level 1 rule: before `HPCPERF_ROI_BEGIN_SYNC` only the 15 arrays and the scalars of `setUp` (the probe data with `--probe` / `--probe-cutoffs`), generated in host memory, and `cudaFree(0)` (device context); inside, the device allocation and upload of all 15 arrays, the `reps` repetitions of the six kernels, `cudaGetLastError` and `cudaDeviceSynchronize`, and the copy-back of `e_new` and `q_new`; nothing is excluded and no timer runs (the port prints none). After `HPCPERF_ROI_END_SYNC`: the golden capture of `e_new` and `q_new`, the device frees, then `SKIP_VERIFY` -- or, only with `HPCPERF_CPU_REFERENCE=1`, the CPU reference and PASS/FAIL. Every runtime call inside the ROI is wrapped in `GPU_CHECK` (prints `GPU error ...` and exits 1), so a failed allocation, copy or launch exits 1. Driver changes: insertions only (`cudaFree(0)` and the two markers); a no-op unless measuring, so ctest is unaffected. Placement rule: [tools/timing/roi/README.md](../../tools/timing/roi/README.md).
+**Measurement markers.** One ROI entry (Level 1 rule), in `cuda/main.cu` (`hip/main.cpp` the same): before `HPCPERF_ROI_BEGIN_SYNC` only the 15 arrays and the scalars of `setUp` (the probe data with `--probe` / `--probe-cutoffs`), generated in host memory, the two poisoned result buffers and `cudaFree(0)` (device context); inside exactly `impl_run(in, out)` -- the device allocation and upload of all 15 arrays, the `reps` repetitions of the six kernels, `cudaGetLastError` and `cudaDeviceSynchronize`, and the copy-back of `e_new` and `q_new`; nothing is excluded. After `HPCPERF_ROI_END_SYNC`: a device-error check, `impl_release()` (device frees), the golden capture of `e_new` and `q_new`, then `SKIP_VERIFY` -- or, only with `HPCPERF_CPU_REFERENCE=1`, the CPU reference and PASS/FAIL. Every runtime call of `impl_run` is wrapped in `GPU_CHECK` (prints `GPU error ...` and exits 1) and the driver checks `cudaDeviceSynchronize` / `cudaGetLastError` after the ROI, so a failed allocation, copy or launch exits 1. A no-op unless measuring, so ctest is unaffected. Placement rule: [tools/timing/roi/README.md](../../tools/timing/roi/README.md).
 
 ## LOC
 
-CUDA: 374 (2 source files, cuda/ + common/; non-blank non-comment lines, recounted 2026-11-24 -- method in level1/README.md)
-HIP: 374 (2 source files, hip/ + common/)
+CUDA: 500 (4 source files, cuda/ + common/: driver `main.cu` 176, `common/rp_common.hpp` 120, `impl/impl.h` 33, `impl/default.cu` 171; non-blank non-comment lines, recounted 2026-11-24 after the driver / implementation split -- method in level1/README.md)
+HIP: 500 (4 source files, hip/ + common/; same split)

@@ -24,6 +24,17 @@ Reproduce the toolchain from the repository root: `./setup_env.sh` then
 CUDA: working (configure + build + run + validation verified on B200)
 HIP: extracted, untested (no AMD GPU / ROCm on the development machine)
 
+## Structure: frozen driver + implementation (2026-11-24)
+
+| file | role |
+|---|---|
+| `cuda/main.cu` | the **driver** (frozen): the arguments (`dim_x dim_y nt [--probe]`) and the grid size guard, the coordinates and the initial fields `u`, `v`, `u_new`, `v_new` in host memory (with `--probe` the moved `v` hat), upstream's constants (`nu`, `del_t`, `del_x`, `del_y`), the poisoned result buffers, `cudaFree(0)`, the ROI around one `impl_run(in, out)`, the device-error check, `impl_release()`, the golden capture of `du` and `dv`, the serial CPU solver (`HPCPERF_CPU_REFERENCE=1` only) and the prints; `idx(i,j)` for its host loops |
+| `cuda/impl/impl.h` | the **interface**: `Input {u, v, u_new, v_new, x_points, y_points, num_itrs, nu, del_t, del_x, del_y}`, `Output {u, v}`, `impl_run`, `impl_release`; the row-major field layout |
+| `cuda/impl/default.cu` | the **implementation** (the only one; executable `burgers_equation_cuda`): the four kernels `core`, `bound_h`, `bound_v`, `update` (formerly `common/kernels.h`, removed), device allocation, the four uploads, the `nt` time steps (blocks of 16 x 16 threads for `core`, 256 for the others: upstream's only configuration), the copy-back of `u` and `v` |
+| `hip/` | the same layout for HIP (untested: no ROCm; all three files CRLF like upstream's `hip/main.cu`, the launches keep upstream HIP's `hipLaunchKernelGGL`) |
+
+The result buffers `du`, `dv` are poisoned (all-ones bytes, NaN) before the ROI, so an implementation that writes nothing fails the comparison. Upstream's chrono timer, the two `cudaDeviceSynchronize` that only served it and its "Total kernel execution time" print are gone. Kernels and the order of the device calls are upstream's; the SASS of the four kernels and the host code of `probe_initial_v` are identical to the pre-split build's (cuobjdump / objdump of both B200 builds, 2026-11-24), so `du` and `dv` are bit-identical by construction (not re-run: no GPU was used for the split).
+
 ## Build
 
 ```bash
@@ -62,9 +73,9 @@ ctest --test-dir build/burgers_equation/cuda --output-on-failure
 
 **Grid size limits (2026-11-24 fix, CUDA and HIP).** Upstream computed the element count and the byte size as `int` products (the byte size overflows from 268,435,456 elements on; 16400 x 16200 already needs 99% of `INT_MAX` bytes). Both are now 64-bit, and grids the `int` kernels cannot index or launch are refused before any allocation (`error: grid ... refused`, exit 2): `dim_x >= 3`, `3 <= dim_y <= 1048562` (at most 65535 blocks of 16 rows) and `dim_x * dim_y <= 2147483392` (`INT_MAX - 255`). Every registered input passes unchanged.
 
-**Measurement markers.** The region of interest `tools/timing` measures is marked with `hpcperf_roi.h` in `cuda/main.cu` and `hip/main.cu`, under the Level 1 rule (from the input in host memory to the checked result in host memory). Before `HPCPERF_ROI_BEGIN_SYNC`: the coordinate arrays and the initial fields `u`, `v`, `u_new`, `v_new` set in host memory (with `--probe` also the moved `v` hat) and `cudaFree(0)` (`hipFree(0)`), the device context. Inside (one entry): the four device allocations, the four uploads, the `nt` time steps (four kernels each) with upstream's chrono timer and its `Total kernel execution time` print, and the copy-back of `u` and `v`. No excludes. After `HPCPERF_ROI_END_SYNC`: a device-error check (the calls inside are unchecked, as upstream; a pending allocation, launch or copy error prints `CUDA error: ...` and exits 1), the golden capture of `du` and `dv`, and the serial CPU solver only with `HPCPERF_CPU_REFERENCE=1`. Insertions only, besides the size guard above. A no-op unless measuring, so ctest is unaffected. Placement rule: [tools/timing/roi/README.md](../../tools/timing/roi/README.md).
+**Measurement markers.** One ROI entry (Level 1 rule: from the input in host memory to the checked result in host memory), in `cuda/main.cu` (`hip/main.cu` the same): before `HPCPERF_ROI_BEGIN_SYNC` the coordinate arrays and the initial fields `u`, `v`, `u_new`, `v_new` set in host memory (with `--probe` also the moved `v` hat), the poisoned result buffers and `cudaFree(0)` (`hipFree(0)`), the device context; inside exactly `impl_run(in, out)` -- the four device allocations, the four uploads, the `nt` time steps (four kernels each) and the copy-back of `u` and `v`; nothing is excluded and no timer runs. After `HPCPERF_ROI_END_SYNC`: a device-error check (the implementation's calls are unchecked, as upstream's; a pending allocation, launch or copy error prints `CUDA error: ...` and exits 1), `impl_release()` (device frees), the golden capture of `du` and `dv`, and the serial CPU solver only with `HPCPERF_CPU_REFERENCE=1`. A no-op unless measuring, so ctest is unaffected. Placement rule: [tools/timing/roi/README.md](../../tools/timing/roi/README.md).
 
 ## LOC
 
-CUDA: 275 (2 source files, cuda/ + common/; non-blank non-comment lines, recounted 2026-11-24 -- method in level1/README.md)
-HIP: 272 (2 source files, hip/ + common/)
+CUDA: 311 (3 source files, cuda/ + common/: driver `main.cu` 170, `impl/impl.h` 22, `impl/default.cu` 119; non-blank non-comment lines, recounted 2026-11-24 after the driver / implementation split -- method in level1/README.md)
+HIP: 311 (3 source files, hip/ + common/; same split)

@@ -9,11 +9,14 @@ entry:
   kind: binary
   path: build/channel_shuffle/cuda/channel_shuffle_cuda
 timing:
-  kind: none
-  status: NEEDS_TIMING_SUPPORT
-  reason: upstream's per-layout 'Average time of channel shuffle (NHWC|NCHW)' lines (one per layout and (N, C)
-    configuration) are printed only with HPCPERF_CPU_REFERENCE=1, after a passed CPU comparison; a default run prints
-    no timer, and there is no total
+  kind: roi
+  scope: 'the ROI log (tools/timing/roi): the one entry cuda/main.cu opens around the 12 impl_run calls (one per (N, C)
+    configuration, both layouts; cuda/impl/default.cu), from the generated inputs in host memory to the 24 outputs in
+    host memory -- per configuration device allocation, the upload, the `repeat` NHWC and NCHW launches, both
+    copy-backs and the device frees (Level 1 rule)'
+  reason: 'upstream''s per-layout chrono timers (''Average time of channel shuffle (NHWC|NCHW)'', printed only after a
+    passed CPU comparison, no total) were removed when the program was split into a frozen driver and an
+    implementation (2026-11-24); the measured time is the ROI'
 baseline:
   method: 'the 24 shuffled outputs (12 (N, C) configurations x NHWC/NCHW) against the frozen B200 golden reference
     (`check:` / `golden:` below), sha256 only; the upstream CPU reference (common/reference.h) runs only once,

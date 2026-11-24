@@ -9,9 +9,13 @@ entry:
   kind: binary
   path: build/nearest_neighbor/cuda/nearest_neighbor_cuda
 timing:
-  kind: none
-  status: NEEDS_TIMING_SUPPORT
-  reason: the CUDA port prints no timer (results checked by the golden check)
+  kind: roi
+  scope: 'the ROI log (tools/timing/roi): the one entry cuda/nn_cuda.cu opens around impl_run (cuda/impl/default.cu),
+    from the records loaded from the file list in host memory to the k nearest records with their distances in host
+    memory -- the input-size check and launch geometry, the allocations, the upload of the locations, the distance
+    kernel, the copy-back of all distances, the host k-nearest selection (Level 1 rule)'
+  reason: 'the CUDA port prints no timer; the measured time is the ROI of the driver / implementation split
+    (2026-11-24)'
 baseline:
   method: 'no PASS line; the k reported records and their distances against the frozen B200 golden reference (`check:` /
     `golden:` below); verify.py (CPU distances, sort, k-nearest set) runs only once, offline, to validate that reference

@@ -34,97 +34,18 @@
 // ordered sequenes and sends data to the kernel. The kernel swaps the elements
 // accordingly in parallel.
 //
+// bitonic_sort: the frozen DRIVER (HeCBench bitonic-sort-hip). It generates upstream's random sequence in host
+// memory, creates the device context and times one call of the implementation (hip/impl/default.cu, interface
+// hip/impl/impl.h) as the region of interest; then the device-error check, the golden capture, the optional CPU
+// reference check (upstream's serial BitonicSort) and the prints.
 #include "hpcperf_roi.h"
 #include "hpcperf_golden.h"
 #include <math.h>
 #include <string.h>
-#include <chrono>
 #include <iostream>
 #include <limits>
 #include <hip/hip_runtime.h>
-
-#define BLOCK_SIZE 256
-
-__global__
-void bitonic_sort (const int seq_len, const int two_power, int *a)
-{
-  int i = blockDim.x * blockIdx.x + threadIdx.x;
-
-  // Assign the bitonic sequence number.
-  int seq_num = i / seq_len;
-
-  // Variable used to identified the swapped element.
-  int swapped_ele = -1;
-
-  // Because the elements in the first half in the bitonic
-  // sequence may swap with elements in the second half,
-  // only the first half of elements in each sequence is
-  // required (seq_len/2).
-  int h_len = seq_len / 2;
-
-  if (i < (seq_len * seq_num) + h_len) swapped_ele = i + h_len;
-
-  // Check whether increasing or decreasing order.
-  int odd = seq_num / two_power;
-
-  // Boolean variable used to determine "increasing" or
-  // "decreasing" order.
-  bool increasing = ((odd % 2) == 0);
-
-  // Swap the elements in the bitonic sequence if needed
-  if (swapped_ele != -1) {
-    if (((a[i] > a[swapped_ele]) && increasing) ||
-	((a[i] < a[swapped_ele]) && !increasing)) {
-      int temp = a[i];
-      a[i] = a[swapped_ele];
-      a[swapped_ele] = temp;
-    }
-  }
-}
-
-void ParallelBitonicSort(int input[], int n) {
-
-  // n: the exponent used to set the array size. Array size = power(2, n)
-  int size = pow(2, n);
-  size_t size_bytes = sizeof(int) * size;
-
-  hipFree(0);  // tools/timing: device context before the ROI, input-independent
-  HPCPERF_ROI_BEGIN_SYNC();  // tools/timing ROI (Level 1 rule): from the generated array in host memory: allocation, upload, all sort steps, the array copied back
-  int *d_input;
-  hipMalloc((void**)&d_input, size_bytes);
-  hipMemcpy(d_input, input, size_bytes, hipMemcpyHostToDevice);
-  
-  auto start = std::chrono::steady_clock::now();
-
-  // step from 0, 1, 2, ...., n-1
-  for (int step = 0; step < n; step++) {
-    // for each step s, stage goes s, s-1, ..., 0
-    for (int stage = step; stage >= 0; stage--) {
-      // In each state, construct a number (num_seq) of bitonic sequences of
-      // size seq_len (2, 4, ...) num_seq stores the number of bitonic sequences
-      // at each stage. seq_len stores the length of the bitonic sequence at
-      // each stage.
-      int seq_len = pow(2, stage + 1);
-      // Constant used in the kernel: 2**(step-stage).
-      int two_power = 1 << (step - stage);
-      bitonic_sort<<< size/BLOCK_SIZE, BLOCK_SIZE >>> (seq_len, two_power, d_input);
-    }  // end stage
-  } // end step
-
-  hipDeviceSynchronize();
-  auto end = std::chrono::steady_clock::now();
-  auto time = std::chrono::duration_cast<std::chrono::nanoseconds>(end - start).count();
-  printf("Total kernel execution time: %f (ms)\n", time * 1e-6f);
-
-  hipMemcpy(input, d_input, size_bytes, hipMemcpyDeviceToHost);
-  HPCPERF_ROI_END_SYNC();  // tools/timing ROI: the checked result (the sorted array) is in host memory
-  // [HPC-Performance-AI fix] a failed run must not exit 0: the device calls inside the ROI are unchecked (as upstream),
-  // so an allocation, launch or copy error is still pending here
-  { hipError_t hpcperf_err = hipDeviceSynchronize();
-    if (hpcperf_err == hipSuccess) hpcperf_err = hipGetLastError();
-    if (hpcperf_err != hipSuccess) { fprintf(stderr, "HIP error: %s\n", hipGetErrorString(hpcperf_err)); exit(1); } }
-  hipFree(d_input);
-}
+#include "impl/impl.h"
 
 // Loop over the bitonic sequences at each stage in serial.
 void SwapElements(int step, int stage, int num_sequence, int seq_len,
@@ -179,6 +100,18 @@ void Usage(std::string prog_name, int exponent) {
   std::cout << " k: Seed used to generate a random sequence.\n";
 }
 
+#include <cstdlib>
+
+// HPC-Performance-AI correctness switch. The host-side CPU reference below runs ONLY on an
+// explicit offline request (HPCPERF_CPU_REFERENCE=1; tools/golden/hpcperf_golden.py make uses it
+// once to validate the frozen golden reference); by default it is skipped and correctness is
+// judged by comparing the captured output (hpcperf_golden_output, HPCPERF_GOLDEN_DUMP) with the
+// frozen B200 golden reference (tools/golden). No kernel, data initialization, tolerance or
+// algorithm is touched.
+static bool hpcperf_skip_verify() {
+  return !hpcperf_cpu_reference_enabled();
+}
+
 int main(int argc, char *argv[]) {
   int n, seed, size;
   int exp_max = log2(std::numeric_limits<int>::max());
@@ -210,18 +143,37 @@ int main(int argc, char *argv[]) {
   // Memory allocated to store gpu results
   int *data_gpu = (int *)malloc(size_bytes);
 
+  // [HPC-Performance-AI] the input of the implementation, separate from the result (upstream sorted data_gpu in place)
+  int *data_in = (int *)malloc(size_bytes);
+
   // Initialize the array randomly using a seed.
   srand(seed);
 
   for (int i = 0; i < size; i++) {
-    data_gpu[i] = data_cpu[i] = rand() % 1000;
+    data_in[i] = data_cpu[i] = rand() % 1000;   // upstream: data_gpu[i] = data_cpu[i] = rand() % 1000;
   }
 
+  // the result buffer is poisoned (all-ones bytes, -1: never one of the generated values 0..999) before the ROI
+  // (tools/golden), so an implementation that does not write it fails the check instead of passing
+  memset(data_gpu, 0xFF, size_bytes);
+  Input in = {data_in, n};
+  Output out = {data_gpu};
+
   std::cout << "Bitonic sort (parallel)..\n";
-  ParallelBitonicSort(data_gpu, n);
+  hipFree(0);  // tools/timing: device context before the ROI, input-independent
+  HPCPERF_ROI_BEGIN_SYNC();  // tools/timing ROI (Level 1 rule): one entry, the whole task of the implementation
+  impl_run(in, out);
+  HPCPERF_ROI_END_SYNC();  // tools/timing ROI: the checked result (the sorted array) is in host memory
+  // [HPC-Performance-AI fix] a failed run must not exit 0: the device calls of the implementation need not be checked
+  // (upstream's are not), so an allocation, launch or copy error may still be pending here
+  { hipError_t hpcperf_err = hipDeviceSynchronize();
+    if (hpcperf_err == hipSuccess) hpcperf_err = hipGetLastError();
+    if (hpcperf_err != hipSuccess) { fprintf(stderr, "HIP error: %s\n", hipGetErrorString(hpcperf_err)); exit(1); } }
+  impl_release();
   hpcperf_golden_output("sorted", data_gpu, size, "i32");   // tools/golden: the checked output (after the D2H copy)
 
-  if (!hpcperf_cpu_reference_enabled()) {
+
+  if (hpcperf_skip_verify()) {
     // default: the CPU reference (serial BitonicSort) is skipped; correctness = the captured
     // sorted array against the frozen golden reference (tools/golden)
     std::cout << "SKIP_VERIFY" << std::endl;
@@ -234,9 +186,11 @@ int main(int argc, char *argv[]) {
     std::cout << (unequal ? "FAIL" : "PASS") << std::endl;
   }
 
+
   // Clean CPU memory.
   free(data_cpu);
   free(data_gpu);
+  free(data_in);
 
   return 0;
 }

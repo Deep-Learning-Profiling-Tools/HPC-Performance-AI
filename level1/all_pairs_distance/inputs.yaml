@@ -7,12 +7,29 @@ selector: null
 default_input: iter10000
 entry:
   kind: binary
-  path: build/all_pairs_distance/cuda/all_pairs_distance_cuda
+  path: build/all_pairs_distance/cuda/all_pairs_distance_{version}_cuda
+# one implementation per version (cuda/impl/<id>.cu), linked with the frozen driver cuda/main.cu into its own
+# executable (entry path, {version} = id); outputs = the golden output names the version captures
+versions:
+- id: k1
+  impl: cuda/impl/k1.cu
+  outputs: [distance.k1]
+  summary: 'kernel k1: registers + one atomicAdd per thread and char4 step into the distance matrix'
+- id: k2
+  impl: cuda/impl/k2.cu
+  outputs: [distance.k2]
+  summary: 'kernel k2: registers + a shared-memory tree reduction per block, one store per pair'
+- id: k3
+  impl: cuda/impl/k3.cu
+  outputs: [distance.k3]
+  summary: 'kernel k3: registers + a CUB BlockReduce per block, one store per pair'
 timing:
-  kind: none
-  status: NEEDS_TIMING_SUPPORT
-  reason: the three kernel variants (k1, k2, k3) each print their own 'Average kernel execution time'; no total,
-    and the data size is a compile-time constant
+  kind: roi
+  scope: 'the ROI log (tools/timing/roi): the one entry cuda/main.cu opens around impl_run, from the generated
+    attribute data in host memory to the distance matrix in host memory -- device allocation, the upload, the
+    `iterations` clears and launches of the version''s kernel, the copy-back (Level 1 rule)'
+  reason: 'upstream''s per-kernel chrono timers (''Average kernel execution time'') were removed when the program was
+    split into a frozen driver and one implementation per version (2026-11-24); the measured time is the ROI'
 baseline:
   method: 'the distance matrices of the three kernels (k1, k2, k3) against the frozen B200 golden reference (`check:` /
     `golden:` below); the upstream CPU reference (CPU() + one memcmp per kernel) runs only once, offline, to validate

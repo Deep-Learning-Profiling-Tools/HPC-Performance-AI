@@ -9,9 +9,12 @@ entry:
   kind: binary
   path: build/daxpy/cuda/daxpy_cuda
 timing:
-  kind: none
-  status: NEEDS_TIMING_SUPPORT
-  reason: 'the standalone port prints no timer: a default run prints only SKIP_VERIFY (with HPCPERF_CPU_REFERENCE=1 the compareArrays max-error line per checked array and PASS/FAIL); upstream RAJAPerf''s kernel timer is not ported'
+  kind: roi
+  scope: 'the ROI log (tools/timing/roi): the one entry cuda/main.cu opens around impl_run (cuda/impl/default.cu),
+    from the generated x, y and a in host memory to y in host memory -- device allocation, the uploads, the `reps`
+    launches, the copy-back (Level 1 rule)'
+  reason: 'the standalone port prints no timer (upstream RAJAPerf''s kernel timer is not ported); the measured time is
+    the ROI of the driver / implementation split (2026-11-24)'
 baseline:
   method: 'the output y against the frozen B200 golden reference (`check:` / `golden:` below); the added
     driver''s upstream Base_Seq CPU reference (element-wise, |gpu - cpu| / (1 + |cpu|) <= 1e-10) runs only once, offline, to validate that

@@ -22,6 +22,17 @@ Reproduce the toolchain from the repository root: `./setup_env.sh` then
 CUDA: working (configure + build + run + validation verified on B200)
 HIP: extracted, untested (no AMD GPU / ROCm on the development machine)
 
+## Structure: frozen driver + implementation (2026-11-24)
+
+| file | role |
+|---|---|
+| `cuda/main.cu` | the **driver** (frozen; with `cuda/impl/`, formerly `cuda/ao.cu`): the argument, upstream's scene (`init_scene`: three spheres, a plane) in host memory, the poisoned image buffer, `cudaFree(0)`, the ROI around one `impl_run(in, out)`, the device-error check, `impl_release()`, a one-line run description and `saveppm` writing `ao.ppm` |
+| `cuda/impl/impl.h` | the **interface**: upstream's scene types (`vec`, `Sphere`, `Plane`), `Input {spheres, plane, w, h, nsubsamples, iterations}`, `Output {img}`, `impl_run`, `impl_release` |
+| `cuda/impl/default.cu` | the **implementation** (the only one; executable `ao_bench_cuda`): upstream's device functions, RNG and `render_kernel`, `gpuErrchk`, and `render()` called `iterations` times (each allocates the device image and spheres, uploads the spheres, launches the kernel in blocks of 16 x 16 threads -- upstream's only configuration --, copies the image back and frees) |
+| `hip/` | the same layout for HIP (untested: no ROCm) |
+
+All six files keep upstream's CRLF line endings. The image size (256 x 256) and the sub-sampling (2 x 2) stay compile-time constants of the driver, passed in `Input`; `NAO_SAMPLES` (8 x 8 occlusion rays) and `BLOCK_SIZE` stay with the kernel in the implementation. Upstream's chrono timer in `render()`, the two `gpuErrchk( cudaDeviceSynchronize() )` that bounded it and the "Average kernel time" print are gone; a kernel fault is still reported by the checked copy-back that follows the launch, and a launch error (upstream: checked only with `-DDEBUG`) by the driver's device-error check after the ROI. That timer line was the binary's only stdout line, so the driver now prints one run description (`aobench: <iterations> renders of the 256 x 256 scene, ...`); the registry's diagnostic `ppm_written` (regex `^`, rule `present`) needs an output line. The image buffer is allocated by the driver before the ROI (upstream: inside it) and poisoned (all-ones bytes, a white image), so an implementation that does not write it fails the image check. Kernel, device functions and the order of the device calls are upstream's; the kernel's SASS is identical to the pre-split build's (cuobjdump of both B200 builds, 2026-11-24), so the image is bit-identical by construction (not re-run: no GPU was used for the split).
+
 ## Build
 
 ```bash
@@ -53,9 +64,9 @@ Run it via:
 ctest --test-dir build/ao_bench/cuda --output-on-failure
 ```
 
-**Measurement markers.** The region of interest `tools/timing` measures (Level 1 rule: from the input in host memory to the checked result in host memory) is marked with `hpcperf_roi.h` in `cuda/ao.cu` and `hip/ao.cu` (same placement). Before `HPCPERF_ROI_BEGIN_SYNC`: the scene (`init_scene`, three spheres and a plane), then `cudaFree(0)` (`hipFree(0)`) so the device context is created outside. Inside: the host image buffer and the `iterations` calls of upstream's `render()`, each of which allocates the device image and spheres, uploads the spheres, launches the render kernel inside upstream's chrono timer, copies the image back and frees; nothing is excluded. After `HPCPERF_ROI_END_SYNC`: upstream's "Average kernel time" print and `saveppm` writing `ao.ppm` (checked outside the binary). The allocations, copies, frees and synchronizations inside `render()` are checked by upstream's own `gpuErrchk` (non-zero exit). Insertions only (context call, markers); a no-op unless measuring, so ctest is unaffected. Placement rule: [tools/timing/roi/README.md](../../tools/timing/roi/README.md).
+**Measurement markers.** One ROI entry (Level 1 rule: from the input in host memory to the checked result in host memory), in `cuda/main.cu` (`hip/main.cu` the same): before `HPCPERF_ROI_BEGIN_SYNC` the scene (`init_scene`, three spheres and a plane), the poisoned host image buffer and `cudaFree(0)` (`hipFree(0)`) so the device context is created outside; inside exactly `impl_run(in, out)` -- the `iterations` calls of upstream's `render()`, each of which allocates the device image and spheres, uploads the spheres, launches the render kernel, copies the image back and frees; nothing is excluded and no timer runs. After `HPCPERF_ROI_END_SYNC`: a device-error check (exit 1), `impl_release()` (nothing left to free), the run description and `saveppm` writing `ao.ppm` (checked outside the binary). The allocations, copies and frees inside `render()` are checked by upstream's own `gpuErrchk` (non-zero exit). A no-op unless measuring, so ctest is unaffected. Placement rule: [tools/timing/roi/README.md](../../tools/timing/roi/README.md).
 
 ## LOC
 
-CUDA: 331 (1 source file, cuda/ + common/; non-blank non-comment lines, recounted 2026-11-24 -- method in level1/README.md)
-HIP: 331 (1 source file, hip/ + common/)
+CUDA: 358 (3 source files, cuda/ + common/: driver `main.cu` 72, `impl/impl.h` 31, `impl/default.cu` 255; non-blank non-comment lines, recounted 2026-11-24 after the driver / implementation split -- method in level1/README.md)
+HIP: 358 (3 source files, hip/ + common/; same split)

@@ -15,6 +15,9 @@
 
   Created by Pawan Harish.
  ************************************************************************************/
+// bfs: the frozen DRIVER (Rodinia cuda/bfs). It reads the graph file into host memory, creates the device context and
+// times one call of the implementation (cuda/impl/default.cu, interface cuda/impl/impl.h) as the region of interest;
+// then the device-error check, the golden capture and result.txt.
 #include "hpcperf_roi.h"
 #include "hpcperf_golden.h"
 #include <stdlib.h>
@@ -22,22 +25,11 @@
 #include <string.h>
 #include <math.h>
 #include <cuda.h>
-
-#define MAX_THREADS_PER_BLOCK 512
+#include "impl/impl.h"
 
 int no_of_nodes;
 int edge_list_size;
 FILE *fp;
-
-//Structure to hold a node information
-struct Node
-{
-	int starting;
-	int no_of_edges;
-};
-
-#include "kernel.cu"
-#include "kernel2.cu"
 
 void BFSGraph(int argc, char** argv);
 
@@ -82,16 +74,6 @@ void BFSGraph( int argc, char** argv)
 
 	fscanf(fp,"%d",&no_of_nodes);
 
-	int num_of_blocks = 1;
-	int num_of_threads_per_block = no_of_nodes;
-
-	//Make execution Parameters according to the number of nodes
-	//Distribute threads across multiple Blocks if necessary
-	if(no_of_nodes>MAX_THREADS_PER_BLOCK)
-	{
-		num_of_blocks = (int)ceil(no_of_nodes/(double)MAX_THREADS_PER_BLOCK); 
-		num_of_threads_per_block = MAX_THREADS_PER_BLOCK; 
-	}
 
 	// allocate host memory
 	Node* h_graph_nodes = (Node*) malloc(sizeof(Node)*no_of_nodes);
@@ -134,87 +116,30 @@ void BFSGraph( int argc, char** argv)
 		fclose(fp);    
 
 	printf("Read File\n");
-	cudaFree(0);  // tools/timing: CUDA context (+ EAGER module load) before the ROI, input-independent
-	HPCPERF_ROI_BEGIN_SYNC();  // tools/timing ROI (Level 1 rule): from the graph read from the file: allocation, uploads, cost initialization, the frontier loop, the cost array copied back
-
-	//Copy the Node list to device memory
-	Node* d_graph_nodes;
-	cudaMalloc( (void**) &d_graph_nodes, sizeof(Node)*no_of_nodes) ;
-	cudaMemcpy( d_graph_nodes, h_graph_nodes, sizeof(Node)*no_of_nodes, cudaMemcpyHostToDevice) ;
-
-	//Copy the Edge List to device Memory
-	int* d_graph_edges;
-	cudaMalloc( (void**) &d_graph_edges, sizeof(int)*edge_list_size) ;
-	cudaMemcpy( d_graph_edges, h_graph_edges, sizeof(int)*edge_list_size, cudaMemcpyHostToDevice) ;
-
-	//Copy the Mask to device memory
-	bool* d_graph_mask;
-	cudaMalloc( (void**) &d_graph_mask, sizeof(bool)*no_of_nodes) ;
-	cudaMemcpy( d_graph_mask, h_graph_mask, sizeof(bool)*no_of_nodes, cudaMemcpyHostToDevice) ;
-
-	bool* d_updating_graph_mask;
-	cudaMalloc( (void**) &d_updating_graph_mask, sizeof(bool)*no_of_nodes) ;
-	cudaMemcpy( d_updating_graph_mask, h_updating_graph_mask, sizeof(bool)*no_of_nodes, cudaMemcpyHostToDevice) ;
-
-	//Copy the Visited nodes array to device memory
-	bool* d_graph_visited;
-	cudaMalloc( (void**) &d_graph_visited, sizeof(bool)*no_of_nodes) ;
-	cudaMemcpy( d_graph_visited, h_graph_visited, sizeof(bool)*no_of_nodes, cudaMemcpyHostToDevice) ;
 
 	// allocate mem for the result on host side
+	// tools/golden: the result is poisoned (all-ones bytes: -1 = "not reachable" in every int, which the source node never
+	// is) before the ROI, so an implementation that does not write it fails the check instead of passing on stale memory
 	int* h_cost = (int*) malloc( sizeof(int)*no_of_nodes);
-	for(int i=0;i<no_of_nodes;i++)
-		h_cost[i]=-1;
-	h_cost[source]=0;
-	
-	// allocate device memory for result
-	int* d_cost;
-	cudaMalloc( (void**) &d_cost, sizeof(int)*no_of_nodes);
-	cudaMemcpy( d_cost, h_cost, sizeof(int)*no_of_nodes, cudaMemcpyHostToDevice) ;
+	memset(h_cost, 0xFF, sizeof(int)*no_of_nodes);
+	Input in = {h_graph_nodes, h_graph_edges, h_graph_mask, h_updating_graph_mask, h_graph_visited,
+	            no_of_nodes, edge_list_size, source};
+	Output out = {h_cost, 0};
 
-	//make a bool to check if the execution is over
-	bool *d_over;
-	cudaMalloc( (void**) &d_over, sizeof(bool));
-
-	printf("Copied Everything to GPU memory\n");
-
-	// setup execution parameters
-	dim3  grid( num_of_blocks, 1, 1);
-	dim3  threads( num_of_threads_per_block, 1, 1);
-
-	int k=0;
 	printf("Start traversing the tree\n");
-	bool stop;
-	//Call the Kernel untill all the elements of Frontier are not false
-	do
-	{
-		//if no thread changes this value then the loop stops
-		stop=false;
-		cudaMemcpy( d_over, &stop, sizeof(bool), cudaMemcpyHostToDevice) ;
-		Kernel<<< grid, threads, 0 >>>( d_graph_nodes, d_graph_edges, d_graph_mask, d_updating_graph_mask, d_graph_visited, d_cost, no_of_nodes);
-		// check if kernel execution generated and error
-		
-
-		Kernel2<<< grid, threads, 0 >>>( d_graph_mask, d_updating_graph_mask, d_graph_visited, d_over, no_of_nodes);
-		// check if kernel execution generated and error
-		
-
-		cudaMemcpy( &stop, d_over, sizeof(bool), cudaMemcpyDeviceToHost) ;
-		k++;
-	}
-	while(stop);
-
-
-	printf("Kernel Executed %d times\n",k);
-
-	// copy result from device to host
-	cudaMemcpy( h_cost, d_cost, sizeof(int)*no_of_nodes, cudaMemcpyDeviceToHost) ;
+	cudaFree(0);  // tools/timing: CUDA context (+ EAGER module load) before the ROI, input-independent
+	HPCPERF_ROI_BEGIN_SYNC();  // tools/timing ROI (Level 1 rule): one entry, the whole task of the implementation
+	impl_run(in, out);
 	HPCPERF_ROI_END_SYNC();  // tools/timing ROI: the checked result (the hop counts) is in host memory
-	// [HPC-Performance-AI fix] a failed run must not exit 0: the device calls inside the ROI are unchecked (as upstream),
-	// so an allocation, launch or copy error is still pending here
+	// [HPC-Performance-AI fix] a failed run must not exit 0: the device calls of the implementation need not be checked
+	// (upstream's are not), so an allocation, launch or copy error may still be pending here
 	{ cudaError_t hpcperf_err = cudaDeviceSynchronize();
 	  if (hpcperf_err == cudaSuccess) hpcperf_err = cudaGetLastError();
 	  if (hpcperf_err != cudaSuccess) { fprintf(stderr, "CUDA error: %s\n", cudaGetErrorString(hpcperf_err)); exit(1); } }
+	impl_release();
+
+	printf("Kernel Executed %d times\n",out.k);
+
 	hpcperf_golden_output("cost", h_cost, no_of_nodes, "i32");   // tools/golden: the checked output (the hop counts written to result.txt)
 
 	//Store the result into a file
@@ -232,10 +157,4 @@ void BFSGraph( int argc, char** argv)
 	free( h_updating_graph_mask);
 	free( h_graph_visited);
 	free( h_cost);
-	cudaFree(d_graph_nodes);
-	cudaFree(d_graph_edges);
-	cudaFree(d_graph_mask);
-	cudaFree(d_updating_graph_mask);
-	cudaFree(d_graph_visited);
-	cudaFree(d_cost);
 }

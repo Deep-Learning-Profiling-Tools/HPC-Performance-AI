@@ -31,11 +31,11 @@
  *   DEALINGS WITH THE SOFTWARE.
  */
 
-#include "hpcperf_roi.h"  // tools/timing ROI markers (Level 1 rule: the ROI opens in Initialize())
 #include "aes_benchmark.h"
 #include "hpcperf_golden.h"
 #include <inttypes.h>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 
 void AesBenchmark::Initialize() {
@@ -53,8 +53,13 @@ void AesBenchmark::Initialize() {
     exit(2);
   }
 
-  HPCPERF_ROI_BEGIN_SYNC();  // tools/timing ROI (Level 1 rule): from the input (plaintext, key) loaded above: output buffers, the backend's device set-up, the timed Run() repetitions; closed in BenchmarkRunner::Run
-  InitiateCiphertext(&ciphertext_);
+  // HPC-Performance-AI (driver / implementation split): the result buffer, allocated before the ROI and poisoned
+  // (all-ones bytes; tools/golden) so that an implementation that does not write it fails the golden check instead
+  // of passing on stale memory. Upstream filled it with a copy of the plaintext inside the timed region
+  // (InitiateCiphertext), which the GPU run overwrote completely; Verify still uses InitiateCiphertext for its CPU
+  // copy.
+  ciphertext_ = reinterpret_cast<uint8_t *>(malloc(text_length_));
+  memset(ciphertext_, 0xFF, text_length_);
 }
 
 void AesBenchmark::LoadPlaintext() {
@@ -107,32 +112,8 @@ void AesBenchmark::InitiateCiphertext(uint8_t **ciphertext) {
   memcpy(*ciphertext, plaintext_, text_length_);
 }
 
-void AesBenchmark::DumpText(uint8_t *text) {
-  printf("Text: ");
-  for (uint64_t i = 0; i < text_length_; i++) {
-    printf("%02x ", text[i]);
-  }
-  printf("\n");
-}
-
-void AesBenchmark::DumpKey() {
-  printf("Key: ");
-  for (int i = 0; i < kKeyLengthInBytes; i++) {
-    printf("%02x ", key_[i]);
-  }
-  printf("\n");
-}
-
-void AesBenchmark::DumpExpandedKey() {
-  printf("Expanded key: ");
-  for (int i = 0; i < kExpandedKeyLengthInWords; i++) {
-    printf("\nword[%d]: %08x ", i, expanded_key_[i]);
-  }
-  printf("\n");
-}
-
 // tools/golden: the ciphertext Verify() compares byte-wise with the CPU AES reference
-// (written back by the last timed Run(); a no-op unless HPCPERF_GOLDEN_DUMP is set)
+// (the result of the implementation, captured by the driver after the ROI; a no-op unless HPCPERF_GOLDEN_DUMP is set)
 void AesBenchmark::CaptureGoldenOutputs() {
   hpcperf_golden_output("ciphertext", ciphertext_, text_length_, "u8");
 }
@@ -241,8 +222,6 @@ void AesBenchmark::MixColumnsOneWord(uint8_t *word) {
 }
 
 void AesBenchmark::ExpandKey() {
-  cpu_gpu_logger_->CPUOn();
-
   for (int i = 0; i < kKeyLengthInWords; i++) {
     expanded_key_[i] = BytesToWord(key_ + 4 * i);
   }
@@ -261,8 +240,6 @@ void AesBenchmark::ExpandKey() {
     }
     expanded_key_[i] = expanded_key_[i - kKeyLengthInWords] ^ temp;
   }
-
-  cpu_gpu_logger_->CPUOff();
 }
 
 void AesBenchmark::WordToBytes(uint32_t word, uint8_t *bytes) {
@@ -298,16 +275,6 @@ uint32_t AesBenchmark::SubWord(uint32_t word) {
 
   after_subword = BytesToWord(bytes);
   return after_subword;
-}
-
-void AesBenchmark::Summarize() {
-  printf("Plaintext: ");
-  DumpText(plaintext_);
-
-  DumpKey();
-
-  printf("Ciphertext: ");
-  DumpText(ciphertext_);
 }
 
 void AesBenchmark::Cleanup() {

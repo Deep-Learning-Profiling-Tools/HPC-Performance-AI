@@ -10,13 +10,13 @@ entry:
   kind: binary
   path: build/color_histogram/cuda/color_histogram_cuda
 timing:
-  kind: none
-  status: NEEDS_TIMING_SUPPORT
-  reason: 'no timer in the default output -- stdout carries only SKIP_VERIFY (the CPU check is off by default) and
-    the input-seed line, stderr upstream''s per-Run CPU/GPU activity line ("CPU: .., GPU: .., both: .."; the
-    accumulated intervals between the logger''s GPUOn/GPUOff calls, not the run time); the CLI has no -t, and
-    upstream''s per-phase time summary (stderr) is printed only with HPCPERF_L1_PHASE_TIMING=1, by the CUDA driver
-    alone, which no registered input sets'
+  kind: roi
+  scope: 'the ROI log (tools/timing/roi): the one entry cuda/main.cc opens around impl_run (cuda/impl/default.cu),
+    from the generated pixels in host memory to the histogram in host memory -- device allocation, the pixel upload,
+    the histogram memset, the kernel, the copy-back (Level 1 rule)'
+  reason: 'the default output carries no timer (upstream''s per-Run CPU/GPU activity line and the
+    HPCPERF_L1_PHASE_TIMING phase summary went with the Benchmark framework); the measured time is the ROI of the
+    driver / implementation split (2026-11-24)'
 baseline:
   method: 'the histogram against the frozen B200 golden reference (`check:` / `golden:` below); the upstream CPU
     histogram (Verify) runs only once, offline, to validate that reference (tools/golden make)'

@@ -40,11 +40,15 @@
 #ifndef SRC_PR_PR_BENCHMARK_H_
 #define SRC_PR_PR_BENCHMARK_H_
 
+#include <cstdint>
 #include <string>
-#include "benchmark.h"
-#include "time_measurement.h"
 
-class PrBenchmark : public Benchmark {
+// HPC-Performance-AI (driver / implementation split, 2026-11-24): the DRIVER's part of upstream's PrBenchmark --
+// the input (Initialize: the CSR matrix file), the CPU reference (Verify, CpuPageRankUpdate), the golden capture and
+// the clean-up. The GPU part (upstream PrCudaBenchmark / PrHipBenchmark) is the implementation, <backend>/impl/; the
+// upstream Benchmark / BenchmarkRunner framework with its timers and CPU/GPU activity logger is gone, and so is the
+// data dump Summarize() with DumpConnections / DumpPageRanks (never called: the driver always ran in quiet mode).
+class PrBenchmark {
  protected:
   uint32_t max_iteration_;
 
@@ -62,19 +66,14 @@ class PrBenchmark : public Benchmark {
 
   void LoadInputFile();
 
-  void DumpConnections();
-  void DumpPageRanks(float *page_rank);
-
   void CpuPageRankUpdate(float *input, float *output);
 
  public:
-  PrBenchmark() : Benchmark() {}
-  void Initialize() override;
-  void Run() override {}
-  void Verify() override;
-  void Summarize() override;
-  void Cleanup() override;
-  void CaptureGoldenOutputs() override;  // tools/golden
+  PrBenchmark() {}
+  void Initialize();  // the input in host memory and the poisoned result buffer (before the ROI)
+  void Verify();
+  void Cleanup();
+  void CaptureGoldenOutputs();  // tools/golden
 
   // Setters
   void SetMaxIteration(uint32_t max_iteration) {
@@ -84,6 +83,15 @@ class PrBenchmark : public Benchmark {
   void SetInputFileName(const char *input_file_name) {
     input_file_name_ = input_file_name;
   }
+
+  // HPC-Performance-AI: what the driver hands to the implementation (impl/impl.h Input / Output)
+  const uint32_t *row_offsets() const { return row_offsets_; }
+  const uint32_t *column_numbers() const { return column_numbers_; }
+  const float *values() const { return values_; }
+  uint32_t num_nodes() const { return num_nodes_; }
+  uint32_t num_connections() const { return num_connections_; }
+  uint32_t max_iteration() const { return max_iteration_; }
+  float *page_rank() { return page_rank_; }
 };
 
 #endif  // SRC_PR_PR_BENCHMARK_H_

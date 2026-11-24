@@ -9,11 +9,14 @@ entry:
   kind: binary
   path: build/ep/cuda/ep_cuda
 timing:
-  scope: NPB's own timer of the benchmark's timed section (class B; printed with 2 decimals)
-  kind: total
-  unit: s
-  regex: ^\s*Time in seconds\s*=\s*(?P<value>[0-9.]+)
-  select: only
+  kind: roi
+  scope: 'the ROI log (tools/timing/roi): the one entry cuda/main.cu opens around impl_run (cuda/impl/default.cu) --
+    EP has no input data (NPB generates its random numbers inside the computation): the seed multiplier, the GPU
+    set-up (allocation), the kernel, and the per-block counts and sums copied back and reduced on the host, to sx, sy,
+    q and gc in host memory (Level 1 rule)'
+  reason: 'NPB''s own timer (it covered the kernel launch only; with upstream''s PROFILING table) was removed with the
+    driver / implementation split (2026-11-24): the report''s ''CPU Time'', ''Time in seconds'' and ''Mop/s total''
+    print 0; the measured time is the ROI'
 baseline:
   method: 'built-in NPB verification against the class reference value: ''Verification = SUCCESSFUL'''
   reference: this build's first measured run (self baseline); see method

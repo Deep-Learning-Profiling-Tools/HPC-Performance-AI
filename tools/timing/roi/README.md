@@ -153,18 +153,20 @@ only what no implementation of the task can change stays outside.
   (gaussian back substitution, the ep reduction, the needleman_wunsch traceback).
 * **After `END`:** what only consumes the result -- checks, golden capture, printing, files,
   clean-up.
-* **Excluded inside** (`roi_excludes` in `cases/level1_apps.tsv`): input provision that the
-  code performs after the device set-up (bilateral_filter, channel_shuffle, IS key generation,
-  background_subtraction's initial background and frames), golden poison writes, bulk
-  printing, and clean-up between computation steps (gaussian's `cudaFree`).
+* **Excluded inside** (`roi_excludes` in `cases/level1_apps.tsv`): none since the
+  driver/implementation split (2026-11-24, level1/README.md "Driver and implementations"): every
+  Level 1 ROI is one entry, `HPCPERF_ROI_BEGIN_SYNC` -> `impl_run` -> `HPCPERF_ROI_END_SYNC`, with input
+  provision and the output buffers before it and prints, checks, golden capture and clean-up after it
+  (the excludes of before -- input generation after the device set-up, golden poison, per-iteration
+  prints, gaussian's mid-run `cudaFree` -- moved out of the ROI).
 * **No in-process warm-up.** The task is measured once, cold except for the context and the
   modules. Upstream warm-ups are removed (aes, black_scholes, color_histogram, fir, pagerank:
   the warm-up `Run()`; atomic_reduction, block_scan, histogram, cg, ft, mg); a check
   that compared a warm-up result now compares the timed result, after the ROI. The measurement's
   whole-process warm-up run is a separate process: nothing in device memory survives it (a new
   process's allocations are zeroed, checked on dgx003), so it only warms file and JIT caches.
-* **Several variants in one program:** one entry for the shared set-up, then one per variant
-  ending with its result copy-back; the entries sum.
+* **Several implementations of one task:** one executable and one run per version
+  (`<benchmark>_<version>_cuda`, inputs.yaml `versions`), never several variants in one program.
 * Not pure insertions: removing a warm-up and moving its check change upstream driver code
   (never a kernel or a number); each change is commented where it is made.
 

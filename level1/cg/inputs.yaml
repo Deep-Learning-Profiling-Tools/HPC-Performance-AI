@@ -9,11 +9,14 @@ entry:
   kind: binary
   path: build/cg/cuda/cg_cuda
 timing:
-  scope: NPB's own timer of the benchmark's timed section (class B; printed with 2 decimals)
-  kind: total
-  unit: s
-  regex: ^\s*Time in seconds\s*=\s*(?P<value>[0-9.]+)
-  select: only
+  kind: roi
+  scope: 'the ROI log (tools/timing/roi): the one entry cuda/main.cu opens around impl_run (cuda/impl/default.cu),
+    from the matrix makea generated (untimed in NPB) in host memory to zeta and ||r|| of every iteration in host
+    memory -- the start vectors, the GPU set-up (allocation, uploads), the NITER outer iterations with their host-side
+    reductions (Level 1 rule)'
+  reason: 'NPB''s own timer of the timed section (and its per-kernel PROFILING table) was removed with the driver /
+    implementation split (2026-11-24): the report''s ''Time in seconds'' and ''Mop/s total'' print 0.00; the measured
+    time is the ROI'
 baseline:
   method: 'built-in NPB verification against the class reference value: ''Verification = SUCCESSFUL'''
   reference: this build's first measured run (self baseline); see method

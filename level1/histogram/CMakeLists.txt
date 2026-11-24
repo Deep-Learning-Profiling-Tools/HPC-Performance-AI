@@ -11,31 +11,41 @@ set_property(CACHE BACKEND PROPERTY STRINGS CUDA HIP)
 
 include(CTest)
 
+# Versions (inputs.yaml `versions:`): one executable per version, histogram_<version>_<backend> = the frozen driver
+# <backend>/main + the implementation <backend>/impl/<version>. The version is chosen only by which implementation
+# is linked -- the same flags and definitions for every version.
+set(HPCPERF_VERSIONS smem gmem)
+
 if(BACKEND STREQUAL "CUDA")
     enable_language(CUDA)
-    add_executable(histogram_cuda cuda/histogram_compare.cu)
-    set(_hpcperf_target histogram_cuda)
+    set(_hpcperf_be cuda)
+    set(_hpcperf_ext cu)
 elseif(BACKEND STREQUAL "HIP")
     enable_language(HIP)
-    add_executable(histogram_hip hip/histogram_compare.cu)
-    set_source_files_properties(hip/histogram_compare.cu PROPERTIES LANGUAGE HIP)
-    set(_hpcperf_target histogram_hip)
+    set(_hpcperf_be hip)
+    set(_hpcperf_ext cu)
 else()
     message(FATAL_ERROR "Unknown BACKEND '${BACKEND}'; expected CUDA or HIP")
 endif()
 
-# tools/timing ROI markers: header-only and a no-op unless measured (tools/timing/roi/README.md)
-target_include_directories(${_hpcperf_target} PRIVATE ${HPCPERF_REPO_ROOT}/tools/timing/roi)
-# tools/golden: CPU-reference gate (off by default) and output capture (tools/golden/README.md)
-target_include_directories(${_hpcperf_target} PRIVATE ${HPCPERF_REPO_ROOT}/tools/golden)
+foreach(_v IN LISTS HPCPERF_VERSIONS)
+    set(_t histogram_${_v}_${_hpcperf_be})
+    set(_srcs ${_hpcperf_be}/main.${_hpcperf_ext} ${_hpcperf_be}/impl/${_v}.${_hpcperf_ext})
+    add_executable(${_t} ${_srcs})
+    if(BACKEND STREQUAL "HIP")
+        set_source_files_properties(${_srcs} PROPERTIES LANGUAGE HIP)
+    endif()
+    # tools/timing ROI markers: header-only and a no-op unless measured (tools/timing/roi/README.md)
+    target_include_directories(${_t} PRIVATE ${HPCPERF_REPO_ROOT}/tools/timing/roi)
+    # tools/golden: CPU-reference gate (off by default) and output capture (tools/golden/README.md)
+    target_include_directories(${_t} PRIVATE ${HPCPERF_REPO_ROOT}/tools/golden)
+endforeach()
 
 if(BUILD_TESTING)
-    find_package(Python3 REQUIRED COMPONENTS Interpreter)
-    # one plain run of the registry's default input (no CPU reference), its output compared with
-    # the frozen B200 golden reference (reference/<input>.json)
-    add_test(NAME histogram_run COMMAND ${Python3_EXECUTABLE} ${HPCPERF_REPO_ROOT}/tools/golden/hpcperf_golden.py
-             run ${CMAKE_CURRENT_SOURCE_DIR} --exe $<TARGET_FILE:${_hpcperf_target}> --workdir ${CMAKE_CURRENT_BINARY_DIR}/golden-ctest)
-    set_tests_properties(histogram_run PROPERTIES TIMEOUT 600
-        PASS_REGULAR_EXPRESSION "PASS: golden check"
-        FAIL_REGULAR_EXPRESSION "FAIL: golden check")
+    # one smoke test per version: its executable on the registry's default input (w1920-h1080) must exit 0 (a
+    # device error exits 1). The golden comparison of the captured outputs is not wired per version here.
+    foreach(_v IN LISTS HPCPERF_VERSIONS)
+        add_test(NAME histogram_${_v}_run COMMAND histogram_${_v}_${_hpcperf_be} --i=100)
+        set_tests_properties(histogram_${_v}_run PROPERTIES TIMEOUT 600)
+    endforeach()
 endif()

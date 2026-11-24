@@ -9,12 +9,12 @@ entry:
   kind: binary
   path: build/lud/cuda/lud_cuda
 timing:
-  scope: the benchmark's own stopwatch around the upload, the LU decomposition kernels and the copy-back of the factors
-    (matrix generation, the device allocation and the -v verification excluded)
-  kind: total
-  unit: ms
-  regex: '^Time consumed\(ms\): (?P<value>[0-9.eE+-]+)'
-  select: only
+  kind: roi
+  scope: 'the ROI log (tools/timing/roi): the one entry cuda/lud.cu opens around impl_run (cuda/impl/default.cu), from
+    the matrix create_matrix generated in host memory to the packed L/U factors in host memory -- device allocation,
+    the upload, the blocked diagonal / perimeter / internal launches, the copy-back (Level 1 rule)'
+  reason: 'upstream''s stopwatch (the ''Time consumed(ms)'' line: upload, kernels and copy-back, not the allocation)
+    was removed with the driver / implementation split (2026-11-24); the measured time is the ROI'
 baseline:
   method: 'the post-run residual check (`check:` below): upstream''s lud_verify criterion, every element of A - L*U
     within 1e-4, applied by lud_residual_check.py to the factors captured after the timed region; upstream''s own

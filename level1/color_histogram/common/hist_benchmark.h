@@ -40,10 +40,14 @@
 #ifndef SRC_HIST_HIST_BENCHMARK_H_
 #define SRC_HIST_HIST_BENCHMARK_H_
 
-#include "benchmark.h"
-#include "time_measurement.h"
+#include <cstdint>
 
-class HistBenchmark : public Benchmark {
+// HPC-Performance-AI (driver / implementation split, 2026-11-24): the DRIVER's part of upstream's HistBenchmark --
+// the input (Initialize: the pixels from the input seed), the CPU reference (Verify), the golden capture and the
+// clean-up. The GPU part (upstream HistCudaBenchmark / HistHipBenchmark) is the implementation, <backend>/impl/; the
+// upstream Benchmark / BenchmarkRunner framework with its timers and CPU/GPU activity logger is gone, and so is the
+// data dump Summarize() (never called: the driver always ran in quiet mode).
+class HistBenchmark {
  protected:
   uint32_t num_color_;
   uint32_t num_pixel_;
@@ -52,17 +56,21 @@ class HistBenchmark : public Benchmark {
   uint32_t *histogram_;
 
  public:
-  HistBenchmark() : Benchmark() {}
-  void Initialize() override;
-  void Run() override {}
-  void Verify() override;
-  void Summarize() override;
-  void Cleanup() override;
-  void CaptureGoldenOutputs() override;  // tools/golden
+  HistBenchmark() {}
+  void Initialize();  // the input in host memory and the poisoned result buffer (before the ROI)
+  void Verify();
+  void Cleanup();
+  void CaptureGoldenOutputs();  // tools/golden
 
   // Setters
   void SetNumColor(uint32_t num_color) { num_color_ = num_color; }
   void SetNumPixel(uint32_t num_pixel) { num_pixel_ = num_pixel; }
+
+  // HPC-Performance-AI: what the driver hands to the implementation (impl/impl.h Input / Output)
+  const uint32_t *pixels() const { return pixels_; }
+  uint32_t num_pixels() const { return num_pixel_; }
+  uint32_t num_colors() const { return num_color_; }
+  uint32_t *histogram() { return histogram_; }
 };
 
 #endif  // SRC_HIST_HIST_BENCHMARK_H_

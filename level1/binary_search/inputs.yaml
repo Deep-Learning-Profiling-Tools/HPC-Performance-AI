@@ -7,11 +7,34 @@ selector: null
 default_input: n8388608
 entry:
   kind: binary
-  path: build/binary_search/cuda/binary_search_cuda
+  path: build/binary_search/cuda/binary_search_{version}_cuda
+# one implementation per version (cuda/impl/<id>.cu), linked with the frozen driver cuda/main.cu into its own
+# executable (entry path, {version} = id); outputs = the golden output names the version captures
+versions:
+- id: bs1
+  impl: cuda/impl/bs1.cu
+  outputs: [r.bs1]
+  summary: 'kernel_BS: bisection on [low, high) with high starting at n'
+- id: bs2
+  impl: cuda/impl/bs2.cu
+  outputs: [r.bs2]
+  summary: 'kernel_BS2: bitwise search with power-of-two steps, a step taken only for r < n'
+- id: bs3
+  impl: cuda/impl/bs3.cu
+  outputs: [r.bs3]
+  summary: 'kernel_BS3: bitwise search, a[n] read as a sentinel for indices >= n (clamped index, no branch)'
+- id: bs4
+  impl: cuda/impl/bs4.cu
+  outputs: [r.bs4]
+  summary: 'kernel_BS4: kernel_BS3 with the first step size computed once per block (thread 0, shared memory)'
 timing:
-  kind: none
-  status: NEEDS_TIMING_SUPPORT
-  reason: four kernel variants (bs1..bs4) each print their own average; no total
+  kind: roi
+  scope: 'the ROI log (tools/timing/roi): the one entry cuda/main.cu opens around impl_run, from the generated keys
+    and queries in host memory to the results in host memory -- device allocation, the uploads, the `repeat` launches
+    of the version''s kernel, the copy-back of r (Level 1 rule); verify() runs after it'
+  reason: 'upstream''s per-kernel chrono timers (''Average kernel execution time (bs<k>)'') were removed when the
+    program was split into a frozen driver and one implementation per version (2026-11-24); the measured time is the
+    ROI'
 baseline:
   method: 'the four search results (r of bs1..bs4) against the frozen B200 golden reference (`check:` / `golden:`
     below), and in the same run upstream''s own property check verify() (a[r] <= z < a[r+1] for every query, a host

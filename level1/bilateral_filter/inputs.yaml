@@ -9,9 +9,12 @@ entry:
   kind: binary
   path: build/bilateral_filter/cuda/bilateral_filter_cuda
 timing:
-  kind: none
-  status: NEEDS_TIMING_SUPPORT
-  reason: three per-radius timers (3x3, 6x6, 9x9) are printed; no total
+  kind: roi
+  scope: 'the ROI log (tools/timing/roi): the one entry cuda/main.cu opens around the three impl_run calls (radii 3, 6,
+    9; cuda/impl/default.cu), from the generated image in host memory to the three filtered images in host memory --
+    device allocation, the upload, the `repeat` launches of each radius, the three copy-backs (Level 1 rule)'
+  reason: 'upstream''s per-radius chrono timers (''Average kernel execution time (3x3|6x6|9x9)'', no total) were removed
+    when the program was split into a frozen driver and an implementation (2026-11-24); the measured time is the ROI'
 baseline:
   method: 'the filtered images of the 3x3, 6x6 and 9x9 filters against the frozen B200 golden reference (`check:` /
     `golden:` below); the upstream CPU reference (common/reference.h, |r - g| <= 1e-3 per pixel) runs only once,

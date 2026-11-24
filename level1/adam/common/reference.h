@@ -1,3 +1,8 @@
+// [HPC-Performance-AI] include guard: the driver (cuda/main.cu, hip/main.cu) includes this header for the CPU
+// reference, and the interface (cuda/impl/impl.h, hip/impl/impl.h) for adamMode_t
+#ifndef HPCPERF_ADAM_REFERENCE_H
+#define HPCPERF_ADAM_REFERENCE_H
+
 typedef enum {
   ADAM_MODE_0 = 0, // eps under square root
   ADAM_MODE_1 = 1  // eps outside square root
@@ -40,3 +45,4 @@ void reference (
   }
 }
 
+#endif

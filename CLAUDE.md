@@ -231,7 +231,9 @@ Design, changed files and extension interfaces: `tools/timing/DESIGN.md`.
   2026-11-09** ("Level 1 rule" in `tools/timing/roi/README.md`): from the input in host
   memory to the checked result in host memory (device set-up, uploads and the result
   copy-back inside; `cudaFree(0)` before BEGIN + `CUDA_MODULE_LOADING=EAGER`; no in-process
-  warm-up -- upstream warm-ups removed). All 45 Level 1
+  warm-up -- upstream warm-ups removed; since 2026-11-24 every Level 1 benchmark is a frozen driver plus
+  `cuda/impl/<version>.cu` implementations, one ROI entry around `impl_run`, no excludes, no upstream timers;
+  several implementations of one task = one executable per version, inputs.yaml `versions`). All 45 Level 1
   benchmarks (CUDA + HIP sources) and all 26 Level 2 apps carry markers (Level 2 as PURE
   INSERTIONS; Level 1 CMake include path; Level 2 `build.sh` exports `CPATH`). A
   no-op unless `HPCPERF_ROI_LOG` is set or a profiler is injected, so ctest and

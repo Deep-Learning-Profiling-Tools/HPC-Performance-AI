@@ -22,6 +22,17 @@ Reproduce the toolchain from the repository root: `./setup_env.sh` then
 CUDA: working (configure + build + run + validation verified on B200)
 HIP: extracted, untested (no AMD GPU / ROCm on the development machine)
 
+## Structure: frozen driver + implementation (2026-11-24)
+
+| file | role |
+|---|---|
+| `cuda/main.cu` | the **driver** (frozen): the arguments, the initial background (`mt19937(123)`, uniform 0..255) and threshold (128) and all `repeat` frames (the same generator, in frame order) in host memory, the poisoned result buffers, `cudaFree(0)`, the ROI around one `impl_run(in, out)`, the device-error check, `impl_release()`, the golden capture of `Tn` and `Bn`, the CPU reference (`merge_ref` over the stored frames, `HPCPERF_CPU_REFERENCE=1` only) and the prints |
+| `cuda/impl/impl.h` | the **interface**: `Input {frames, Bn0, Tn0, imgSize, repeat, merged}`, `Output {Tn, Bn}`, `impl_run`, `impl_release`; it states upstream's frame history (for frame i >= 2: `Img` = frame i-2, `Img1` = frame i, `Img2` = frame i-1) |
+| `cuda/impl/default.cu` | the **implementation** (the only one; executable `background_subtraction_cuda`): the four kernels, the six device allocations, the uploads of the initial state, per frame the upload and the rotation of the three device frame buffers, from frame 2 on the fused kernel `merge` (`merged` = 1) or `findMovingPixels` + `updateBackground` + `updateThreshold` (`merged` = 0), blocks of 256 threads (upstream's only launch configuration), the copy-back of `Tn` and `Bn` |
+| `hip/` | the same layout for HIP (untested: no ROCm) |
+
+All frames are generated before the ROI into one host buffer of `repeat` x width x height bytes (0.86 GB for the default input, 3.4 GB for `w8192-h4096-merged0-r102`, 8.4 GB for `w4096-h2048-merged0-r1002`); generator and order are upstream's (the initial background first, then frame 0, 1, ...), so every frame is byte-identical to the one upstream drew inside its frame loop. `merged` stays a registered input parameter: the implementation takes the path it names (both give the same result). The CPU reference runs after the ROI over the stored frames, on the same frame triples (upstream: interleaved with the frame loop). With the split upstream's chrono timer around each frame's kernels, the `cudaDeviceSynchronize` that only served it and the "Average kernel execution time" print are gone; the driver keeps the result in buffers separate from the initial state and poisons them (all-ones bytes) before the ROI. Kernels and the order of the device calls are upstream's; the kernels' SASS is identical to the pre-split build's (cuobjdump of both B200 builds, 2026-11-24), so `Tn` and `Bn` are bit-identical by construction (not re-run: no GPU was used for the split).
+
 ## Build
 
 ```bash
@@ -66,7 +77,10 @@ above is unchanged):
 | `w8192-h4096-merged0-r102` | frame size 4x (8192 x 4096 = 33.5 M pixels); 102 frames, 100 timed | derived (upstream has one size) | `8192 4096 0 102` |
 | `w4096-h2048-merged0-r1002` | repeat = 1002 frames in total, 1000 timed (instead of 102 / 100) | derived (repeat is the upstream parameter) | `4096 2048 0 1002` |
 
-Timer: the benchmark's `Average kernel execution time` = kernel-only time per
+Timer since 2026-11-24: the ROI (`inputs.yaml` `timing: kind: roi`; see "Measurement
+markers"), the whole task from the generated frames in host memory to `Tn`/`Bn` in host
+memory. Until then (and in the pilot calibration below) it was upstream's
+`Average kernel execution time`, removed with the driver / implementation split: kernel-only time per
 frame (device sync included; host frame generation, H2D copies and the CPU
 reference are outside), multiplied by the `repeat - 2` timed frames (cuda/main.cu:
 the loop runs `repeat` frames, the kernels run and the timer accumulates for
@@ -104,9 +118,9 @@ timing protocol, not a deletion gate. Raw runs:
 
 **Measurement switch.** By default the host-side CPU reference is skipped and the benchmark prints `SKIP_VERIFY` (exit 0), so a plain run, ctest, `tools/inputs` and `tools/timing` never execute it; `HPCPERF_CPU_REFERENCE=1` (offline, golden make only) turns it on, `HPCPERF_SKIP_VERIFY=1` keeps it off regardless. Output capture (`HPCPERF_GOLDEN_DUMP`) is outside the timed region. See [tools/golden/hpcperf_golden.h](../../tools/golden/hpcperf_golden.h) and [tools/timing/README.md](../../tools/timing/README.md).
 
-**Measurement markers.** The region of interest `tools/timing` measures (Level 1 rule: from the input in host memory to the checked result in host memory) is marked with `hpcperf_roi.h` in `cuda/main.cu` and `hip/main.cu` (same placement). Before `HPCPERF_ROI_BEGIN_SYNC`: argument parsing and the host buffers, then `cudaFree(0)` (`hipFree(0)`) so the device context is created outside. Inside: the six device allocations, the upload of the initial background `Bn` and threshold `Tn`, the `repeat`-frame loop (per frame the upload of the new frame; from frame 2 on the kernels -- `merge`, or `findMovingPixels`/`updateBackground`/`updateThreshold` -- inside upstream's chrono timer), upstream's "Average kernel execution time" print, and the copy-back of `Tn` and `Bn`. Excluded inside (`HPCPERF_ROI_EXCLUDE_*`; the code performs this input provision after the device set-up): the generation of the initial background/threshold, the synthetic generation of every frame, and the CPU reference `merge_ref` per frame (`HPCPERF_CPU_REFERENCE=1` only). After `HPCPERF_ROI_END_SYNC`: a device-error check (the device calls inside the ROI are unchecked, as upstream, so a failed allocation, launch or copy exits 1), the golden capture of `Tn` and `Bn`, and the max-error comparison with the CPU reference (`HPCPERF_CPU_REFERENCE=1` only). Insertions only (context call, markers, excludes, error check); a no-op unless measuring, so ctest is unaffected. Placement rule: [tools/timing/roi/README.md](../../tools/timing/roi/README.md).
+**Measurement markers.** One ROI entry (Level 1 rule: from the input in host memory to the checked result in host memory), in `cuda/main.cu` (`hip/main.cu` the same): before `HPCPERF_ROI_BEGIN_SYNC` the arguments, the initial background/threshold and all frames generated in host memory, the poisoned result buffers and `cudaFree(0)` (`hipFree(0)`); inside exactly `impl_run(in, out)` -- the six device allocations, the uploads of the initial `Bn` and `Tn`, the `repeat`-frame loop (per frame the upload; from frame 2 on the kernels) and the copy-back of `Tn` and `Bn`; after `HPCPERF_ROI_END_SYNC` a device-error check (exit 1; the implementation's device calls are unchecked, as upstream's), `impl_release()` (device frees), the golden capture of `Tn` and `Bn`, and the CPU reference `merge_ref` over the stored frames with the max-error comparison (`HPCPERF_CPU_REFERENCE=1` only). Nothing is excluded. Before the split the single entry excluded three pieces of work the code did after the device set-up -- the generation of the initial background/threshold, the generation of every frame and the per-frame CPU reference (`HPCPERF_CPU_REFERENCE=1` only) -- and held upstream's timer and print; now the first two precede the ROI and the third follows it. A no-op unless measuring, so ctest is unaffected. Placement rule: [tools/timing/roi/README.md](../../tools/timing/roi/README.md).
 
 ## LOC
 
-CUDA: 204 (2 source files, cuda/ + common/; non-blank non-comment lines, recounted 2026-11-24 -- method in level1/README.md)
-HIP: 201 (2 source files, hip/ + common/)
+CUDA: 226 (4 source files, cuda/ + common/: driver `main.cu` 89, `common/reference.h` 16, `impl/impl.h` 17, `impl/default.cu` 104; non-blank non-comment lines, recounted 2026-11-24 after the driver / implementation split -- method in level1/README.md)
+HIP: 226 (4 source files, hip/ + common/; same split)

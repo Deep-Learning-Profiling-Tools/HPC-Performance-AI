@@ -9,9 +9,11 @@ entry:
   kind: binary
   path: build/pathfinder/cuda/pathfinder_cuda
 timing:
-  kind: none
-  status: NEEDS_TIMING_SUPPORT
-  reason: the CUDA port prints no timer
+  kind: roi
+  scope: 'the ROI log (tools/timing/roi): the one entry cuda/pathfinder.cu opens around impl_run (cuda/impl/default.cu),
+    from the generated wall in host memory to the final DP row in host memory -- device allocation, the uploads (first
+    row and wall), the pyramid launches over all rows, the copy-back (Level 1 rule)'
+  reason: 'the CUDA port prints no timer; the measured time is the ROI of the driver / implementation split (2026-11-24)'
 baseline:
   method: 'no built-in check line; the final DP row against the frozen B200 golden reference (`check:` / `golden:` below);
     verify.py (CPU DP over the reproduced wall) runs only once, offline, to validate that reference (tools/golden make)'

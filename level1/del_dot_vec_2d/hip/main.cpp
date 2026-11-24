@@ -8,9 +8,16 @@
 // with upstream default problem size, reps, and data initialization.
 // Validation: element-wise comparison of div.
 //
+// del_dot_vec_2d: the frozen DRIVER. It generates RAJAPerf's input (mesh coordinates, vector field, real-zone list)
+// in host memory, creates the device context and times one call of the implementation (hip/impl/default.cpp,
+// interface hip/impl/impl.h) as the region of interest; then the device-error check, the golden capture, the
+// optional CPU reference check and the prints.
+//
 #include "hpcperf_roi.h"
 #include "hpcperf_golden.h"
 #include "rp_common.hpp"
+#include <cstring>
+#include "impl/impl.h"
 using Index_ptr = Index_type*;
 
 // upstream apps/AppsData.hpp
@@ -77,7 +84,7 @@ static void setRealZones_2d(Index_type* real_zones, const ADomain& domain)
   }
 }
 
-// upstream DEL_DOT_VEC_2D.hpp
+// upstream DEL_DOT_VEC_2D.hpp (the CPU reference below; the GPU kernel is in impl/default.cpp)
 #define DEL_DOT_VEC_2D_BODY_INDEX \
   Index_type i = real_zones[ii];
 
@@ -105,30 +112,6 @@ static void setRealZones_2d(Index_type* real_zones, const ADomain& domain)
                      ( y1[i]  + y2[i]  + y3[i]  + y4[i]  ) ; \
  \
   div[i] = dfxdx + dfydy + affine ;
-
-constexpr size_t block_size = 256;  // upstream default_gpu_block_size
-
-// upstream DEL_DOT_VEC_2D-Cuda.cpp (Base_CUDA kernel)
-__launch_bounds__(block_size)
-__global__ void deldotvec2d(Real_ptr div,
-                            const Real_ptr x1, const Real_ptr x2,
-                            const Real_ptr x3, const Real_ptr x4,
-                            const Real_ptr y1, const Real_ptr y2,
-                            const Real_ptr y3, const Real_ptr y4,
-                            const Real_ptr fx1, const Real_ptr fx2,
-                            const Real_ptr fx3, const Real_ptr fx4,
-                            const Real_ptr fy1, const Real_ptr fy2,
-                            const Real_ptr fy3, const Real_ptr fy4,
-                            const Index_ptr real_zones,
-                            const Real_type half, const Real_type ptiny,
-                            Index_type iend)
-{
-   Index_type ii = blockIdx.x * block_size + threadIdx.x;
-   if (ii < iend) {
-     DEL_DOT_VEC_2D_BODY_INDEX;
-     DEL_DOT_VEC_2D_BODY;
-   }
-}
 
 struct Data {
   Real_ptr x, y, xdot, ydot, div;
@@ -167,46 +150,28 @@ int main(int argc, char** argv)
   ADomain domain(rzmax, 2);
   const Index_type array_length = domain.nnalls;
   const Index_type iend = domain.n_real_zones;
-  const size_t rbytes = array_length * sizeof(Real_type);
-  const size_t zbytes = domain.n_real_zones * sizeof(Index_type);
 
   // ------------------------- GPU (upstream Base_CUDA) ----------------------
   Data g; setUp(g, domain);
-  GPU_CHECK(cudaFree(0));  // tools/timing: CUDA context (+ EAGER module load) before the ROI, input-independent
-  HPCPERF_ROI_BEGIN_SYNC();  // tools/timing ROI (Level 1 rule): from the generated input in host memory: allocation, upload, the timed repetitions, result copy-back
-  Real_ptr d_x, d_y, d_xdot, d_ydot, d_div; Index_ptr d_rz;
-  GPU_CHECK(cudaMalloc(&d_x, rbytes));    GPU_CHECK(cudaMalloc(&d_y, rbytes));
-  GPU_CHECK(cudaMalloc(&d_xdot, rbytes)); GPU_CHECK(cudaMalloc(&d_ydot, rbytes));
-  GPU_CHECK(cudaMalloc(&d_div, rbytes));  GPU_CHECK(cudaMalloc(&d_rz, zbytes));
-  GPU_CHECK(cudaMemcpy(d_x, g.x, rbytes, cudaMemcpyHostToDevice));
-  GPU_CHECK(cudaMemcpy(d_y, g.y, rbytes, cudaMemcpyHostToDevice));
-  GPU_CHECK(cudaMemcpy(d_xdot, g.xdot, rbytes, cudaMemcpyHostToDevice));
-  GPU_CHECK(cudaMemcpy(d_ydot, g.ydot, rbytes, cudaMemcpyHostToDevice));
-  GPU_CHECK(cudaMemcpy(d_div, g.div, rbytes, cudaMemcpyHostToDevice));
-  GPU_CHECK(cudaMemcpy(d_rz, g.real_zones, zbytes, cudaMemcpyHostToDevice));
+  // the result buffer, separate from the input div (upstream updated div in place; the zones outside the real-zone
+  // list keep their initial 0.0): poisoned (all-ones bytes, NaN) before the ROI (tools/golden), so an implementation
+  // that does not write it fails the check instead of passing
+  Real_ptr div_out;
+  allocData(div_out, array_length);
+  memset(div_out, 0xFF, array_length * sizeof(Real_type));
+  Input in = {g.x, g.y, g.xdot, g.ydot, g.div, g.real_zones, g.half, g.ptiny,
+              domain.jp, array_length, iend, run_reps};
+  Output out = {div_out};
 
-  {
-    // upstream DEL_DOT_VEC_2D_DATA_SETUP (device pointers)
-    Real_ptr x1,x2,x3,x4, y1,y2,y3,y4, fx1,fx2,fx3,fx4, fy1,fy2,fy3,fy4;
-    NDSET2D(domain.jp, d_x, x1,x2,x3,x4) ;
-    NDSET2D(domain.jp, d_y, y1,y2,y3,y4) ;
-    NDSET2D(domain.jp, d_xdot, fx1,fx2,fx3,fx4) ;
-    NDSET2D(domain.jp, d_ydot, fy1,fy2,fy3,fy4) ;
-    for (Index_type irep = 0; irep < run_reps; ++irep) {
-      const size_t grid_size = RP_DIVIDE_CEILING_INT(iend, (Index_type)block_size);
-      deldotvec2d<<<grid_size, block_size>>>(d_div,
-          x1, x2, x3, x4, y1, y2, y3, y4,
-          fx1, fx2, fx3, fx4, fy1, fy2, fy3, fy4,
-          d_rz, g.half, g.ptiny, iend);
-    }
-  }
-  GPU_CHECK(cudaGetLastError());
-  GPU_CHECK(cudaDeviceSynchronize());
-  GPU_CHECK(cudaMemcpy(g.div, d_div, rbytes, cudaMemcpyDeviceToHost));
+  GPU_CHECK(cudaFree(0));  // tools/timing: CUDA context (+ EAGER module load) before the ROI, input-independent
+  HPCPERF_ROI_BEGIN_SYNC();  // tools/timing ROI (Level 1 rule): one entry, the whole task of the implementation
+  impl_run(in, out);
   HPCPERF_ROI_END_SYNC();  // tools/timing ROI: the checked result is in host memory
-  hpcperf_golden_output("div", g.div, array_length, "f64");   // tools/golden: the checked output
-  cudaFree(d_x); cudaFree(d_y); cudaFree(d_xdot); cudaFree(d_ydot);
-  cudaFree(d_div); cudaFree(d_rz);
+  // [HPC-Performance-AI fix] a failed run must not exit 0: an error the implementation left pending fails it here
+  GPU_CHECK(cudaDeviceSynchronize());
+  GPU_CHECK(cudaGetLastError());
+  impl_release();
+  hpcperf_golden_output("div", div_out, array_length, "f64");   // tools/golden: the checked output
 
   bool ok = true;
   if (hpcperf_skip_verify()) {
@@ -237,8 +202,9 @@ int main(int argc, char** argv)
     hpcperf_golden_output("div.cpu", c.div, array_length, "f64");   // the CPU reference (golden make only)
 
     // ------------------------------ validate ---------------------------------
-    ok = compareArrays("div", c.div, g.div, array_length, 1.0e-10);
+    ok = compareArrays("div", c.div, div_out, array_length, 1.0e-10);
     printf("%s\n", ok ? "PASS" : "FAIL");
   }
+  deallocData(div_out);
   return ok ? 0 : 1;
 }

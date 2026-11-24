@@ -16,23 +16,18 @@ include(CTest)
 
 if(BACKEND STREQUAL "CUDA")
     enable_language(CUDA)
-    add_executable(ep_cuda cuda/ep.cu common/c_print_results.cpp
+    # the frozen driver (cuda/main.cu, with NPB's common files) + the implementation (cuda/impl/default.cu;
+    # interface cuda/impl/impl.h). Upstream's per-kernel PROFILING timing table went with NPB's timers (the measured
+    # time is the ROI), so this benchmark has no HPCPERF_NPB_PROFILING option any more.
+    add_executable(ep_cuda cuda/main.cu cuda/impl/default.cu common/c_print_results.cpp
                    common/c_randdp.cpp common/c_timers.cu common/wtime.cpp)
-
-# Upstream ships a per-kernel timing table guarded by #if defined(PROFILING).
-# OFF by default so the default output -- and therefore ctest -- is unchanged;
-# tools/timing uses it to cross-check the nsys per-kernel numbers by name.
-option(HPCPERF_NPB_PROFILING "Enable the upstream NPB per-kernel timing table" OFF)
-if(HPCPERF_NPB_PROFILING)
-    target_compile_definitions(ep_cuda PRIVATE PROFILING)
-endif()
     target_include_directories(ep_cuda PRIVATE cuda common)
     set(_hpcperf_target ep_cuda)
 elseif(BACKEND STREQUAL "HIP")
     enable_language(HIP)
-    add_executable(ep_hip hip/ep.cpp)
+    add_executable(ep_hip hip/main.cpp hip/impl/default.cpp)
     target_include_directories(ep_hip PRIVATE hip)
-    set_source_files_properties(hip/ep.cpp PROPERTIES LANGUAGE HIP)
+    set_source_files_properties(hip/main.cpp hip/impl/default.cpp PROPERTIES LANGUAGE HIP)
     set(_hpcperf_target ep_hip)
 else()
     message(FATAL_ERROR "Unknown BACKEND '${BACKEND}'; expected CUDA or HIP")

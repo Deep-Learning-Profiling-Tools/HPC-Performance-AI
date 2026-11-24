@@ -7,11 +7,30 @@ selector: null
 default_input: g2227104
 entry:
   kind: binary
-  path: build/block_scan/cuda/block_scan_cuda
+  path: build/block_scan/cuda/block_scan_{version}_cuda
+# one implementation per version (cuda/impl/<id>.cu), linked with the frozen driver cuda/main.cu into its own
+# executable (entry path, {version} = id); outputs = the golden output names the version captures. One launch
+# configuration per version: upstream's first one, 1024 threads x 1 item per thread (upstream ran 6 pairs)
+versions:
+- id: raking
+  impl: cuda/impl/raking.cu
+  outputs: [scan.raking.t1024.i1]
+  summary: 'cub::BlockScan, algorithm BLOCK_SCAN_RAKING'
+- id: raking_memoize
+  impl: cuda/impl/raking_memoize.cu
+  outputs: [scan.raking_memoize.t1024.i1]
+  summary: 'cub::BlockScan, algorithm BLOCK_SCAN_RAKING_MEMOIZE'
+- id: warp_scans
+  impl: cuda/impl/warp_scans.cu
+  outputs: [scan.warp_scans.t1024.i1]
+  summary: 'cub::BlockScan, algorithm BLOCK_SCAN_WARP_SCANS'
 timing:
-  kind: none
-  status: NEEDS_TIMING_SUPPORT
-  reason: each of the 18 scan variants (15 on HIP) prints its own 'Average kernel time' (ms per launch); no total
+  kind: roi
+  scope: 'the ROI log (tools/timing/roi): the one entry cuda/main.cu opens around impl_run, from the generated tile in
+    host memory to the 1024 prefix sums and the aggregate in host memory -- device allocation, the upload, the
+    `repeat` launches over grid_size blocks, the copy-back (Level 1 rule)'
+  reason: 'upstream''s per-variant chrono timers (''Average kernel time'') were removed when the program was split
+    into a frozen driver and one implementation per version (2026-11-24); the measured time is the ROI'
 baseline:
   method: 'the scan output (1024 exclusive prefix sums + the aggregate) of each of the 18 BlockScan variants, after
     its timed launches (upstream checked the first of 100 untimed warm-up launches, removed under the Level 1 ROI

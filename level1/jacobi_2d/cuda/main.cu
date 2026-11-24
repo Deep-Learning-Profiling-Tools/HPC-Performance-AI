@@ -5,41 +5,22 @@
 // upstream Base_Seq variant, with upstream default problem size, reps, and
 // data initialization. Validation: element-wise comparison of A and B.
 //
+// jacobi_2d: the frozen DRIVER. It generates RAJAPerf's input in host memory, creates the device context and times
+// one call of the implementation (cuda/impl/default.cu, interface cuda/impl/impl.h) as the region of interest; then
+// the device-error check, the golden capture, the optional CPU reference check and the prints.
+//
 #include "hpcperf_roi.h"
 #include "hpcperf_golden.h"
 #include "rp_common.hpp"
+#include <cstring>
+#include "impl/impl.h"
 
-// upstream POLYBENCH_JACOBI_2D.hpp
+// upstream POLYBENCH_JACOBI_2D.hpp (the CPU reference below; the GPU kernels are in impl/default.cu)
 #define POLYBENCH_JACOBI_2D_BODY1 \
   B[j + i*N] = 0.2 * (A[j + i*N] + A[j-1 + i*N] + A[j+1 + i*N] + A[j + (i+1)*N] + A[j + (i-1)*N]);
 
 #define POLYBENCH_JACOBI_2D_BODY2 \
   A[j + i*N] = 0.2 * (B[j + i*N] + B[j-1 + i*N] + B[j+1 + i*N] + B[j + (i+1)*N] + B[j + (i-1)*N]);
-
-// upstream POLYBENCH_JACOBI_2D-Cuda.cpp launch configuration
-constexpr size_t block_size = 256;   // upstream default_gpu_block_size
-constexpr size_t j_block_sz = 32;
-constexpr size_t i_block_sz = block_size / j_block_sz;
-
-__launch_bounds__(j_block_sz*i_block_sz)
-__global__ void poly_jacobi_2D_1(Real_ptr A, Real_ptr B, Index_type N)
-{
-  Index_type i = 1 + blockIdx.y * i_block_sz + threadIdx.y;
-  Index_type j = 1 + blockIdx.x * j_block_sz + threadIdx.x;
-  if ( i < N-1 && j < N-1 ) {
-    POLYBENCH_JACOBI_2D_BODY1;
-  }
-}
-
-__launch_bounds__(j_block_sz*i_block_sz)
-__global__ void poly_jacobi_2D_2(Real_ptr A, Real_ptr B, Index_type N)
-{
-  Index_type i = 1 + blockIdx.y * i_block_sz + threadIdx.y;
-  Index_type j = 1 + blockIdx.x * j_block_sz + threadIdx.x;
-  if ( i < N-1 && j < N-1 ) {
-    POLYBENCH_JACOBI_2D_BODY2;
-  }
-}
 
 int main(int argc, char** argv)
 {
@@ -48,7 +29,6 @@ int main(int argc, char** argv)
   if (argc > 1) N = atol(argv[1]);
   if (argc > 2) run_reps = atol(argv[2]);
   const Index_type len = N * N;
-  const size_t bytes = len * sizeof(Real_type);
 
   // ------------------------- GPU (upstream Base_CUDA) ----------------------
   resetDataInitCount();
@@ -56,29 +36,25 @@ int main(int argc, char** argv)
   allocAndInitData(A, len);     // upstream setUp order
   allocAndInitData(B, len);
 
-  GPU_CHECK(cudaFree(0));  // tools/timing: CUDA context (+ EAGER module load) before the ROI, input-independent
-  HPCPERF_ROI_BEGIN_SYNC();  // tools/timing ROI (Level 1 rule): from the generated input in host memory: allocation, upload, the timed repetitions, result copy-back
-  Real_ptr dA, dB;
-  GPU_CHECK(cudaMalloc(&dA, bytes));
-  GPU_CHECK(cudaMalloc(&dB, bytes));
-  GPU_CHECK(cudaMemcpy(dA, A, bytes, cudaMemcpyHostToDevice));
-  GPU_CHECK(cudaMemcpy(dB, B, bytes, cudaMemcpyHostToDevice));
+  // the result buffers, separate from the inputs (upstream updated A and B in place): poisoned (all-ones bytes, NaN)
+  // before the ROI (tools/golden), so an implementation that does not write them fails the check instead of passing
+  Real_ptr A_out, B_out;
+  allocData(A_out, len); allocData(B_out, len);
+  memset(A_out, 0xFF, len * sizeof(Real_type));
+  memset(B_out, 0xFF, len * sizeof(Real_type));
+  Input in = {A, B, N, run_reps};
+  Output out = {A_out, B_out};
 
-  dim3 nthreads_per_block(j_block_sz, i_block_sz, 1);
-  dim3 nblocks((size_t)RP_DIVIDE_CEILING_INT(N-2, (Index_type)j_block_sz),
-               (size_t)RP_DIVIDE_CEILING_INT(N-2, (Index_type)i_block_sz), 1);
-  for (Index_type irep = 0; irep < run_reps; ++irep) {
-    poly_jacobi_2D_1<<<nblocks, nthreads_per_block>>>(dA, dB, N);
-    poly_jacobi_2D_2<<<nblocks, nthreads_per_block>>>(dA, dB, N);
-  }
-  GPU_CHECK(cudaGetLastError());
-  GPU_CHECK(cudaDeviceSynchronize());
-  GPU_CHECK(cudaMemcpy(A, dA, bytes, cudaMemcpyDeviceToHost));
-  GPU_CHECK(cudaMemcpy(B, dB, bytes, cudaMemcpyDeviceToHost));
+  GPU_CHECK(cudaFree(0));  // tools/timing: CUDA context (+ EAGER module load) before the ROI, input-independent
+  HPCPERF_ROI_BEGIN_SYNC();  // tools/timing ROI (Level 1 rule): one entry, the whole task of the implementation
+  impl_run(in, out);
   HPCPERF_ROI_END_SYNC();  // tools/timing ROI: the checked result is in host memory
-  hpcperf_golden_output("A", A, len, "f64");   // tools/golden: the checked outputs
-  hpcperf_golden_output("B", B, len, "f64");
-  cudaFree(dA); cudaFree(dB);
+  // [HPC-Performance-AI fix] a failed run must not exit 0: an error the implementation left pending fails it here
+  GPU_CHECK(cudaDeviceSynchronize());
+  GPU_CHECK(cudaGetLastError());
+  impl_release();
+  hpcperf_golden_output("A", A_out, len, "f64");   // tools/golden: the checked outputs
+  hpcperf_golden_output("B", B_out, len, "f64");
 
   bool ok = true;
   if (hpcperf_skip_verify()) {
@@ -111,9 +87,10 @@ int main(int argc, char** argv)
     hpcperf_golden_output("B.cpu", B_ref, len, "f64");
 
     // ------------------------------ validate ---------------------------------
-    ok = compareArrays("A", A_ref, A, len, 1.0e-10)
-            & compareArrays("B", B_ref, B, len, 1.0e-10);
+    ok = compareArrays("A", A_ref, A_out, len, 1.0e-10)
+            & compareArrays("B", B_ref, B_out, len, 1.0e-10);
     printf("%s\n", ok ? "PASS" : "FAIL");
   }
+  deallocData(A_out); deallocData(B_out);
   return ok ? 0 : 1;
 }

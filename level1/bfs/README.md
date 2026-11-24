@@ -22,6 +22,17 @@ Reproduce the toolchain from the repository root: `./setup_env.sh` then
 CUDA: working (configure + build + run + validation verified on B200)
 HIP: pending (upstream provides no HIP implementation)
 
+## Structure: frozen driver + implementation (2026-11-24)
+
+| file | role |
+|---|---|
+| `cuda/bfs.cu` | the **driver** (frozen; with `cuda/impl/`): the argument, reading the graph file into host arrays (nodes, edges, the frontier flags with the source set), the poisoned result array, `cudaFree(0)`, the ROI around one `impl_run(in, out)`, the device-error check, `impl_release()`, the `Kernel Executed` line, the golden capture of `cost` and result.txt |
+| `cuda/impl/impl.h` | the **interface**: `Node`, `Input {graph_nodes, graph_edges, graph_mask, updating_graph_mask, graph_visited, no_of_nodes, edge_list_size, source}`, `Output {cost, k}`, `impl_run`, `impl_release` |
+| `cuda/impl/default.cu` | the **implementation** (the only one; executable `bfs_cuda`): the launch configuration (one thread per node, `MAX_THREADS_PER_BLOCK` = 512, upstream's only one), device allocation, the uploads, the hop-count initialization (`h_cost`: -1, the source 0) and its upload, the frontier loop and the copy-back of the hop counts |
+| `cuda/impl/kernel.cu`, `cuda/impl/kernel2.cu` | upstream's two kernels, moved unchanged (byte-identical, `kernel2.cu` keeps its mixed CRLF / LF line endings) |
+
+The driver, `impl.h` and `default.cu` keep upstream's CRLF line endings. The progress line `Copied Everything to GPU memory` (printed inside the ROI by upstream) is gone; `Start traversing the tree` is printed before the ROI, `Kernel Executed <k> times` after it from `Output.k` (the number of frontier steps). Kernels, launch configuration and the order of the device calls are upstream's; the SASS of both kernels is identical to the pre-split build's (cuobjdump of both B200 builds, 2026-11-24), so the hop counts are unchanged by construction (not re-run: no GPU was used for the split).
+
 ## Build
 
 ```bash
@@ -47,9 +58,9 @@ python3 tools/golden/hpcperf_golden.py run level1/bfs [<input_id>]   # the same 
 
 **Correctness switch.** The binary has no built-in CPU check (nothing to skip, so it prints no `SKIP_VERIFY`); its CPU reference is `verify.py`, which a plain run, ctest, `tools/inputs` and `tools/timing` never run and nothing falls back to. `tools/golden/hpcperf_golden.py make` runs it once, offline (`HPCPERF_CPU_REFERENCE=1`, `HPCPERF_GOLDEN_DUMP`), to validate the golden reference. `HPCPERF_GOLDEN_DUMP=<dir>` makes the binary capture its output. See [tools/golden/README.md](../../tools/golden/README.md).
 
-**Measurement markers.** The region of interest `tools/timing` measures (Level 1 rule: from the input in host memory to the checked result in host memory) is marked with `hpcperf_roi.h` in `cuda/bfs.cu`, one entry. Before `HPCPERF_ROI_BEGIN_SYNC`: reading the graph file into host arrays (nodes, edges, masks) and `cudaFree(0)` (device context). Inside: the device allocations and uploads, the host cost initialization and its upload, the frontier loop (per level: the stop flag uploaded, `Kernel`, `Kernel2`, the stop flag copied back) and the copy-back of the hop counts. No excludes. After `HPCPERF_ROI_END_SYNC`: a device-error check (a failed allocation, launch or copy exits 1), the golden capture of `cost`, result.txt, clean-up. Insertions only; a no-op unless measuring, so ctest is unaffected. Placement rule: [tools/timing/roi/README.md](../../tools/timing/roi/README.md).
+**Measurement markers.** One ROI entry (Level 1 rule: from the input in host memory to the checked result in host memory), in `cuda/bfs.cu`: before `HPCPERF_ROI_BEGIN_SYNC` reading the graph file into host arrays (nodes, edges, frontier flags), the poisoned result array and `cudaFree(0)` (device context); inside exactly `impl_run(in, out)` -- the device allocations and uploads, the host hop-count initialization and its upload, the frontier loop (per step: the stop flag uploaded, `Kernel`, `Kernel2`, the stop flag copied back) and the copy-back of the hop counts. No excludes. After `HPCPERF_ROI_END_SYNC`: a device-error check (a failed allocation, launch or copy exits 1), `impl_release()` (host and device frees), the golden capture of `cost`, result.txt, clean-up. A no-op unless measuring, so ctest is unaffected. Placement rule: [tools/timing/roi/README.md](../../tools/timing/roi/README.md).
 
 ## LOC
 
-CUDA: 185 (3 source files, cuda/ + common/; non-blank non-comment lines, recounted 2026-11-24 -- method in level1/README.md)
+CUDA: 229 (5 source files, cuda/ + common/: driver `bfs.cu` 96, `impl/impl.h` 24, `impl/default.cu` 73, `impl/kernel.cu` 21, `impl/kernel2.cu` 15; non-blank non-comment lines, recounted 2026-11-24 after the driver / implementation split -- method in level1/README.md)
 HIP: - (pending)

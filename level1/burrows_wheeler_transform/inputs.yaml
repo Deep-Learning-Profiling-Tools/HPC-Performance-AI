@@ -9,13 +9,13 @@ entry:
   kind: binary
   path: build/burrows_wheeler_transform/cuda/burrows_wheeler_transform_cuda
 timing:
-  scope: the benchmark's own device timer around the whole device transform bwt() (allocation, upload, bitonic sort of
-    the cyclic rotations on the GPU, reconstruction, copies back); the host reference time is printed separately, only
-    with HPCPERF_CPU_REFERENCE=1
-  kind: total
-  unit: ms
-  regex: '^Device time: (?P<value>[0-9.eE+-]+) ms'
-  select: only
+  kind: roi
+  scope: 'the ROI log (tools/timing/roi): the one entry common/main.cpp opens around impl_run (cuda/impl/default.cu),
+    from the generated string in host memory to the transform in host memory -- device allocation, the rotation table,
+    the upload, the bitonic sort, the reconstruction, the copy-back of the transform (and, as upstream, of the whole
+    rotation table) (Level 1 rule)'
+  reason: 'upstream''s device timer (''Device time: <ms>'' around bwt()) was removed when the program was split into a
+    frozen driver and an implementation (2026-11-24); the measured time is the ROI'
 baseline:
   method: 'the transformed sequence against the frozen B200 golden reference (`check:` / `golden:` below); the upstream
     host transform bwt_cpu (common/main.cpp) runs only once, offline, to validate that reference (tools/golden make)'

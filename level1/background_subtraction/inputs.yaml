@@ -9,22 +9,16 @@ entry:
   kind: binary
   path: build/background_subtraction/cuda/background_subtraction_cuda
 timing:
+  kind: roi
   scope: >-
-    The benchmark's own std::chrono timer around the GPU work of one frame (either the
-    single merged kernel or the findMovingPixels + updateBackground + updateThreshold triple,
-    followed by cudaDeviceSynchronize), summed over the last (repeat - 2) frames and printed
-    as the average per frame. Excludes host frame generation (mt19937 per pixel), the H2D copy
-    of each frame, the per-frame CPU reference (merge_ref, HPCPERF_CPU_REFERENCE=1 only),
-    allocation and the final D2H + verification. main_compute_s = average x (repeat - 2).
-    Verified in cuda/main.cu: the frame loop runs `repeat` times (line 142), the kernels run
-    and the timer accumulates only for i >= 2 (line 165) and the printed average divides by
-    (repeat - 2) (line 189); the first two frames are only uploaded to fill the three-frame
-    history and are not part of the timed section.
-  kind: per_iteration
-  unit: us
-  regex: '^Average kernel execution time: (?P<value>[0-9.eE+-]+) \(us\)'
-  select: only
-  work: {key: repeat, offset: -2}
+    the ROI log (tools/timing/roi): the one entry cuda/main.cu opens around impl_run (cuda/impl/default.cu),
+    from the initial background/threshold and all `repeat` frames generated in host memory to the final Tn and
+    Bn in host memory -- device allocation, the uploads of the initial state and of every frame, the kernels of
+    frames 2 .. repeat-1 (the fused kernel or the three-kernel path, per `merged`), the copy-back (Level 1 rule)
+  reason: >-
+    upstream's chrono timer around each frame's kernels ('Average kernel execution time', kernel-only, the
+    last repeat - 2 frames) was removed when the program was split into a frozen driver and an implementation
+    (2026-11-24); the measured time is the ROI
 baseline:
   method: >-
     The final device Tn (threshold) and Bn (background) images against the frozen B200 golden

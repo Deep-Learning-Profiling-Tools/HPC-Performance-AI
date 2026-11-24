@@ -9,12 +9,12 @@ entry:
   kind: binary
   path: build/bezier_surface/cuda/bezier_surface_cuda
 timing:
-  scope: the benchmark's own timer around the surface-evaluation kernel (host execution time and the CPU reference
-    are printed separately and excluded)
-  kind: total
-  unit: ms
-  regex: '^kernel execution time: (?P<value>[0-9.eE+-]+) ms'
-  select: only
+  kind: roi
+  scope: 'the ROI log (tools/timing/roi): the one entry cuda/main.cu opens around impl_run (cuda/impl/default.cu),
+    from the control points read from the file in host memory to the n x n surface in host memory -- device
+    allocation, the upload, the BezierGPU launch, the copy-back (Level 1 rule)'
+  reason: 'upstream''s chrono timer around the kernel (''kernel execution time'') was removed when the program was
+    split into a frozen driver and an implementation (2026-11-24); the measured time is the ROI'
 baseline:
   method: 'the evaluated surface (XYZ per output point) against the frozen B200 golden reference (`check:` /
     `golden:` below); the upstream CPU reference (BezierCPU + relative L1 norm) runs only once, offline, to validate

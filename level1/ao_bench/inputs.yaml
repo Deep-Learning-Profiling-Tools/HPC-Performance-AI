@@ -9,15 +9,13 @@ entry:
   kind: binary
   path: build/ao_bench/cuda/ao_bench_cuda
 timing:
-  scope: the benchmark's own timer around the rendering kernel, averaged over `iterations` renders of the fixed
-    256x256 scene (main_compute = average x iterations)
-  kind: per_iteration
-  unit: us
-  regex: '^Average kernel time: (?P<value>[0-9.eE+-]+) usec\.'
-  select: only
-  work:
-    key: iterations
-    offset: 0
+  kind: roi
+  scope: 'the ROI log (tools/timing/roi): the one entry cuda/main.cu opens around impl_run (cuda/impl/default.cu),
+    from the scene in host memory to the image of the last render in host memory -- the `iterations` renders, each
+    allocating the device image and spheres, uploading the spheres, launching the render kernel, copying the image
+    back and freeing (Level 1 rule)'
+  reason: 'upstream''s chrono timer around the render kernel (''Average kernel time'') was removed when the program was
+    split into a frozen driver and an implementation (2026-11-24); the measured time is the ROI'
 baseline:
   method: no check in the binary; the registry's `check:` below (check_ppm.py) compares ao.ppm byte for byte with
     the frozen reference image hash; ctest's verify.py also checks the PPM structure, non-degeneracy and run-to-run

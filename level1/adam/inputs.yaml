@@ -9,15 +9,12 @@ entry:
   kind: binary
   path: build/adam/cuda/adam_cuda
 timing:
-  scope: the benchmark's own timer around the Adam update kernel, averaged over `repeat` launches (main_compute
-    = average x repeat); allocation, H2D/D2H and the CPU reference are outside
-  kind: per_iteration
-  unit: ms
-  regex: ^Average kernel execution time (?P<value>[0-9.eE+-]+) \(ms\)
-  select: only
-  work:
-    key: repeat
-    offset: 0
+  kind: roi
+  scope: 'the ROI log (tools/timing/roi): the one entry cuda/main.cu opens around impl_run (cuda/impl/default.cu),
+    from the generated m, v, g and p in host memory to p in host memory -- device allocation, the uploads, the
+    `repeat` launches of the Adam kernel (time_step steps each), the copy-back of p (Level 1 rule)'
+  reason: 'upstream''s chrono timer around the launches (''Average kernel execution time'') was removed when the
+    program was split into a frozen driver and an implementation (2026-11-24); the measured time is the ROI'
 baseline:
   method: 'the output p against the frozen B200 golden reference (`check:` / `golden:` below); the upstream
     CPU reference (reference.h) runs only once, offline, to validate that reference (tools/golden make)'

@@ -9,28 +9,27 @@ entry:
   kind: binary
   path: build/srad_v1/cuda/srad_v1_cuda
 timing:
-  scope: 'upstream''s own stage timer for the COMPUTE stage (all SRAD iterations: prepare/reduce/srad/srad2 kernels;
-    cuda/main.cu time7 -> time8): host wall clock WITHOUT a device synchronize -- it is complete only because every
-    iteration blocks on the cudaMemcpy of the two sums; it starts after the asynchronous extract launch and stops before
-    the last iteration''s srad/srad2 finish (B200, 2026-10-27: 0.27-0.31 ms less than the synchronized tools/timing ROI
-    of that time, extract to compress; the Level 1 rule ROI also covers the index tables, the allocation, the uploads and
-    the copy-back). A variant without the per-iteration host round-trip would be timed as
-    launch overhead only, so candidates are timed with tools/timing (synchronized ROI), not with this line; setup,
-    image I/O and transfers are separate stages'
-  kind: total
-  unit: s
-  regex: '^\s*(?P<value>[0-9.]+) s,\s+[0-9.]+ % : COMPUTE$'
-  select: only
+  kind: roi
+  scope: 'the ROI log (tools/timing/roi): the one entry cuda/main.cu opens around impl_run (cuda/impl/default.cu), from
+    the image read and resized to Nr x Nc in host memory to the filtered image in host memory -- the neighbour index
+    tables, device allocation, the uploads, extract, the niter SRAD iterations (prepare, the reduction levels, the two
+    sums copied to the host, the host statistics, srad, srad2), compress, the copy-back (Level 1 rule)'
+  reason: 'upstream''s stage-timing table (get_time, ''Time spent in different stages'', the COMPUTE line formerly read
+    here: a host wall clock without a device synchronize) was removed with the driver / implementation split
+    (2026-11-24); the measured time is the ROI'
 baseline:
   method: 'no PASS line; the output image against the frozen B200 golden reference (`check:` / `golden:` below);
     verify.py (numpy float32 re-implementation) runs only once, offline, to validate that reference (tools/golden make)'
   reference: reference/<input_id>.json (frozen golden reference; tools/golden)
   quantities:
-  - name: total_time_line
+  # the former quantity total_time_line ('Total time:' of upstream's stage-timing table) went with the table
+  # (2026-11-24). The registry needs one quantity: the program's own failure lines on stdout (the wrong-argument
+  # message, which upstream follows with exit 0, and checkCUDAError's 'Cuda error: <step>: ...'), diagnostic only.
+  - name: error_marker
     role: diagnostic
-    regex: '^Total time:'
+    regex: '^(ERROR: wrong number of arguments|Cuda error: )'
     compare:
-      rule: present
+      rule: absent
 coverage:
   status: MULTI_INPUT
   reason: the upstream image at three iteration counts, and tiled to 6144^2 and 8192^2 by the program's own resize

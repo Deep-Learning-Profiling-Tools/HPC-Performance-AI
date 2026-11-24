@@ -9,11 +9,14 @@ entry:
   kind: binary
   path: build/nbody/cuda/nbody_cuda
 timing:
-  scope: the benchmark's own total over all time steps of the N-body kernel
-  kind: total
-  unit: s
-  regex: ^# Total Time \(s\)\s*:\s*(?P<value>[0-9.eE+-]+)
-  select: only
+  kind: roi
+  scope: 'the ROI log (tools/timing/roi): the one entry cuda/GSimulation.cu (GSimulation::Start) opens around impl_run
+    (cuda/impl/default.cu), from the initialised particles in host memory to the last step''s kinetic energy and the
+    final particle state in host memory -- device allocation, the uploads, all integration steps (three kernels and
+    the one-float energy copy-back per step), the copy-back of the final state (Level 1 rule)'
+  reason: 'upstream''s total timer (''# Total Time (s)'', TimeInterval over the step loop) and its per-step GFLOPS
+    statistics were removed when the program was split into a frozen driver and an implementation (2026-11-24); the
+    measured time is the ROI'
 baseline:
   method: 'the final particle state (positions, velocities) and the final kinetic energy against the frozen B200 golden
     reference (`check:` / the per-input `golden:` blocks below); the upstream CPU reference

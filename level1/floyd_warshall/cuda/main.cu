@@ -5,31 +5,20 @@
 // upstream Base_Seq variant, with upstream default problem size, reps, and
 // data initialization. Validation: element-wise comparison of pout.
 //
+// floyd_warshall: the frozen DRIVER. It generates RAJAPerf's input in host memory, creates the device context and
+// times one call of the implementation (cuda/impl/default.cu, interface cuda/impl/impl.h) as the region of interest;
+// then the device-error check, the golden capture, the optional CPU reference check and the prints.
+//
 #include "hpcperf_roi.h"
 #include "hpcperf_golden.h"
 #include "rp_common.hpp"
+#include <cstring>
+#include "impl/impl.h"
 
-// upstream POLYBENCH_FLOYD_WARSHALL.hpp
+// upstream POLYBENCH_FLOYD_WARSHALL.hpp (the CPU reference below; the GPU kernel is in impl/default.cu)
 #define POLYBENCH_FLOYD_WARSHALL_BODY \
   pout[j + i*N] = pin[j + i*N] < pin[k + i*N] + pin[j + k*N] ? \
                   pin[j + i*N] : pin[k + i*N] + pin[j + k*N];
-
-// upstream POLYBENCH_FLOYD_WARSHALL-Cuda.cpp launch configuration
-constexpr size_t block_size = 256;   // upstream default_gpu_block_size
-constexpr size_t j_block_sz = 32;
-constexpr size_t i_block_sz = block_size / j_block_sz;
-
-__launch_bounds__(j_block_sz*i_block_sz)
-__global__ void poly_floyd_warshall(Real_ptr pout, Real_ptr pin,
-                                    Index_type k,
-                                    Index_type N)
-{
-  Index_type i = blockIdx.y * i_block_sz + threadIdx.y;
-  Index_type j = blockIdx.x * j_block_sz + threadIdx.x;
-  if ( i < N && j < N ) {
-    POLYBENCH_FLOYD_WARSHALL_BODY;
-  }
-}
 
 int main(int argc, char** argv)
 {
@@ -38,7 +27,6 @@ int main(int argc, char** argv)
   if (argc > 1) N = atol(argv[1]);
   if (argc > 2) run_reps = atol(argv[2]);
   const Index_type len = N * N;
-  const size_t bytes = len * sizeof(Real_type);
 
   // ------------------------- GPU (upstream Base_CUDA) ----------------------
   resetDataInitCount();
@@ -46,28 +34,23 @@ int main(int argc, char** argv)
   allocAndInitDataRandSign(pin, len);   // upstream setUp order
   allocAndInitDataConst(pout, len, 0.0);
 
-  GPU_CHECK(cudaFree(0));  // tools/timing: CUDA context (+ EAGER module load) before the ROI, input-independent
-  HPCPERF_ROI_BEGIN_SYNC();  // tools/timing ROI (Level 1 rule): from the generated input in host memory: allocation, upload, the timed repetitions, result copy-back
-  Real_ptr d_pin, d_pout;
-  GPU_CHECK(cudaMalloc(&d_pin, bytes));
-  GPU_CHECK(cudaMalloc(&d_pout, bytes));
-  GPU_CHECK(cudaMemcpy(d_pin, pin, bytes, cudaMemcpyHostToDevice));
-  GPU_CHECK(cudaMemcpy(d_pout, pout, bytes, cudaMemcpyHostToDevice));
+  // the result buffer, separate from the input pout (upstream updated pout in place): poisoned (all-ones bytes, NaN)
+  // before the ROI (tools/golden), so an implementation that does not write it fails the check instead of passing
+  Real_ptr pout_out;
+  allocData(pout_out, len);
+  memset(pout_out, 0xFF, len * sizeof(Real_type));
+  Input in = {pin, pout, N, run_reps};
+  Output out = {pout_out};
 
-  dim3 nthreads_per_block(j_block_sz, i_block_sz, 1);
-  dim3 nblocks((size_t)RP_DIVIDE_CEILING_INT(N, (Index_type)j_block_sz),
-               (size_t)RP_DIVIDE_CEILING_INT(N, (Index_type)i_block_sz), 1);
-  for (Index_type irep = 0; irep < run_reps; ++irep) {
-    for (Index_type k = 0; k < N; ++k) {
-      poly_floyd_warshall<<<nblocks, nthreads_per_block>>>(d_pout, d_pin, k, N);
-    }
-  }
-  GPU_CHECK(cudaGetLastError());
-  GPU_CHECK(cudaDeviceSynchronize());
-  GPU_CHECK(cudaMemcpy(pout, d_pout, bytes, cudaMemcpyDeviceToHost));
+  GPU_CHECK(cudaFree(0));  // tools/timing: CUDA context (+ EAGER module load) before the ROI, input-independent
+  HPCPERF_ROI_BEGIN_SYNC();  // tools/timing ROI (Level 1 rule): one entry, the whole task of the implementation
+  impl_run(in, out);
   HPCPERF_ROI_END_SYNC();  // tools/timing ROI: the checked result is in host memory
-  hpcperf_golden_output("pout", pout, len, "f64");   // tools/golden: the checked output
-  cudaFree(d_pin); cudaFree(d_pout);
+  // [HPC-Performance-AI fix] a failed run must not exit 0: an error the implementation left pending fails it here
+  GPU_CHECK(cudaDeviceSynchronize());
+  GPU_CHECK(cudaGetLastError());
+  impl_release();
+  hpcperf_golden_output("pout", pout_out, len, "f64");   // tools/golden: the checked output
 
   bool ok = true;
   if (hpcperf_skip_verify()) {
@@ -96,8 +79,9 @@ int main(int argc, char** argv)
     hpcperf_golden_output("pout.cpu", pout_ref, len, "f64");   // the CPU reference (golden make only)
 
     // ------------------------------ validate ---------------------------------
-    ok = compareArrays("pout", pout_ref, pout, len, 1.0e-10);
+    ok = compareArrays("pout", pout_ref, pout_out, len, 1.0e-10);
     printf("%s\n", ok ? "PASS" : "FAIL");
   }
+  deallocData(pout_out);
   return ok ? 0 : 1;
 }

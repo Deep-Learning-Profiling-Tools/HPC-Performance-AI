@@ -1,5 +1,9 @@
 
 
+// backprop: the frozen DRIVER (Rodinia cuda/backprop), with facetrain.c (setup, the network, the golden capture and
+// the offline CPU reference), imagenet.c (the input layer) and backprop.c (upstream's host network library): main and
+// bpnn_train_cuda, which times one call of the implementation (cuda/impl/default.cu, interface cuda/impl/impl.h) as
+// the region of interest, checks for device errors and hands the trained weights and errors back to facetrain.c.
 // includes, system
 #include "hpcperf_roi.h"
 #include <stdlib.h>
@@ -9,42 +13,15 @@
 #include <cuda.h>
 #include <sys/time.h>
 
-// includes, kernels
-#include "backprop_cuda_kernel.cu"
 #include "backprop.h"
+#include "impl/impl.h"
 
 ////////////////////////////////////////////////////////////////////////////////
 
-extern "C"
-void bpnn_layerforward(float *l1, float *l2, float **conn, int n1, int n2);
-
-extern "C"
-void bpnn_output_error(float *delta, float *target, float *output, int nj, float *err);
-
-extern "C"
-void bpnn_hidden_error(float *delta_h, int nh, float *delta_o, int no, float **who, float *hidden, float *err);
-
-extern "C" 
-void bpnn_adjust_weights(float *delta, int ndelta, float *ly, int nly, float **w, float **oldw);
 
 
 extern "C"
 int setup(int argc, char** argv);
-
-extern "C"
-float **alloc_2d_dbl(int m, int n);
-
-extern "C"
-float squash(float x);
-
-double gettime() {
-  struct timeval t;
-  gettimeofday(&t,NULL);
-  return t.tv_sec+t.tv_usec*1e-6;
-}
-
-unsigned int num_threads = 0;
-unsigned int num_blocks = 0;
 
 ////////////////////////////////////////////////////////////////////////////////
 // Program main
@@ -59,141 +36,39 @@ main( int argc, char** argv)
 extern "C"
 void bpnn_train_cuda(BPNN *net, float *eo, float *eh)
 {
-  int in, hid, out;
-  float out_err, hid_err;
-  
+  int in, hid;
+
   in = net->input_n;
   hid = net->hidden_n;
-  out = net->output_n;   
-   
-#ifdef GPU  
-  int m = 0;
-  float *input_hidden_cuda;
-  float *input_cuda;
-  float *output_hidden_cuda;
-  float *partial_sum;
-  float *hidden_partial_sum;
-  float *hidden_delta_cuda;
-  float *input_prev_weights_cuda;
-  float sum;
-  float *input_weights_one_dim;
-  float *input_weights_prev_one_dim;
-  num_blocks = in / 16;  
-  dim3  grid( 1 , num_blocks);
-  dim3  threads(16 , 16);
-  
-  cudaFree(0);  // tools/timing: CUDA context (+ EAGER module load) before the ROI, input-independent
-  HPCPERF_ROI_BEGIN_SYNC();  // tools/timing ROI (Level 1 rule): from the network (bpnn_create + load) in host memory: weight flattening, allocation, uploads, GPU forward, host output layer/errors, GPU weight adjust, weights copied back
-  input_weights_one_dim = (float *) malloc((in + 1)* (hid + 1) * sizeof(float));
-  input_weights_prev_one_dim = (float *) malloc((in + 1)* (hid + 1) * sizeof(float));
-  partial_sum = (float *) malloc(num_blocks * WIDTH * sizeof(float));
- 
-  // this preprocessing stage is added to correct the bugs of wrong memcopy using two-dimensional net->inputweights
-  for (int k = 0; k <= in; k++) {	
-   for (int j = 0; j <= hid; j++) {
-	  input_weights_one_dim[m] = net->input_weights[k][j];
-	  input_weights_prev_one_dim[m] = net-> input_prev_weights[k][j];
-	  m++;
-    }
-  }
-  
-  cudaMalloc((void**) &input_cuda, (in + 1) * sizeof(float));
-  cudaMalloc((void**) &output_hidden_cuda, (hid + 1) * sizeof(float));
-  cudaMalloc((void**) &input_hidden_cuda, (in + 1) * (hid + 1) * sizeof(float));
-  cudaMalloc((void**) &hidden_partial_sum, num_blocks * WIDTH * sizeof(float));
-  
-  
-#endif
 
-#ifdef CPU
+  // the result: the input weights after the step as one row-major (in + 1) x (hid + 1) array (upstream's
+  // input_weights_one_dim, which the adjusted weights were copied back into), poisoned (all-ones bytes, NaN) with the
+  // two errors before the ROI (tools/golden), so an implementation that does not write them fails the check instead of
+  // passing on stale memory; the hidden weights are trained in place in net (upstream's host layers)
+  float *input_weights_one_dim = (float *) malloc((in + 1)* (hid + 1) * sizeof(float));
+  memset(input_weights_one_dim, 0xFF, (in + 1)* (hid + 1) * sizeof(float));
+  Input impl_in = {net};
+  Output impl_out;
+  impl_out.input_weights = input_weights_one_dim;
+  memset(&impl_out.out_err, 0xFF, sizeof(float));
+  memset(&impl_out.hid_err, 0xFF, sizeof(float));
 
-  printf("Performing CPU computation\n");
-  bpnn_layerforward(net->input_units, net->hidden_units,net->input_weights, in, hid);
-
-#endif
-
-#ifdef GPU
- 
   printf("Performing GPU computation\n");
-  
-  //printf("in= %d, hid = %d, numblocks = %d\n", in, hid, num_blocks);
-  
-  cudaMemcpy(input_cuda, net->input_units, (in + 1) * sizeof(float), cudaMemcpyHostToDevice);
-  cudaMemcpy(input_hidden_cuda, input_weights_one_dim, (in + 1) * (hid + 1) * sizeof(float), cudaMemcpyHostToDevice);
-
-  
-  
-  bpnn_layerforward_CUDA<<< grid, threads >>>(input_cuda,
-	                                          output_hidden_cuda,
-											  input_hidden_cuda,
-											  hidden_partial_sum,
-											  in,
-											  hid);
- 
-  cudaDeviceSynchronize();
-  
-  cudaError_t error = cudaGetLastError();
-	if (error != cudaSuccess) {
-		printf("bpnn kernel error: %s\n", cudaGetErrorString(error));
-		exit(EXIT_FAILURE);
-	}
-  
-  cudaMemcpy(partial_sum, hidden_partial_sum, num_blocks * WIDTH * sizeof(float), cudaMemcpyDeviceToHost);
-     
-  for (int j = 1; j <= hid; j++) {
-    sum = 0.0;
-    for (int k = 0; k < num_blocks; k++) {	
-      sum += partial_sum[k * hid + j-1] ;
-    }
-	sum += net->input_weights[0][j];
-	net-> hidden_units[j] = float(1.0 / (1.0 + exp(-sum)));
-  }
-  #endif
-
-  bpnn_layerforward(net->hidden_units, net->output_units, net->hidden_weights, hid, out);
-  bpnn_output_error(net->output_delta, net->target, net->output_units, out, &out_err);
-  bpnn_hidden_error(net->hidden_delta, hid, net->output_delta, out, net->hidden_weights, net->hidden_units, &hid_err);  
-  bpnn_adjust_weights(net->output_delta, out, net->hidden_units, hid, net->hidden_weights, net->hidden_prev_weights);
-
-#ifdef CPU
-
-  bpnn_adjust_weights(net->hidden_delta, hid, net->input_units, in, net->input_weights, net->input_prev_weights);
-
-#endif  
-
-
-#ifdef GPU
-
-  cudaMalloc((void**) &hidden_delta_cuda, (hid + 1) * sizeof(float));
-  cudaMalloc((void**) &input_prev_weights_cuda, (in + 1) * (hid + 1) * sizeof(float));
-
-  cudaMemcpy(hidden_delta_cuda, net->hidden_delta, (hid + 1) * sizeof(float), cudaMemcpyHostToDevice);
-  cudaMemcpy(input_prev_weights_cuda, input_weights_prev_one_dim, (in + 1) * (hid + 1) * sizeof(float), cudaMemcpyHostToDevice);
-  cudaMemcpy(input_hidden_cuda, input_weights_one_dim, (in + 1) * (hid + 1) * sizeof(float), cudaMemcpyHostToDevice);
-
-
-  bpnn_adjust_weights_cuda<<< grid, threads >>>(hidden_delta_cuda,  
-												hid, 
-												input_cuda, 
-												in,
-												input_hidden_cuda, 
-												input_prev_weights_cuda
-												);
-
-  /* [HPC-Performance-AI] return the output/hidden errors computed above, as the CPU bpnn_train
-   * (backprop.c) does; upstream never wrote *eo / *eh, so the added check (facetrain.c) compared
-   * uninitialized values. Two host scalar stores, inside the ROI (before the result copies below, which
-   * end it): no kernel, weight or timed work changes. */
-  *eo = out_err;
-  *eh = hid_err;
-  cudaMemcpy(net->input_units, input_cuda, (in + 1) * sizeof(float), cudaMemcpyDeviceToHost);
-  cudaMemcpy(input_weights_one_dim, input_hidden_cuda, (in + 1) * (hid + 1) * sizeof(float), cudaMemcpyDeviceToHost);
+  cudaFree(0);  // tools/timing: CUDA context (+ EAGER module load) before the ROI, input-independent
+  HPCPERF_ROI_BEGIN_SYNC();  // tools/timing ROI (Level 1 rule): one entry, the whole task of the implementation
+  impl_run(impl_in, impl_out);
   HPCPERF_ROI_END_SYNC();  // tools/timing ROI: the checked result (the adjusted input weights, the hidden weights) is in host memory; the reflection into the 2-D net below only feeds the check
   // [HPC-Performance-AI fix] a failed run must not exit 0: the device calls inside the ROI are unchecked (as upstream),
   // so an allocation, launch or copy error is still pending here
   { cudaError_t hpcperf_err = cudaDeviceSynchronize();
     if (hpcperf_err == cudaSuccess) hpcperf_err = cudaGetLastError();
     if (hpcperf_err != cudaSuccess) { fprintf(stderr, "CUDA error: %s\n", cudaGetErrorString(hpcperf_err)); exit(1); } }
+  impl_release();
+
+  /* [HPC-Performance-AI] return the output/hidden errors, as the CPU bpnn_train (backprop.c) does; upstream never
+   * wrote *eo / *eh, so the added check (facetrain.c) compared uninitialized values (README) */
+  *eo = impl_out.out_err;
+  *eh = impl_out.hid_err;
     
   /* [HPC-Performance-AI] reflect the GPU-adjusted input weights back into the
    * 2D net structure so the result can be validated (upstream discarded them) */
@@ -203,21 +78,6 @@ void bpnn_train_cuda(BPNN *net, float *eo, float *eh)
         net->input_weights[k][j] = input_weights_one_dim[m++];
   }
 
-    
-  cudaFree(input_cuda);
-  cudaFree(output_hidden_cuda);
-  cudaFree(input_hidden_cuda);
-  cudaFree(hidden_partial_sum);
-  cudaFree(input_prev_weights_cuda);
-  cudaFree(hidden_delta_cuda);
-  
-  free(partial_sum);
   free(input_weights_one_dim);
-  free(input_weights_prev_one_dim);
-
-#endif   
-  
-  
-  
 
 }

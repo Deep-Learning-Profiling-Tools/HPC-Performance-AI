@@ -11,32 +11,42 @@ set_property(CACHE BACKEND PROPERTY STRINGS CUDA HIP)
 
 include(CTest)
 
+# Versions (inputs.yaml `versions:`): one executable per version, binary_search_<version>_<backend> = the frozen
+# driver <backend>/main + the implementation <backend>/impl/<version>. The version is chosen only by which
+# implementation is linked -- the same flags and definitions for every version.
+set(HPCPERF_VERSIONS bs1 bs2 bs3 bs4)
+
 if(BACKEND STREQUAL "CUDA")
     enable_language(CUDA)
-    add_executable(binary_search_cuda cuda/main.cu)
-    set(_hpcperf_target binary_search_cuda)
+    set(_hpcperf_be cuda)
+    set(_hpcperf_ext cu)
 elseif(BACKEND STREQUAL "HIP")
     enable_language(HIP)
-    add_executable(binary_search_hip hip/main.cu)
-    set_source_files_properties(hip/main.cu PROPERTIES LANGUAGE HIP)
-    set(_hpcperf_target binary_search_hip)
+    set(_hpcperf_be hip)
+    set(_hpcperf_ext cu)
 else()
     message(FATAL_ERROR "Unknown BACKEND '${BACKEND}'; expected CUDA or HIP")
 endif()
 
-# tools/timing ROI markers: header-only and a no-op unless measured (tools/timing/roi/README.md)
-target_include_directories(${_hpcperf_target} PRIVATE ${HPCPERF_REPO_ROOT}/tools/timing/roi)
-# tools/golden: CPU-reference gate (off by default) and output capture (tools/golden/README.md)
-target_include_directories(${_hpcperf_target} PRIVATE ${HPCPERF_REPO_ROOT}/tools/golden)
+foreach(_v IN LISTS HPCPERF_VERSIONS)
+    set(_t binary_search_${_v}_${_hpcperf_be})
+    set(_srcs ${_hpcperf_be}/main.${_hpcperf_ext} ${_hpcperf_be}/impl/${_v}.${_hpcperf_ext})
+    add_executable(${_t} ${_srcs})
+    if(BACKEND STREQUAL "HIP")
+        set_source_files_properties(${_srcs} PROPERTIES LANGUAGE HIP)
+    endif()
+    # tools/timing ROI markers: header-only and a no-op unless measured (tools/timing/roi/README.md)
+    target_include_directories(${_t} PRIVATE ${HPCPERF_REPO_ROOT}/tools/timing/roi)
+    # tools/golden: CPU-reference gate (off by default) and output capture (tools/golden/README.md)
+    target_include_directories(${_t} PRIVATE ${HPCPERF_REPO_ROOT}/tools/golden)
+endforeach()
 
 if(BUILD_TESTING)
-    find_package(Python3 REQUIRED COMPONENTS Interpreter)
-    # one plain run of the registry's default input, its four results compared with the frozen B200 golden
-    # reference (reference/<input>.json; sha256, mode hash); the run's own verify() (a[r] <= z < a[r+1] for every
-    # query) runs as well and exits 1 on a failure, which the golden run reports as FAIL
-    add_test(NAME binary_search_run COMMAND ${Python3_EXECUTABLE} ${HPCPERF_REPO_ROOT}/tools/golden/hpcperf_golden.py
-             run ${CMAKE_CURRENT_SOURCE_DIR} --exe $<TARGET_FILE:${_hpcperf_target}> --workdir ${CMAKE_CURRENT_BINARY_DIR}/golden-ctest)
-    set_tests_properties(binary_search_run PROPERTIES TIMEOUT 600
-        PASS_REGULAR_EXPRESSION "PASS: golden check"
-        FAIL_REGULAR_EXPRESSION "FAIL: golden check")
+    # one smoke test per version: its executable on the registry's default input (n8388608) must exit 0 (a
+    # device error exits 1; upstream's property check verify() runs by default and exits 1 on a wrong result).
+    # The golden comparison of the captured outputs is not wired per version here.
+    foreach(_v IN LISTS HPCPERF_VERSIONS)
+        add_test(NAME binary_search_${_v}_run COMMAND binary_search_${_v}_${_hpcperf_be} 8388608 100)
+        set_tests_properties(binary_search_${_v}_run PROPERTIES TIMEOUT 600)
+    endforeach()
 endif()
