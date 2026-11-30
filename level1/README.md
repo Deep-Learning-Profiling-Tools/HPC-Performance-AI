@@ -78,6 +78,19 @@ arguments; the no-argument behaviour is upstream's. The tiers are a platform-ind
 each benchmark's README "Size tiers"); they replaced the earlier inputs, and the correctness-probe
 inputs are unchanged. New tiers have no golden reference yet.
 
+**Dead work removed and two tasks redefined (2026-11-29, the user's decision).** A code audit of all 45
+benchmarks found upstream work inside the ROI whose result nothing uses; an optimizer would win it back for
+free, so it is gone from the baselines: black_scholes' zero-filled host price arrays and their two uploads
+(the kernel overwrites both device arrays), burrows_wheeler_transform's copy-back of the whole rotation table
+(freed unused) and mg's upload of a host residual array nothing writes (10.5 of the 60.9 ms class-B ROI);
+the outputs are unchanged by construction (black_scholes' golden check and mg's NPB verification pass;
+burrows_wheeler_transform's tiers have no reference yet). Two benchmarks
+whose dead work was the task itself were redefined (class E, outputs and inputs changed, their golden
+references must be re-made): block_scan (every thread block scanned the same tile, so `grid_size` only
+replicated work -- now block b scans its own tile b; new tiers by footprint) and floyd_warshall (every
+launch relaxed the same input, so only the last counted -- now the steps are chained, true Floyd-Warshall
+on non-negative weights; inputs renamed `n<size>-r1`). Each README records the details.
+
 **Build flags (since 2026-11-24): one uniform set for every benchmark**, defined once in
 [hpcperf_level1_flags.cmake](hpcperf_level1_flags.cmake) and included by every benchmark's
 CMakeLists.txt, which sets no flags of its own (`tools/timing/tests/run_all.sh` test 9b checks this).
