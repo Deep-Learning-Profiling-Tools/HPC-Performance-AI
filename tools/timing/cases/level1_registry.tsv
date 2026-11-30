@@ -79,15 +79,15 @@ bitonic_sort	exp26	exp26	1	{REPO}/build/bitonic_sort/cuda/bitonic_sort_cuda	26 2
 black_scholes	x1048576	x1048576	1	{REPO}/build/black_scholes/cuda/black_scholes_cuda	-x 1048576	{REPO}/build/black_scholes/cuda	-	1800	-
 black_scholes	x4194304	x4194304	1	{REPO}/build/black_scholes/cuda/black_scholes_cuda	-x 4194304	{REPO}/build/black_scholes/cuda	-	1800	-
 black_scholes	x16777216	x16777216	1	{REPO}/build/black_scholes/cuda/black_scholes_cuda	-x 16777216	{REPO}/build/black_scholes/cuda	-	1800	-
-block_scan	g278388-r1@raking	g278388-r1	1	{REPO}/build/block_scan/cuda/block_scan_raking_cuda	278388 1	{REPO}/build/block_scan/cuda	-	1800	raking
-block_scan	g278388-r1@raking_memoize	g278388-r1	1	{REPO}/build/block_scan/cuda/block_scan_raking_memoize_cuda	278388 1	{REPO}/build/block_scan/cuda	-	1800	raking_memoize
-block_scan	g278388-r1@warp_scans	g278388-r1	1	{REPO}/build/block_scan/cuda/block_scan_warp_scans_cuda	278388 1	{REPO}/build/block_scan/cuda	-	1800	warp_scans
-block_scan	g2227104-r1@raking	g2227104-r1	1	{REPO}/build/block_scan/cuda/block_scan_raking_cuda	2227104 1	{REPO}/build/block_scan/cuda	-	1800	raking
-block_scan	g2227104-r1@raking_memoize	g2227104-r1	1	{REPO}/build/block_scan/cuda/block_scan_raking_memoize_cuda	2227104 1	{REPO}/build/block_scan/cuda	-	1800	raking_memoize
-block_scan	g2227104-r1@warp_scans	g2227104-r1	1	{REPO}/build/block_scan/cuda/block_scan_warp_scans_cuda	2227104 1	{REPO}/build/block_scan/cuda	-	1800	warp_scans
-block_scan	g17816832-r1@raking	g17816832-r1	1	{REPO}/build/block_scan/cuda/block_scan_raking_cuda	17816832 1	{REPO}/build/block_scan/cuda	-	1800	raking
-block_scan	g17816832-r1@raking_memoize	g17816832-r1	1	{REPO}/build/block_scan/cuda/block_scan_raking_memoize_cuda	17816832 1	{REPO}/build/block_scan/cuda	-	1800	raking_memoize
-block_scan	g17816832-r1@warp_scans	g17816832-r1	1	{REPO}/build/block_scan/cuda/block_scan_warp_scans_cuda	17816832 1	{REPO}/build/block_scan/cuda	-	1800	warp_scans
+block_scan	g1024-r1@raking	g1024-r1	1	{REPO}/build/block_scan/cuda/block_scan_raking_cuda	1024 1	{REPO}/build/block_scan/cuda	-	1800	raking
+block_scan	g1024-r1@raking_memoize	g1024-r1	1	{REPO}/build/block_scan/cuda/block_scan_raking_memoize_cuda	1024 1	{REPO}/build/block_scan/cuda	-	1800	raking_memoize
+block_scan	g1024-r1@warp_scans	g1024-r1	1	{REPO}/build/block_scan/cuda/block_scan_warp_scans_cuda	1024 1	{REPO}/build/block_scan/cuda	-	1800	warp_scans
+block_scan	g8192-r1@raking	g8192-r1	1	{REPO}/build/block_scan/cuda/block_scan_raking_cuda	8192 1	{REPO}/build/block_scan/cuda	-	1800	raking
+block_scan	g8192-r1@raking_memoize	g8192-r1	1	{REPO}/build/block_scan/cuda/block_scan_raking_memoize_cuda	8192 1	{REPO}/build/block_scan/cuda	-	1800	raking_memoize
+block_scan	g8192-r1@warp_scans	g8192-r1	1	{REPO}/build/block_scan/cuda/block_scan_warp_scans_cuda	8192 1	{REPO}/build/block_scan/cuda	-	1800	warp_scans
+block_scan	g24576-r1@raking	g24576-r1	1	{REPO}/build/block_scan/cuda/block_scan_raking_cuda	24576 1	{REPO}/build/block_scan/cuda	-	1800	raking
+block_scan	g24576-r1@raking_memoize	g24576-r1	1	{REPO}/build/block_scan/cuda/block_scan_raking_memoize_cuda	24576 1	{REPO}/build/block_scan/cuda	-	1800	raking_memoize
+block_scan	g24576-r1@warp_scans	g24576-r1	1	{REPO}/build/block_scan/cuda/block_scan_warp_scans_cuda	24576 1	{REPO}/build/block_scan/cuda	-	1800	warp_scans
 burgers_equation	x516-y510-t100	x516-y510-t100	1	{REPO}/build/burgers_equation/cuda/burgers_equation_cuda	516 510 100	{REPO}/build/burgers_equation/cuda	-	1800	-
 burgers_equation	x1460-y1442-t100	x1460-y1442-t100	1	{REPO}/build/burgers_equation/cuda/burgers_equation_cuda	1460 1442 100	{REPO}/build/burgers_equation/cuda	-	1800	-
 burgers_equation	x2526-y2494-t100	x2526-y2494-t100	1	{REPO}/build/burgers_equation/cuda/burgers_equation_cuda	2526 2494 100	{REPO}/build/burgers_equation/cuda	-	1800	-

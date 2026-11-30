@@ -42,10 +42,11 @@ foreach(_v IN LISTS HPCPERF_VERSIONS)
 endforeach()
 
 if(BUILD_TESTING)
-    # one smoke test per version: its executable on the registry's default input (g2227104) must exit 0 (a
+    # one smoke test per version: its executable on the registry's default input (g8192-r1: 8192 tiles, repeat 1 --
+    # the pure repetition is 1 since the size tiers; tools/timing/cases/level1.tsv measures this test) must exit 0 (a
     # device error exits 1). The golden comparison of the captured outputs is not wired per version here.
     foreach(_v IN LISTS HPCPERF_VERSIONS)
-        add_test(NAME block_scan_${_v}_run COMMAND block_scan_${_v}_${_hpcperf_be} 2227104 100)
+        add_test(NAME block_scan_${_v}_run COMMAND block_scan_${_v}_${_hpcperf_be} 8192 1)
         set_tests_properties(block_scan_${_v}_run PROPERTIES TIMEOUT 600)
     endforeach()
 endif()

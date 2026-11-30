@@ -4,7 +4,7 @@ schema: hpcperf-inputs-1
 benchmark: block_scan
 level: 1
 selector: null
-default_input: g2227104-r1
+default_input: g8192-r1
 entry:
   kind: binary
   path: build/block_scan/cuda/block_scan_{version}_cuda
@@ -26,9 +26,9 @@ versions:
   summary: 'cub::BlockScan, algorithm BLOCK_SCAN_WARP_SCANS'
 timing:
   kind: roi
-  scope: 'the ROI log (tools/timing/roi): the one entry cuda/main.cu opens around impl_run, from the generated tile in
-    host memory to the 1024 prefix sums and the aggregate in host memory -- device allocation, the upload, the
-    `repeat` launches over grid_size blocks, the copy-back (Level 1 rule)'
+  scope: 'the ROI log (tools/timing/roi): the one entry cuda/main.cu opens around impl_run, from the grid_size generated
+    tiles in host memory to their prefix sums and aggregates in host memory -- device allocation, the upload, the
+    `repeat` launches (one thread block per tile), the copy-back (Level 1 rule)'
   reason: 'upstream''s per-variant chrono timers (''Average kernel time'') were removed when the program was split
     into a frozen driver and one implementation per version (2026-11-24); the measured time is the ROI'
 baseline:
@@ -44,6 +44,9 @@ baseline:
     regex: FAIL
     compare:
       rule: absent
+# 2026-11-29: the task was redefined (README "Task redefinition": each block scans its own tile, new size tiers). The
+# baseline / golden / check blocks below and reference/*.json still describe the earlier one-tile task; the correctness
+# side re-makes them (the new tiers had no reference anyway).
 golden:
   # tools/golden/README.md. make runs the unmodified build once with HPCPERF_CPU_REFERENCE=1 and freezes the 18 scan
   # outputs only when every upstream check printed PASS; every later run is compared with them instead.
@@ -71,74 +74,80 @@ coverage:
   status: MULTI_INPUT
   reason: three size tiers s / m / l (Level 1, 2026-11-24; tools/inputs/README.md "Size tiers")
 tiers:
-  basis: work
+  basis: footprint
   scaled:
   - grid_size
-  fixed: 'repeat 1 (pure repetition: every launch scans the same tile in every block -- cuda/impl/raking.cu:126)'
-  note: 'every block scans the same uploaded tile, so the device footprint (TILE_SIZE ints in, TILE_SIZE + 1 out) does not
-    grow: basis work, grid_size x8 per tier around the upstream default 2227104'
+  fixed: 'repeat 1 (pure repetition: every launch recomputes the same output from the same input)'
+  note: 'footprint = grid_size x (4 B x 1024 in + 4 B x 1025 out) = 8196 B x grid_size; one thread block per tile
+    (task redefined 2026-11-29: upstream''s blocks all scanned one tile, so grid_size only replicated work)'
 inputs:
-- id: g278388-r1
+- id: g1024-r1
   case: block-scan
   variant: size
   tier: s
-  footprint_bytes: 8196
+  footprint_bytes: 8392704
   source:
     kind: derived
-    derivation: 'Level 1 size tier s: upstream grid-size argument: 278388 blocks; repeat 1 (one pass)'
+    derivation: 'Level 1 size tier s: 1024 tiles of 1024 ints (one thread block each), signed values uniform in
+      [-2^21, 2^21) from a splitmix64 stream (seed 0x5CA75EED); repeat 1 (one pass). Task redefined 2026-11-29: upstream
+      scanned one tile i % 17 in every block'
     upstream:
       repo: ORNL/HeCBench
       version: 23714d9980070bc5543e99c11fd93ee6f79c6947
-      path: 'upstream grid-size argument: 278388 blocks; repeat 1 (one pass)'
+      path: 'block-scan-cuda, redefined: 1024 distinct tiles; repeat 1 (one pass)'
   params:
-    grid_size: 278388
+    grid_size: 1024
     repeat: 1
   args:
-  - '278388'
+  - '1024'
   - '1'
   runtime_config:
     gpus: 1
   build_config: null
   backends_validated: []
-- id: g2227104-r1
+- id: g8192-r1
   case: block-scan
   variant: size
   tier: m
-  footprint_bytes: 8196
+  footprint_bytes: 67141632
   source:
     kind: derived
-    derivation: 'Level 1 size tier m: upstream grid-size argument: 2227104 blocks; repeat 1 (one pass)'
+    derivation: 'Level 1 size tier m: 8192 tiles of 1024 ints (one thread block each), signed values uniform in
+      [-2^21, 2^21) from a splitmix64 stream (seed 0x5CA75EED); repeat 1 (one pass). Task redefined 2026-11-29: upstream
+      scanned one tile i % 17 in every block'
     upstream:
       repo: ORNL/HeCBench
       version: 23714d9980070bc5543e99c11fd93ee6f79c6947
-      path: 'upstream grid-size argument: 2227104 blocks; repeat 1 (one pass)'
+      path: 'block-scan-cuda, redefined: 8192 distinct tiles; repeat 1 (one pass)'
   params:
-    grid_size: 2227104
+    grid_size: 8192
     repeat: 1
   args:
-  - '2227104'
+  - '8192'
   - '1'
   runtime_config:
     gpus: 1
   build_config: null
   backends_validated: []
-- id: g17816832-r1
+- id: g24576-r1
   case: block-scan
   variant: size
   tier: l
-  footprint_bytes: 8196
+  footprint_bytes: 201424896
   source:
     kind: derived
-    derivation: 'Level 1 size tier l: upstream grid-size argument: 17816832 blocks; repeat 1 (one pass)'
+    derivation: 'Level 1 size tier l: 24576 tiles of 1024 ints (one thread block each), signed values uniform in
+      [-2^21, 2^21) from a splitmix64 stream (seed 0x5CA75EED); repeat 1 (one pass). Task redefined 2026-11-29: upstream
+      scanned one tile i % 17 in every block'
     upstream:
       repo: ORNL/HeCBench
       version: 23714d9980070bc5543e99c11fd93ee6f79c6947
-      path: 'upstream grid-size argument: 17816832 blocks; repeat 1 (one pass)'
+      path: 'block-scan-cuda, redefined: 24576 distinct tiles; repeat 1 (one pass)'
   params:
-    grid_size: 17816832
+    grid_size: 24576
     repeat: 1
   args:
-  - '17816832'
+  - '24576'
   - '1'
   runtime_config:
     gpus: 1
@@ -147,7 +156,9 @@ inputs:
 - id: probe-randsigned
   purpose: correctness-probe
   probe_basis: >-
-    upstream's tile h_in[i] = i % 17 is a fixed pattern of small non-negative values (prefix sums <= 8166), scanned by
+    [2026-11-29: the task was redefined -- every input now has distinct signed tiles from a splitmix64 stream, so the
+    weaknesses below (one i % 17 tile in every block) no longer apply to the performance inputs; the probe keeps a
+    per-version seed at the default size, and its reference must be re-made. Earlier basis:] upstream's tile h_in[i] = i % 17 is a fixed pattern of small non-negative values (prefix sums <= 8166), scanned by
     all 18 variants and by every one of the grid_size blocks: a scan that never reads d_in (the closed form of the
     pattern), the 1025 frozen output values written as constants, a scan in f32 (exact to 2^24) or in 16-bit integers
     (exact to 32767), and one scan copied into all 18 outputs reproduce every output of the performance inputs byte
@@ -165,18 +176,16 @@ inputs:
   source:
     kind: derived
     derivation: >-
-      the default run line (2227104 blocks, 100 timed launches) with set-up data only (`--probe`, cuda/main.cu
-      InitializeProbe): each variant's tile is filled from a splitmix64 stream (seed 0x5EED5CA9 xor algorithm << 32
-      xor threads) with values uniform in [-2^21, 2^21) instead of i % 17, and the host reference prefix sums are
-      computed from it as in upstream's Initialize; the 18 kernels, the launches and the capture are unchanged.
-      Upstream has no other tile, hence a project choice
+      the default input (8192 tiles, repeat 1) with a per-version seed for the tile values (`--probe`, cuda/main.cu
+      Initialize: seed 0x5EED5CA9 xor algorithm << 32 xor threads instead of the performance inputs' 0x5CA75EED;
+      values uniform in [-2^21, 2^21)); the kernels, the launches and the capture are those of every input
   params:
-    grid_size: 2227104
-    repeat: 100
-    probe_data: per-variant tiles, values uniform in [-2^21, 2^21) (splitmix64)
+    grid_size: 8192
+    repeat: 1
+    probe_data: per-version seed, values uniform in [-2^21, 2^21) (splitmix64)
   args:
-  - '2227104'
-  - '100'
+  - '8192'
+  - '1'
   - --probe
   runtime_config:
     gpus: 1

@@ -29,9 +29,9 @@ binary_search	default@bs3	{BUILD}/level1/binary_search/binary_search_bs3_cuda	83
 binary_search	default@bs4	{BUILD}/level1/binary_search/binary_search_bs4_cuda	8388608 100	{BUILD}/level1/binary_search	600	direct	-
 bitonic_sort	default	{BUILD}/level1/bitonic_sort/bitonic_sort_cuda	24 2	{BUILD}/level1/bitonic_sort	600	golden	PASS: golden check
 black_scholes	default	{BUILD}/level1/black_scholes/black_scholes_cuda	-x 1048576	{BUILD}/level1/black_scholes	600	golden	PASS: golden check
-block_scan	default@raking	{BUILD}/level1/block_scan/block_scan_raking_cuda	2227104 100	{BUILD}/level1/block_scan	600	direct	-
-block_scan	default@raking_memoize	{BUILD}/level1/block_scan/block_scan_raking_memoize_cuda	2227104 100	{BUILD}/level1/block_scan	600	direct	-
-block_scan	default@warp_scans	{BUILD}/level1/block_scan/block_scan_warp_scans_cuda	2227104 100	{BUILD}/level1/block_scan	600	direct	-
+block_scan	default@raking	{BUILD}/level1/block_scan/block_scan_raking_cuda	8192 1	{BUILD}/level1/block_scan	600	direct	-
+block_scan	default@raking_memoize	{BUILD}/level1/block_scan/block_scan_raking_memoize_cuda	8192 1	{BUILD}/level1/block_scan	600	direct	-
+block_scan	default@warp_scans	{BUILD}/level1/block_scan/block_scan_warp_scans_cuda	8192 1	{BUILD}/level1/block_scan	600	direct	-
 burgers_equation	default	{BUILD}/level1/burgers_equation/burgers_equation_cuda	2526 2494 100	{BUILD}/level1/burgers_equation	600	golden	PASS: golden check
 burrows_wheeler_transform	default	{BUILD}/level1/burrows_wheeler_transform/burrows_wheeler_transform_cuda	8388608	{BUILD}/level1/burrows_wheeler_transform	600	golden	PASS: golden check
 cg	default	{BUILD}/level1/cg/cg_cuda	-	{BUILD}/level1/cg	1200	direct	Verification    =               SUCCESSFUL

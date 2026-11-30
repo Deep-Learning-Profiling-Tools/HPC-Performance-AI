@@ -160,7 +160,7 @@ of tools/golden/hpcperf_golden.h returns 0 when it is set), which is off by defa
 | bilateral_filter | HeCBench | Performs edge-preserving image smoothing. | working | untested | 251 | 251 | Working |
 | binary_search | HeCBench | Searches sorted arrays in parallel. | working | untested | 328 | 328 | Working |
 | bitonic_sort | HeCBench | Sorts values using a bitonic sorting network. | working | untested | 152 | 152 | Working |
-| block_scan | HeCBench | Computes block-level parallel prefix sums. | working | untested | 326 | 326 | Working |
+| block_scan | HeCBench | Computes the block-level exclusive prefix sum of each of grid_size 1024-int tiles, one thread block per tile (task redefined 2026-11-29; upstream's blocks all scanned one tile). | working | untested | 326 | 326 | Working |
 | burgers_equation | HeCBench | Advances a finite-difference Burgers equation solver. | working | untested | 311 | 311 | Working |
 | burrows_wheeler_transform | HeCBench | Applies the Burrows-Wheeler data transformation. | working | untested | 177 | 177 | Working |
 | channel_shuffle | HeCBench | Rearranges channels in tensor data. | working | untested | 325 | 325 | Working |
