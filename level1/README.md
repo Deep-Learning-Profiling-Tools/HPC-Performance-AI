@@ -171,7 +171,7 @@ of tools/golden/hpcperf_golden.h returns 0 when it is set), which is off by defa
 | del_dot_vec_2d | RAJAPerf | Computes a 2D divergence-like mesh operator. | working | untested | 405 | 405 | Working |
 | energy | RAJAPerf | Updates energy quantities in a hydrodynamics kernel. | working | untested | 500 | 500 | Working |
 | fdtd_2d | RAJAPerf | Advances 2D electromagnetic fields using FDTD. | working | untested | 310 | 310 | Working |
-| floyd_warshall | RAJAPerf | Applies one Floyd-Warshall relaxation per launch, pout = min(pin[i][j], pin[i][k] + pin[k][j]); pin is never updated, so the result is the last launch's (k = N-1), not all-pairs shortest paths (as upstream). | working | untested | 238 | 238 | Working |
+| floyd_warshall | RAJAPerf | All-pairs shortest paths by Floyd-Warshall on non-negative weights, one launch per step k, each reading the previous step's matrix (task redefined 2026-11-29; upstream relaxed the same pin N times, so only the last launch counted). | working | untested | 238 | 238 | Working |
 | jacobi_2d | RAJAPerf | Performs iterative 2D Jacobi relaxation. | working | untested | 255 | 255 | Working |
 | ltimes | RAJAPerf | Performs a transport tensor contraction. | working | untested | 265 | 265 | Working |
 | mat_mat_shared | RAJAPerf | Performs tiled matrix multiplication using shared memory. | working | untested | 332 | 332 | Working |

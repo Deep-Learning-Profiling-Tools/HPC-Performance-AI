@@ -124,9 +124,9 @@ fdtd_2d	size2896	size2896	1	{REPO}/build/fdtd_2d/cuda/fdtd_2d_cuda	2896 320	{REP
 fir	y128-x4096	y128-x4096	1	{REPO}/build/fir/cuda/fir_cuda	-y 128 -x 4096	{REPO}/build/fir/cuda	-	1800	-
 fir	y1024-x4096	y1024-x4096	1	{REPO}/build/fir/cuda/fir_cuda	-y 1024 -x 4096	{REPO}/build/fir/cuda	-	1800	-
 fir	y8192-x4096	y8192-x4096	1	{REPO}/build/fir/cuda/fir_cuda	-y 8192 -x 4096	{REPO}/build/fir/cuda	-	1800	-
-floyd_warshall	size1000-r1	size1000-r1	1	{REPO}/build/floyd_warshall/cuda/floyd_warshall_cuda	1000 1	{REPO}/build/floyd_warshall/cuda	-	1800	-
-floyd_warshall	size2048-r1	size2048-r1	1	{REPO}/build/floyd_warshall/cuda/floyd_warshall_cuda	2048 1	{REPO}/build/floyd_warshall/cuda	-	1800	-
-floyd_warshall	size3544-r1	size3544-r1	1	{REPO}/build/floyd_warshall/cuda/floyd_warshall_cuda	3544 1	{REPO}/build/floyd_warshall/cuda	-	1800	-
+floyd_warshall	n1000-r1	n1000-r1	1	{REPO}/build/floyd_warshall/cuda/floyd_warshall_cuda	1000 1	{REPO}/build/floyd_warshall/cuda	-	1800	-
+floyd_warshall	n2048-r1	n2048-r1	1	{REPO}/build/floyd_warshall/cuda/floyd_warshall_cuda	2048 1	{REPO}/build/floyd_warshall/cuda	-	1800	-
+floyd_warshall	n3544-r1	n3544-r1	1	{REPO}/build/floyd_warshall/cuda/floyd_warshall_cuda	3544 1	{REPO}/build/floyd_warshall/cuda	-	1800	-
 ft	class-s	class-s	1	{REPO}/build/ft/cuda-classS/ft_cuda	-	{REPO}/build/ft/cuda-classS	-	1800	-
 ft	class-w	class-w	1	{REPO}/build/ft/cuda-classW/ft_cuda	-	{REPO}/build/ft/cuda-classW	-	1800	-
 ft	class-a	class-a	1	{REPO}/build/ft/cuda-classA/ft_cuda	-	{REPO}/build/ft/cuda-classA	-	1800	-

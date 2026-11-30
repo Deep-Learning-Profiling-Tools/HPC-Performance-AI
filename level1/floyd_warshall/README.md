@@ -1,6 +1,6 @@
 # POLYBENCH_FLOYD_WARSHALL
 
-The Floyd-Warshall relaxation step of upstream RAJAPerf POLYBENCH_FLOYD_WARSHALL (upstream body and Base_CUDA kernel): each launch computes `pout[i][j] = min(pin[i][j], pin[i][k] + pin[k][j])` for one `k` over the whole N x N matrix. The kernel reads only `pin` (upstream's `initDataRandSign` values, about half negative) and overwrites `pout`, so the checked `pout` is the last launch's single relaxation (k = N-1) of `pin` -- it does not depend on `reps` or on the earlier launches, and it is not an all-pairs shortest-path result.
+All-pairs shortest paths by Floyd-Warshall on an N x N matrix of non-negative edge weights, with the kernel of upstream RAJAPerf POLYBENCH_FLOYD_WARSHALL (upstream body and Base_CUDA kernel): launch k computes `D_k[i][j] = min(D_{k-1}[i][j], D_{k-1}[i][k] + D_{k-1}[k][j])` over the whole matrix, k = 0 .. N-1, each launch reading the previous launch's matrix (`D_{-1}` = the input `pin`). **Task redefinition (2026-11-29, the user's decision, class E).** Upstream's launches all read the same `pin` and overwrote `pout`, so its result was the single relaxation of step N-1 and the first N-1 launches were dead work (85 % of the l-tier ROI in the 2026-11-24 tier campaign); now the steps are chained through two device matrices used in turn, the result is the shortest-path matrix, and the weights are RAJAPerf's `initDataRandValue` (uniform in [0, 1]) because `initDataRandSign`'s negative values form negative cycles, on which the recurrence diverges towards -inf. The kernel's code and launch configuration are unchanged; the work per launch and the number of launches are those of upstream. Earlier description, for the record: the Floyd-Warshall relaxation step of upstream RAJAPerf POLYBENCH_FLOYD_WARSHALL (upstream body and Base_CUDA kernel): each launch computes `pout[i][j] = min(pin[i][j], pin[i][k] + pin[k][j])` for one `k` over the whole N x N matrix. The kernel reads only `pin` (upstream's `initDataRandSign` values, about half negative) and overwrites `pout`, so the checked `pout` is the last launch's single relaxation (k = N-1) of `pin` -- it does not depend on `reps` or on the earlier launches, and it is not an all-pairs shortest-path result.
 
 ## Source
 
@@ -26,12 +26,12 @@ HIP: extracted, untested (no AMD GPU / ROCm on the development machine)
 
 | file | role |
 |---|---|
-| `cuda/main.cu` | the **driver** (frozen): the optional arguments, RAJAPerf's input (`pin` from `common/rp_common.hpp`'s ported initDataRandSign, `pout` = 0) in host memory, the poisoned result buffer, `cudaFree(0)`, the ROI around one `impl_run(in, out)`, the device-error check, `impl_release()`, the golden capture of `pout`, the CPU reference (upstream Base_Seq, `HPCPERF_CPU_REFERENCE=1` only) and the prints |
-| `cuda/impl/impl.h` | the **interface**: `Input {pin, pout, N, reps}`, `Output {pout}`, `impl_run`, `impl_release` |
-| `cuda/impl/default.cu` | the **implementation** (the only one; executable `floyd_warshall_cuda`): the upstream Base_CUDA kernel, device allocation, the uploads of `pin` and `pout`, the `reps` x N launches (32 x 8 thread blocks, upstream's configuration), the copy-back of `pout` |
+| `cuda/main.cu` | the **driver** (frozen): the optional arguments, the edge weights (`pin` from `common/rp_common.hpp`'s ported initDataRandValue, non-negative) in host memory, the poisoned result buffer, `cudaFree(0)`, the ROI around one `impl_run(in, out)`, the device-error check, `impl_release()`, the golden capture of `pout`, the CPU reference (upstream Base_Seq, `HPCPERF_CPU_REFERENCE=1` only) and the prints |
+| `cuda/impl/impl.h` | the **interface**: `Input {pin, N, reps}`, `Output {pout}` (the shortest-path matrix), `impl_run`, `impl_release` |
+| `cuda/impl/default.cu` | the **implementation** (the only one; executable `floyd_warshall_cuda`): the upstream Base_CUDA kernel, device allocation of two matrices, the upload of `pin`, the N chained launches per repetition (32 x 8 thread blocks, upstream's configuration), the copy-back of `pout` |
 | `hip/main.cpp`, `hip/impl/` | byte-identical copies built as HIP (`common/rp_common.hpp` maps the CUDA runtime calls), comments aside (untested: no ROCm) |
 
-The driver now keeps the input `pout` and the result in separate host buffers (upstream updated `pout` in place); the result buffer is poisoned (all-ones bytes, NaN) before the ROI, so an implementation that writes nothing fails the comparison. The port had no timer, so nothing timing-related was removed. Kernel code, launch configuration and the order of the device calls are upstream's; the kernel's SASS is identical to the pre-split build's (cuobjdump of both sm_100 builds, 2026-11-24), so the outputs are bit-identical by construction (not re-run: no GPU was used for the split).
+The driver keeps the result in its own host buffer (upstream updated `pout` in place; since 2026-11-29 there is no input `pout`); the result buffer is poisoned (all-ones bytes, NaN) before the ROI, so an implementation that writes nothing fails the comparison. The port had no timer, so nothing timing-related was removed. Kernel code, launch configuration and the order of the device calls are upstream's; the kernel's SASS was identical to the pre-split build's (cuobjdump of both sm_100 builds, 2026-11-24); the 2026-11-29 task redefinition changed the input data and the chaining of the launches, not the kernel.
 
 ## Build
 
@@ -54,7 +54,7 @@ cmake --build build/floyd_warshall/hip
 ./build/floyd_warshall/cuda/floyd_warshall_cuda   # optional: <N> <reps>
 ```
 
-Arguments (optional, positional): `N` = matrix edge (N x N `pin` and `pout`; default 1000), `reps` = repetitions (default 8); each repetition launches the kernel N times, k = 0 .. N-1.
+Arguments (optional, positional): `N` = matrix edge (N x N weights; default 1000), `reps` = repetitions (default 8; every registered input uses 1); each repetition uploads `pin` and launches the kernel N times, k = 0 .. N-1, each launch reading the previous one's matrix.
 
 ## Validation
 
@@ -68,7 +68,7 @@ ctest --test-dir build/floyd_warshall/cuda --output-on-failure
 
 **Correctness switch.** By default the CPU reference is skipped: the benchmark prints `SKIP_VERIFY` (never PASS) and exits 0, so ctest, `tools/inputs` and `tools/timing` never run it and nothing falls back to it. `HPCPERF_CPU_REFERENCE=1` runs it (offline only; `HPCPERF_SKIP_VERIFY=1` still forces the skip); `HPCPERF_GOLDEN_DUMP=<dir>` captures the outputs ([tools/golden/hpcperf_golden.h](../../tools/golden/hpcperf_golden.h)).
 
-**Measurement markers.** One ROI entry (Level 1 rule), in `cuda/main.cu` (`hip/main.cpp` the same): before `HPCPERF_ROI_BEGIN_SYNC` only `pin` and `pout` (zeros), generated in host memory, the poisoned result buffer and `cudaFree(0)` (device context); inside exactly `impl_run(in, out)` -- the device allocation and upload of both, the `reps` x N launches, `cudaGetLastError` and `cudaDeviceSynchronize`, and the copy-back of `pout`; nothing is excluded. After `HPCPERF_ROI_END_SYNC`: a device-error check, `impl_release()` (device frees), the golden capture of `pout`, then `SKIP_VERIFY` -- or, only with `HPCPERF_CPU_REFERENCE=1`, the CPU reference and PASS/FAIL. Every runtime call of `impl_run` is wrapped in `GPU_CHECK` (prints `GPU error ...` and exits 1) and the driver checks `cudaDeviceSynchronize` / `cudaGetLastError` after the ROI, so a failed allocation, copy or launch exits 1. A no-op unless measuring, so ctest is unaffected. Placement rule: [tools/timing/roi/README.md](../../tools/timing/roi/README.md).
+**Measurement markers.** One ROI entry (Level 1 rule), in `cuda/main.cu` (`hip/main.cpp` the same): before `HPCPERF_ROI_BEGIN_SYNC` only `pin` (non-negative weights), generated in host memory, the poisoned result buffer and `cudaFree(0)` (device context); inside exactly `impl_run(in, out)` -- the device allocation of two matrices, the upload of `pin`, the N chained launches per repetition, `cudaGetLastError` and `cudaDeviceSynchronize`, and the copy-back of the result; nothing is excluded. After `HPCPERF_ROI_END_SYNC`: a device-error check, `impl_release()` (device frees), the golden capture of `pout`, then `SKIP_VERIFY` -- or, only with `HPCPERF_CPU_REFERENCE=1`, the CPU reference and PASS/FAIL. Every runtime call of `impl_run` is wrapped in `GPU_CHECK` (prints `GPU error ...` and exits 1) and the driver checks `cudaDeviceSynchronize` / `cudaGetLastError` after the ROI, so a failed allocation, copy or launch exits 1. A no-op unless measuring, so ctest is unaffected. Placement rule: [tools/timing/roi/README.md](../../tools/timing/roi/README.md).
 
 ## LOC
 
@@ -79,13 +79,15 @@ HIP: 238 (4 source files, hip/ + common/; same split)
 
 The registered performance inputs are three size tiers s / m / l of the task (device footprint targets 8 / 64 / 192 MiB; rule and schema: [tools/inputs/README.md](../../tools/inputs/README.md) "Size tiers"). They replaced the earlier performance inputs on 2026-11-24.
 
-- basis: footprint; scaled: size
-- fixed: reps 1 (pure repetition: every repetition runs the size launches from the same pin into pout -- cuda/impl/default.cu:50-51)
-- footprint: footprint = 2 x 8 B x size^2 (pin, pout)
-- default input: `size1000-r1`
+- basis: footprint; scaled: size (task redefined 2026-11-29: chained Floyd-Warshall steps, non-negative weights; the inputs were renamed with it)
+- fixed: reps 1 (pure repetition: every repetition runs the whole Floyd-Warshall from the uploaded weights)
+- footprint: 2 x 8 B x size^2 (the two matrices the steps use in turn)
+- default input: `n1000-r1`
 
 | id | tier | params | footprint (MiB) |
 |---|---|---|--:|
-| `size1000-r1` | s | size 1000, reps 1 | 15.3 |
-| `size2048-r1` | m | size 2048, reps 1 | 64.0 |
-| `size3544-r1` | l | size 3544, reps 1 | 191.6 |
+| `n1000-r1` | s | size 1000, reps 1 | 15.3 |
+| `n2048-r1` | m | size 2048, reps 1 | 64.0 |
+| `n3544-r1` | l | size 3544, reps 1 | 191.6 |
+
+The tiers of 2026-11-24 (`size1000-r1`, `size2048-r1`, `size3544-r1`: the same sizes of the single-relaxation task on `initDataRandSign` data) were replaced with the task on 2026-11-29.
