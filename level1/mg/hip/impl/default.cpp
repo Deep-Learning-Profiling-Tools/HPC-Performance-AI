@@ -61,7 +61,7 @@
 
 /*
  * mg, the implementation: the whole task between the driver's ROI markers (hip/main.cpp) -- the GPU set-up
- * (setup_gpu: launch configuration, allocation, the uploads of a, c, u, v and r), the residual r = v - A u on the
+ * (setup_gpu: launch configuration, allocation, the uploads of a, c, u and v), the residual r = v - A u on the
  * finest level and its norm, the nit V-cycles (mg3P_gpu: restriction down to the coarsest level, smoothing, then
  * prolongation, residual and smoothing up to the finest; then the residual of the finest level) and the L2 norm of
  * the final residual (norm2u3_gpu: per-block partial sums and maxima copied to and reduced on the host) into the
@@ -88,13 +88,10 @@ static int lt, lb;
 /* the initial approximation u and the right-hand side v from the driver (Input), uploaded by setup_gpu */
 static const double *u;
 static const double *v;
-/* the host residual array that setup_gpu uploads as upstream does: nothing writes it on the host (the device r is
- * written by resid_gpu and rprj3_gpu before it is read) */
-#if defined(DO_NOT_ALLOCATE_ARRAYS_WITH_DYNAMIC_MEMORY_AND_AS_SINGLE_DIMENSION)
-static double r[NR];
-#else
-static double (*r)=(double*)malloc(sizeof(double)*(NR));
-#endif
+/* Dead work removed (2026-11-29, user decision): upstream's setup_gpu also uploaded a host residual array r (NR
+ * doubles, 157.6 MB at class B) that nothing writes on the host; the device r is written by resid_gpu + comm3
+ * (finest level) and rprj3_gpu + comm3 (coarser levels) before any read, so the upload and the host array are gone
+ * and r_device is only allocated. */
 /* the two device limits upstream's setup_gpu reads from hipDeviceProp_t, filled from the Input (the driver queried
  * them before the ROI) */
 static struct { int maxThreadsPerBlock; int warpSize; } gpu_device_properties;
@@ -1041,7 +1038,6 @@ static void setup_gpu(double* a,
 	hipMemcpy(c_device, c, size_c_device, hipMemcpyHostToDevice);
 	hipMemcpy(u_device, u, size_u_device, hipMemcpyHostToDevice);
 	hipMemcpy(v_device, v, size_v_device, hipMemcpyHostToDevice);
-	hipMemcpy(r_device, r, size_r_device, hipMemcpyHostToDevice);		
 }
 
 static void zero3_gpu(double* z_device, 
