@@ -327,6 +327,17 @@ static inline void hpcperf_roi_exclude_end(void) {
     if (s->enabled) { s->xsum += hpcperf_roi__ns(CLOCK_MONOTONIC) - s->xstart; s->xcount++; }
 }
 
+/* Bulk output after the ROI (2026-11-24). A measurement (tools/timing's engine for Level 1, `hpcperf_inputs.py measure`)
+ * sets HPCPERF_SKIP_OUTPUT=1, and a benchmark then skips the files it writes after its ROI only as a record of the
+ * result (Level 1: bfs and needleman_wunsch result.txt, hotspot / hotspot_3d output.out, srad_v1 image_out.pgm,
+ * ao_bench ao.ppm). They lie outside the ROI, so the measured time is unchanged; they only lengthened the run (a text
+ * dump of a large size tier took longer than its ROI). Off unless set to a value not starting with '0'; ctest, the golden
+ * check and `hpcperf_inputs.py check` never set it, so every check that reads such a file still finds it. */
+static inline int hpcperf_skip_output(void) {
+    const char* v = getenv("HPCPERF_SKIP_OUTPUT");
+    return v != NULL && v[0] != '\0' && v[0] != '0';
+}
+
 #ifdef __cplusplus
 }
 #endif

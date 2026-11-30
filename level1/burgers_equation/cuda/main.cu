@@ -1,12 +1,19 @@
+// burgers_equation: the frozen DRIVER (HeCBench burger-cuda). It sets up upstream's grid and initial condition in host
+// memory, creates the device context and times one call of the implementation (cuda/impl/default.cu, interface
+// cuda/impl/impl.h) as the region of interest; then the device-error check, the golden capture, the optional CPU
+// reference check (upstream's serial solver) and the prints.
 #include "hpcperf_roi.h"
 #include "hpcperf_golden.h"
 #include <stdio.h>
 #include <stdlib.h>
+#include <limits.h>
 #include <string.h>
 #include <math.h>
-#include <chrono>
-#include <cuda.h>
-#include "kernels.h"
+#include <cuda_runtime.h>
+#include "impl/impl.h"
+
+// upstream's index of point (i, j) in a field (formerly common/kernels.h; the kernels are in impl/default.cu)
+#define idx(i,j)   (i)*x_points+(j)
 
 // HPC-Performance-AI correctness switch. The host-side CPU reference below runs ONLY on an
 // explicit offline request (HPCPERF_CPU_REFERENCE=1; tools/golden/hpcperf_golden.py make uses it
@@ -61,8 +68,18 @@ int main(int argc, char* argv[])
   const double del_x = x_len/(x_points-1);
   const double del_y = y_len/(y_points-1);
 
-  const int grid_elems = x_points * y_points;
-  const int grid_size = sizeof(double) * grid_elems;
+  // [HPC-Performance-AI fix] the element count and the byte size were int products (16400 x 16200 already needs
+  // 2125440000 bytes, 99% of INT_MAX): compute them in 64 bits and refuse grids the int kernels cannot index
+  // (idx(i,j), the update kernel's (grid_elems+255)/256 blocks) or whose launch grids would be empty (dim < 3) or
+  // taller than 65535 blocks; every registered input passes unchanged
+  const long long hpcperf_elems = (long long)x_points * (long long)y_points;
+  if (x_points < 3 || y_points < 3 || hpcperf_elems > (long long)INT_MAX - 255 || (y_points - 2 + 15) / 16 > 65535) {
+    fprintf(stderr, "error: grid %d x %d refused: need dim_x >= 3, 3 <= dim_y <= 1048562 and dim_x * dim_y <= %d\n",
+            x_points, y_points, INT_MAX - 255);
+    exit(2);
+  }
+  const int grid_elems = (int)hpcperf_elems;
+  const size_t grid_size = sizeof(double) * (size_t)grid_elems;
 
   double *x = (double*) malloc (sizeof(double) * x_points);
   double *y = (double*) malloc (sizeof(double) * y_points);
@@ -105,58 +122,23 @@ int main(int argc, char* argv[])
 
   if (probe) probe_initial_v(v, v_new, x, y, x_points, y_points);
 
-  double *d_u_new;
-  cudaMalloc((void**)&d_u_new, grid_size);
+  // the result buffers are poisoned (all-ones bytes, NaN) before the ROI (tools/golden), so an implementation that
+  // does not write them fails the check instead of passing
+  memset(du, 0xFF, grid_size);
+  memset(dv, 0xFF, grid_size);
+  Input in = {u, v, u_new, v_new, x_points, y_points, num_itrs, nu, del_t, del_x, del_y};
+  Output out = {du, dv};
 
-  double *d_v_new;
-  cudaMalloc((void**)&d_v_new, grid_size);
-
-  double *d_u;
-  cudaMalloc((void**)&d_u, grid_size);
-
-  double *d_v;
-  cudaMalloc((void**)&d_v, grid_size);
-
-  cudaMemcpy(d_u_new, u_new, grid_size, cudaMemcpyHostToDevice);
-  cudaMemcpy(d_v_new, v_new, grid_size, cudaMemcpyHostToDevice);
-  cudaMemcpy(d_u, u, grid_size, cudaMemcpyHostToDevice);
-  cudaMemcpy(d_v, v, grid_size, cudaMemcpyHostToDevice);
-
-  // ranges of the four kernels
-  dim3 grid ((x_points-2+15)/16, (y_points-2+15)/16);
-  dim3 block (16, 16);
-  dim3 grid2 ((x_points+255)/256);
-  dim3 block2 (256);
-  dim3 grid3 ((y_points+255)/256);
-  dim3 block3 (256);
-  dim3 grid4 ((grid_elems+255)/256);
-  dim3 block4 (256);
-
-  cudaDeviceSynchronize();
-  auto start = std::chrono::steady_clock::now();
-  HPCPERF_ROI_BEGIN_SYNC();  // tools/timing ROI: this timed GPU region
-
-  for(int itr = 0; itr < num_itrs; itr++){
-
-    core<<<grid, block>>>(d_u_new, d_v_new, d_u, d_v, x_points, y_points, nu, del_t, del_x, del_y);
-
-    // Boundary conditions
-    bound_h<<<grid2, block2>>>(d_u_new, d_v_new, x_points, y_points);
-
-    bound_v<<<grid3, block3>>>(d_u_new, d_v_new, x_points, y_points);
-
-    // Updating older values to newer ones
-    update<<<grid4, block4>>>(d_u, d_v, d_u_new, d_v_new, grid_elems);
-  }
-
-  cudaDeviceSynchronize();
-  HPCPERF_ROI_END_SYNC();
-  auto end = std::chrono::steady_clock::now();
-  auto time = std::chrono::duration_cast<std::chrono::nanoseconds>(end - start).count();
-  printf("Total kernel execution time %f (s)\n", time * 1e-9f);
-
-  cudaMemcpy(du, d_u, grid_size, cudaMemcpyDeviceToHost);
-  cudaMemcpy(dv, d_v, grid_size, cudaMemcpyDeviceToHost);
+  cudaFree(0);  // tools/timing: CUDA context (+ EAGER module load) before the ROI, input-independent
+  HPCPERF_ROI_BEGIN_SYNC();  // tools/timing ROI (Level 1 rule): one entry, the whole task of the implementation
+  impl_run(in, out);
+  HPCPERF_ROI_END_SYNC();  // tools/timing ROI: the checked result (u, v) is in host memory
+  // [HPC-Performance-AI fix] a failed run must not exit 0: the device calls of the implementation need not be checked
+  // (upstream's are not), so an allocation, launch or copy error may still be pending here
+  { cudaError_t hpcperf_err = cudaDeviceSynchronize();
+    if (hpcperf_err == cudaSuccess) hpcperf_err = cudaGetLastError();
+    if (hpcperf_err != cudaSuccess) { fprintf(stderr, "CUDA error: %s\n", cudaGetErrorString(hpcperf_err)); exit(1); } }
+  impl_release();
   hpcperf_golden_output("du", du, (size_t)grid_elems, "f64");   // tools/golden: the checked outputs
   hpcperf_golden_output("dv", dv, (size_t)grid_elems, "f64");
 
@@ -247,10 +229,6 @@ int main(int argc, char* argv[])
   free(dv);
   free(u_new);
   free(v_new);
-  cudaFree(d_u);
-  cudaFree(d_v);
-  cudaFree(d_u_new);
-  cudaFree(d_v_new);
 
   return 0;
 }

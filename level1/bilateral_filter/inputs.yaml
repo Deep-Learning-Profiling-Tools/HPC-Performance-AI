@@ -4,14 +4,18 @@ schema: hpcperf-inputs-1
 benchmark: bilateral_filter
 level: 1
 selector: null
-default_input: w2960-h1440
+default_input: r3-w4144-h2016-rep1
 entry:
   kind: binary
   path: build/bilateral_filter/cuda/bilateral_filter_cuda
 timing:
-  kind: none
-  status: NEEDS_TIMING_SUPPORT
-  reason: three per-radius timers (3x3, 6x6, 9x9) are printed; no total
+  kind: roi
+  scope: 'the ROI log (tools/timing/roi): the one entry cuda/main.cu opens around the impl_run calls of the selected
+    radii (sixth argument <radius>: that one, as every tier; without it 3, 6, 9; cuda/impl/default.cu), from the
+    generated image in host memory to the filtered images in host memory -- device allocation, the upload, the
+    `repeat` launches of each radius, the copy-backs (Level 1 rule)'
+  reason: 'upstream''s per-radius chrono timers (''Average kernel execution time (3x3|6x6|9x9)'', no total) were removed
+    when the program was split into a frozen driver and an implementation (2026-11-24); the measured time is the ROI'
 baseline:
   method: 'the filtered images of the 3x3, 6x6 and 9x9 filters against the frozen B200 golden reference (`check:` /
     `golden:` below); the upstream CPU reference (common/reference.h, |r - g| <= 1e-3 per pixel) runs only once,
@@ -57,54 +61,152 @@ check:
   covers: all
 coverage:
   status: MULTI_INPUT
-  reason: upstream run line plus a 4x image
+  reason: 'three size tiers s / m / l (Level 1, 2026-11-24)'
+tiers:
+  basis: footprint
+  scaled: [width, height]
+  fixed: 'repeat 1 (pure repetition: each of the `repeat` launches, cuda/impl/default.cu:92-94, recomputes d_dst from
+    the unchanged d_src -- the kernel reads only `in` and writes out[id] = res / normalization, default.cu:27,68;
+    upstream 1000, Makefile run line); intensity 0.5 and spatial 0.5 (upstream run line; cuda/main.cu:61,64)'
+  groups: [r3, r6, r9]
+  note: 'tier_group = the filter radius 3, 6 or 9 (driver sixth argument, 2026-11-24; without it the three radii run in
+    one process, as upstream). footprint = 2 x width x height x 4 B (d_dst, d_src: cuda/impl/default.cu:78-79), the
+    same for every radius. Upstream''s 37:18 aspect (2960x1440): width 37 k x height 18 k, k a multiple of 8 nearest
+    the tier target (s is half of upstream per axis); upstream''s 2960x1440 (32.5 MiB) lies in no tier''s range;
+    default_input = r3 m, the r3 tier closest to it by ratio (x1.96; s is x4.0)'
 inputs:
-- id: w2960-h1440
-  case: bilateral-filter
-  variant: default
-  source:
-    kind: upstream-parameterized
-    upstream:
-      repo: ORNL/HeCBench
-      version: 23714d9980070bc5543e99c11fd93ee6f79c6947
-      path: 'src/bilateral-cuda Makefile run: ./main 2960 1440 0.5 0.5 1000 (= ctest)'
-  params:
-    width: 2960
-    height: 1440
-    intensity: 0.5
-    spatial: 0.5
-    repeat: 1000
-  args:
-  - '2960'
-  - '1440'
-  - '0.5'
-  - '0.5'
-  - '1000'
-  runtime_config:
-    gpus: 1
-  build_config: null
-  backends_validated:
-  - cuda
-- id: w5920-h2880
+- id: r3-w1480-h720-rep1
   case: bilateral-filter
   variant: size
+  tier: s
+  tier_group: r3
+  footprint_bytes: 8524800
   source:
     kind: derived
-    derivation: image 2x in each direction (positional width/height)
-  params:
-    width: 5920
-    height: 2880
-    intensity: 0.5
-    spatial: 0.5
-    repeat: 1000
-  args:
-  - '5920'
-  - '2880'
-  - '0.5'
-  - '0.5'
-  - '1000'
-  runtime_config:
-    gpus: 1
+    derivation: 'Level 1 size tier s of radius 3 (device footprint ~8 MiB): a 1480x720 image (upstream''s 37:18 aspect of 2960x1440) through upstream''s positional width / height; radius 3 only (driver sixth argument); repeat 1 (pure repetition); intensity / spatial 0.5 (upstream run line)'
+    upstream: {repo: ORNL/HeCBench, version: 23714d9980070bc5543e99c11fd93ee6f79c6947, path: 'src/bilateral-cuda Makefile run: ./main 2960 1440 0.5 0.5 1000 (all three radii)'}
+  params: {radius: 3, width: 1480, height: 720, intensity: 0.5, spatial: 0.5, repeat: 1}
+  args: ['1480', '720', '0.5', '0.5', '1', '3']
+  runtime_config: {gpus: 1}
   build_config: null
-  backends_validated:
-  - cuda
+  backends_validated: []
+- id: r3-w4144-h2016-rep1
+  case: bilateral-filter
+  variant: size
+  tier: m
+  tier_group: r3
+  footprint_bytes: 66834432
+  source:
+    kind: derived
+    derivation: 'Level 1 size tier m of radius 3 (device footprint ~64 MiB): a 4144x2016 image (upstream''s 37:18 aspect of 2960x1440) through upstream''s positional width / height; radius 3 only (driver sixth argument); repeat 1 (pure repetition); intensity / spatial 0.5 (upstream run line)'
+    upstream: {repo: ORNL/HeCBench, version: 23714d9980070bc5543e99c11fd93ee6f79c6947, path: 'src/bilateral-cuda Makefile run: ./main 2960 1440 0.5 0.5 1000 (all three radii)'}
+  params: {radius: 3, width: 4144, height: 2016, intensity: 0.5, spatial: 0.5, repeat: 1}
+  args: ['4144', '2016', '0.5', '0.5', '1', '3']
+  runtime_config: {gpus: 1}
+  build_config: null
+  backends_validated: []
+- id: r3-w7104-h3456-rep1
+  case: bilateral-filter
+  variant: size
+  tier: l
+  tier_group: r3
+  footprint_bytes: 196411392
+  source:
+    kind: derived
+    derivation: 'Level 1 size tier l of radius 3 (device footprint ~192 MiB): a 7104x3456 image (upstream''s 37:18 aspect of 2960x1440) through upstream''s positional width / height; radius 3 only (driver sixth argument); repeat 1 (pure repetition); intensity / spatial 0.5 (upstream run line)'
+    upstream: {repo: ORNL/HeCBench, version: 23714d9980070bc5543e99c11fd93ee6f79c6947, path: 'src/bilateral-cuda Makefile run: ./main 2960 1440 0.5 0.5 1000 (all three radii)'}
+  params: {radius: 3, width: 7104, height: 3456, intensity: 0.5, spatial: 0.5, repeat: 1}
+  args: ['7104', '3456', '0.5', '0.5', '1', '3']
+  runtime_config: {gpus: 1}
+  build_config: null
+  backends_validated: []
+- id: r6-w1480-h720-rep1
+  case: bilateral-filter
+  variant: size
+  tier: s
+  tier_group: r6
+  footprint_bytes: 8524800
+  source:
+    kind: derived
+    derivation: 'Level 1 size tier s of radius 6 (device footprint ~8 MiB): a 1480x720 image (upstream''s 37:18 aspect of 2960x1440) through upstream''s positional width / height; radius 6 only (driver sixth argument); repeat 1 (pure repetition); intensity / spatial 0.5 (upstream run line)'
+    upstream: {repo: ORNL/HeCBench, version: 23714d9980070bc5543e99c11fd93ee6f79c6947, path: 'src/bilateral-cuda Makefile run: ./main 2960 1440 0.5 0.5 1000 (all three radii)'}
+  params: {radius: 6, width: 1480, height: 720, intensity: 0.5, spatial: 0.5, repeat: 1}
+  args: ['1480', '720', '0.5', '0.5', '1', '6']
+  runtime_config: {gpus: 1}
+  build_config: null
+  backends_validated: []
+- id: r6-w4144-h2016-rep1
+  case: bilateral-filter
+  variant: size
+  tier: m
+  tier_group: r6
+  footprint_bytes: 66834432
+  source:
+    kind: derived
+    derivation: 'Level 1 size tier m of radius 6 (device footprint ~64 MiB): a 4144x2016 image (upstream''s 37:18 aspect of 2960x1440) through upstream''s positional width / height; radius 6 only (driver sixth argument); repeat 1 (pure repetition); intensity / spatial 0.5 (upstream run line)'
+    upstream: {repo: ORNL/HeCBench, version: 23714d9980070bc5543e99c11fd93ee6f79c6947, path: 'src/bilateral-cuda Makefile run: ./main 2960 1440 0.5 0.5 1000 (all three radii)'}
+  params: {radius: 6, width: 4144, height: 2016, intensity: 0.5, spatial: 0.5, repeat: 1}
+  args: ['4144', '2016', '0.5', '0.5', '1', '6']
+  runtime_config: {gpus: 1}
+  build_config: null
+  backends_validated: []
+- id: r6-w7104-h3456-rep1
+  case: bilateral-filter
+  variant: size
+  tier: l
+  tier_group: r6
+  footprint_bytes: 196411392
+  source:
+    kind: derived
+    derivation: 'Level 1 size tier l of radius 6 (device footprint ~192 MiB): a 7104x3456 image (upstream''s 37:18 aspect of 2960x1440) through upstream''s positional width / height; radius 6 only (driver sixth argument); repeat 1 (pure repetition); intensity / spatial 0.5 (upstream run line)'
+    upstream: {repo: ORNL/HeCBench, version: 23714d9980070bc5543e99c11fd93ee6f79c6947, path: 'src/bilateral-cuda Makefile run: ./main 2960 1440 0.5 0.5 1000 (all three radii)'}
+  params: {radius: 6, width: 7104, height: 3456, intensity: 0.5, spatial: 0.5, repeat: 1}
+  args: ['7104', '3456', '0.5', '0.5', '1', '6']
+  runtime_config: {gpus: 1}
+  build_config: null
+  backends_validated: []
+- id: r9-w1480-h720-rep1
+  case: bilateral-filter
+  variant: size
+  tier: s
+  tier_group: r9
+  footprint_bytes: 8524800
+  source:
+    kind: derived
+    derivation: 'Level 1 size tier s of radius 9 (device footprint ~8 MiB): a 1480x720 image (upstream''s 37:18 aspect of 2960x1440) through upstream''s positional width / height; radius 9 only (driver sixth argument); repeat 1 (pure repetition); intensity / spatial 0.5 (upstream run line)'
+    upstream: {repo: ORNL/HeCBench, version: 23714d9980070bc5543e99c11fd93ee6f79c6947, path: 'src/bilateral-cuda Makefile run: ./main 2960 1440 0.5 0.5 1000 (all three radii)'}
+  params: {radius: 9, width: 1480, height: 720, intensity: 0.5, spatial: 0.5, repeat: 1}
+  args: ['1480', '720', '0.5', '0.5', '1', '9']
+  runtime_config: {gpus: 1}
+  build_config: null
+  backends_validated: []
+- id: r9-w4144-h2016-rep1
+  case: bilateral-filter
+  variant: size
+  tier: m
+  tier_group: r9
+  footprint_bytes: 66834432
+  source:
+    kind: derived
+    derivation: 'Level 1 size tier m of radius 9 (device footprint ~64 MiB): a 4144x2016 image (upstream''s 37:18 aspect of 2960x1440) through upstream''s positional width / height; radius 9 only (driver sixth argument); repeat 1 (pure repetition); intensity / spatial 0.5 (upstream run line)'
+    upstream: {repo: ORNL/HeCBench, version: 23714d9980070bc5543e99c11fd93ee6f79c6947, path: 'src/bilateral-cuda Makefile run: ./main 2960 1440 0.5 0.5 1000 (all three radii)'}
+  params: {radius: 9, width: 4144, height: 2016, intensity: 0.5, spatial: 0.5, repeat: 1}
+  args: ['4144', '2016', '0.5', '0.5', '1', '9']
+  runtime_config: {gpus: 1}
+  build_config: null
+  backends_validated: []
+- id: r9-w7104-h3456-rep1
+  case: bilateral-filter
+  variant: size
+  tier: l
+  tier_group: r9
+  footprint_bytes: 196411392
+  source:
+    kind: derived
+    derivation: 'Level 1 size tier l of radius 9 (device footprint ~192 MiB): a 7104x3456 image (upstream''s 37:18 aspect of 2960x1440) through upstream''s positional width / height; radius 9 only (driver sixth argument); repeat 1 (pure repetition); intensity / spatial 0.5 (upstream run line)'
+    upstream: {repo: ORNL/HeCBench, version: 23714d9980070bc5543e99c11fd93ee6f79c6947, path: 'src/bilateral-cuda Makefile run: ./main 2960 1440 0.5 0.5 1000 (all three radii)'}
+  params: {radius: 9, width: 7104, height: 3456, intensity: 0.5, spatial: 0.5, repeat: 1}
+  args: ['7104', '3456', '0.5', '0.5', '1', '9']
+  runtime_config: {gpus: 1}
+  build_config: null
+  backends_validated: []

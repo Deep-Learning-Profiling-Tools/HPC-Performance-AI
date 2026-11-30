@@ -29,7 +29,10 @@ Two kinds of results are rendered, both from the same records:
   definition count; INVALIDATED records (the run got another workload) and SUPERSEDED records (an
   older definition of the input) are history; an adaptive extension (+2 clean runs) is pooled with
   its 3 runs into one 5-sample result only through an explicit measurement group (measurement_groups.json); "vs previous" is only computed
-  between measurements of the same workload under the same protocol (warm-up runs), binding policy and GPU. Scientific correctness and blocker notes come from
+  between measurements of the same workload under the same protocol (warm-up runs), binding policy, GPU, ROI rule and
+  build-flag file (records under another ROI rule or other build flags start a new chain). A Level 1 benchmark with versions
+  (several implementations of one task) has one row per input AND version, <input_id>@<version>: two versions are never
+  pooled, never one result and never each other's "previous". Scientific correctness and blocker notes come from
   annotations.json next to the records (evidence from outside the timing runs), never from a ROI run.
 * Case-table results (measure_level<N>.sh without --registry): the cases of tools/timing/cases/ against
   the platforms, the latest run of each (case, platform) -- the original view.
@@ -204,7 +207,9 @@ def compact(rec):
         "measurement": {"protocol": meas.get("protocol"), "collector": meas.get("collector"),
                         "skip_verify": meas.get("skip_verify"), "verify_vs_roi": meas.get("verify_vs_roi"),
                         "roi_excludes": meas.get("roi_excludes"), "backend": meas.get("backend"),
-                        "gpus": meas.get("gpus"), "nvtx_roi": meas.get("nvtx_roi")},
+                        "gpus": meas.get("gpus"), "nvtx_roi": meas.get("nvtx_roi"),
+                        "roi_rule": meas.get("roi_rule"),
+                        "foreign_process_check": (meas.get("isolation") or {}).get("foreign_process_check")},
         "inputs": {"declared_env": inp.get("declared_env"),
                    "argv": (procs[0].get("argv") if procs else None) or inp.get("declared_argv"),
                    "processes": len(procs)},
@@ -239,7 +244,9 @@ def build_data(recs):
                         continue
                     ok = [r for r in runs if r["status"] == "ok"]
                     shown = ok[-1] if ok else runs[-1]
-                    prev = ok[-2] if len(ok) > 1 else None
+                    # "previous" only under the same ROI rule and build flags (never across a rule change)
+                    same = [r for r in ok[:-1] if _rule_key(r) == _rule_key(shown)] if ok else []
+                    prev = same[-1] if same else None
                     cells[p["id"]] = {
                         "history": [{"run_id": r["run_id"], "utc": r.get("utc"), "status": r["status"],
                                      "roi_s": (r.get("roi") or {}).get("wall_s")} for r in runs],
@@ -256,16 +263,24 @@ def build_data(recs):
 
 # ----------------------------------------------------------------- registered inputs (registry_view)
 
+def _rule_key(r):
+    """The ROI rule and the build-flag file a record was measured under ("not recorded" before 2026-11-24): a
+    record under another rule or other build flags measured another region or another binary configuration."""
+    return ((r.get("measurement") or {}).get("roi_rule") or "not recorded",
+            ((r.get("provenance") or {}).get("build_flags_sha256") or "not recorded"))
+
+
 def _protocol_key(m):
     """What two measurements of one workload must share for a "vs previous" to mean anything: the warm-up
-    count of the protocol, the CPU-binding policy and the physical GPU(s) (from the newest record of the set).
-    A change of any of them (2026-09-30: the final Level 2 protocol on another physical GPU) starts a new
-    comparison chain instead of a percentage against an earlier, different setup."""
+    count of the protocol, the CPU-binding policy, the physical GPU(s), the ROI rule and the build-flag file
+    (from the newest record of the set). A change of any of them (2026-09-30: the final Level 2 protocol on
+    another physical GPU; 2026-11-09: the Level 1 ROI rule; 2026-11-24: the uniform Level 1 build flags)
+    starts a new comparison chain instead of a percentage against an earlier, different setup."""
     r = m["records"][-1]
     proto = (r.get("measurement") or {}).get("protocol") or {}
     plc = r.get("placement") or {}
     return (proto.get("warmup_runs"), (plc.get("policy") or {}).get("kind") or "not recorded",
-            tuple((plc.get("summary") or {}).get("gpus") or ()))
+            tuple((plc.get("summary") or {}).get("gpus") or ())) + _rule_key(r)
 
 
 def _set_summary(m, input_key):
@@ -273,7 +288,8 @@ def _set_summary(m, input_key):
     return {"run_ids": m["run_ids"], "verdict": m["verdict"], "n": len(m["samples"]), "median": m["median"],
             "spread": m["spread"], "stable": m["stable"], "git_commit": (m["git_commit"] or "")[:10],
             "utc_last": m["utc_last"], "platform": m["platform"], "current_definition": m["workload_key"] == input_key,
-            "protocol_key": f"warm-up {pk[0]}, binding {pk[1]}, GPU {','.join(pk[2]) or '?'}"}
+            "protocol_key": f"warm-up {pk[0]}, binding {pk[1]}, GPU {','.join(pk[2]) or '?'}, ROI rule {pk[3]}, "
+                            f"build flags {pk[4][:12]}"}
 
 
 def _measurement(m):
@@ -310,7 +326,7 @@ def build_registry(roots, latest_only=False):
             if not ids and row["attempts"]:
                 ids = {row["attempts"][-1]["run_id"]}
             row["attempts"] = [a for a in row["attempts"] if a["run_id"] in ids]
-            keep |= {(row["level"], row["benchmark"], row["input_id"], rid) for rid in ids}       # run ids are unique per input only
+            keep |= {(row["level"], row["benchmark"], row["timing_case"], rid) for rid in ids}    # run ids are unique per input (and version) only
         recs = [r for r in recs if (r["level"], r["app"], r["case"], r["run_id"]) in keep]
     plats = platform_info(recs)
     _, suites = defined_inputs()
@@ -322,7 +338,7 @@ def build_registry(roots, latest_only=False):
             hist, last = [], {}
             for m in sets:
                 h = _set_summary(m, row["workload_key"])
-                ck = (m["platform"], m["workload_key"], _protocol_key(m))     # same workload AND same protocol / binding / GPU
+                ck = (m["platform"], m["workload_key"], _protocol_key(m))     # same workload AND same protocol / binding / GPU / ROI rule / flags
                 prev = last.get(ck)
                 # a single clean run is never a baseline and gets no percentage: "vs previous" needs a spread on
                 # both sides (the 1-clean Level 3 campaign of 2026-10-02 vs the 3-clean final protocol)
@@ -335,7 +351,10 @@ def build_registry(roots, latest_only=False):
                 m = row["current_by_platform"].get(p["id"])
                 cells[p["id"]] = _measurement(m) if m else None
             apps.setdefault(row["benchmark"], []).append(scrub({
-                "input_id": row["input_id"], "case": row["case"], "variant": row["variant"], "source_kind": row["source_kind"],
+                # the page selects and labels a row by input_id: a benchmark with versions has one row per input AND
+                # version, <input_id>@<version> (the registry's id is registry_input_id, the version its own field)
+                "input_id": row["timing_case"], "registry_input_id": row["input_id"], "version": row.get("version"),
+                "case": row["case"], "variant": row["variant"], "source_kind": row["source_kind"],
                 "input_form": row["input_form"], "params": row["params"], "args": row["args"], "env": row["env"],
                 "status": row["status"], "run_verification": row["run_verification"],
                 "file_identity": row.get("file_identity"), "link_problems": row.get("link_problems") or [],

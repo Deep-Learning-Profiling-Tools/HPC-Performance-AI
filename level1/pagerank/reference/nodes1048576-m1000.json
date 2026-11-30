@@ -1,0 +1,105 @@
+{
+  "schema": "hpcperf-golden-1",
+  "benchmark": "pagerank",
+  "level": 1,
+  "input_id": "nodes1048576-m1000",
+  "frozen": true,
+  "workload": {
+    "input_id": "nodes1048576-m1000",
+    "params": {
+      "nodes": 1048576,
+      "avg_out_degree": 16,
+      "max_iterations": 1000
+    },
+    "args": [
+      "-i",
+      "build/pagerank/cuda/data/1048576.data",
+      "-m",
+      "1000"
+    ],
+    "env": {},
+    "files_sha256": {}
+  },
+  "inputs_yaml_sha256": "89eb7c0d7f5b00343e7d85da6c3eb107014422008da40cca7db6231365831e57",
+  "spec": {
+    "mode": "data",
+    "outputs": [
+      {
+        "name": "page_rank",
+        "match": null,
+        "count": null,
+        "dtype": "f32",
+        "rule": {
+          "metric": "max_rel",
+          "tol": 3e-05
+        },
+        "cpu": "page_rank.cpu",
+        "basis": "the metric of upstream Verify (isnan(page_rank_[i]) or fabs(page_rank_[i] - cpu_page_rank[i]) > cpu_page_rank[i] / 1000, common/pr_benchmark.cc:119-120, i.e. max |a - c| / c) with the tolerance 3e-5 instead of 1e-3, minus the B200 output's own deviation from the CPU reference (a NaN fails). Measured 2026-10-28: legitimate implementations (fmad off, 4/8/32 lanes per row with shuffle trees, merge-style nonzero chunks and push atomics, cuSPARSE CSR ALG1/ALG2, reverse / 4-accumulator / Kahan / f64 accumulation, f64 vectors, block sizes) <= 1.4e-6; a vector stored in f16 / bf16 6.2e-4 / 4.5e-3 and matrix values rounded to f16 / bf16 / tf32 >= 6.7e-2 fail",
+        "log": null
+      }
+    ]
+  },
+  "outputs": [
+    {
+      "name": "page_rank",
+      "dtype": "f32",
+      "count": 1048576,
+      "bytes": 4194304,
+      "sha256": "7685c69a6a94850ffff901a0ccd255fd789522853a60403c523ab26f8d1329ef",
+      "rule": {
+        "metric": "max_rel",
+        "tol": 3e-05,
+        "d0_vs_cpu_reference": 1.3199375075587047e-06,
+        "d0_source": "page_rank.cpu",
+        "tol_effective": 2.868002463660106e-05
+      },
+      "basis": "the metric of upstream Verify (isnan(page_rank_[i]) or fabs(page_rank_[i] - cpu_page_rank[i]) > cpu_page_rank[i] / 1000, common/pr_benchmark.cc:119-120, i.e. max |a - c| / c) with the tolerance 3e-5 instead of 1e-3, minus the B200 output's own deviation from the CPU reference (a NaN fails). Measured 2026-10-28: legitimate implementations (fmad off, 4/8/32 lanes per row with shuffle trees, merge-style nonzero chunks and push atomics, cuSPARSE CSR ALG1/ALG2, reverse / 4-accumulator / Kahan / f64 accumulation, f64 vectors, block sizes) <= 1.4e-6; a vector stored in f16 / bf16 6.2e-4 / 4.5e-3 and matrix values rounded to f16 / bf16 / tf32 >= 6.7e-2 fail",
+      "stats": {
+        "min": 3.522298186453554e-08,
+        "max": 2.4205205590988044e-06,
+        "sum": 1.0000214406756385,
+        "nonfinite": 0
+      },
+      "blob": "sha256/76/7685c69a6a94850ffff901a0ccd255fd789522853a60403c523ab26f8d1329ef.bin"
+    }
+  ],
+  "provenance": {
+    "made_utc": "2026-11-03T06:58:48Z",
+    "gpu": {
+      "name": "NVIDIA B200",
+      "driver": "595.58.03",
+      "compute_capability": "10.0"
+    },
+    "cuda_toolkit": "13.2.1",
+    "git_head": "f0fdc2d231a32cdc92bc220bc326066dd3347a9a",
+    "source_clean": true,
+    "binary": "build/pagerank/cuda/pagerank_cuda",
+    "binary_sha256": "7c01a0ebfb0d7f1691282082c2203450af5b39120de6888abcf04147b840947e",
+    "command": [
+      "build/pagerank/cuda/pagerank_cuda",
+      "-i",
+      "build/pagerank/cuda/data/1048576.data",
+      "-m",
+      "1000"
+    ],
+    "gpu_run": null,
+    "env": {
+      "HPCPERF_CPU_REFERENCE": "1",
+      "HPCPERF_GOLDEN_MODE": "data"
+    },
+    "cpu_validation": {
+      "exit_code": 0,
+      "wall_s": 38.639,
+      "pass_line": "Passed.",
+      "pass_regex": "^Passed\\.$",
+      "fail_regex": "^Error with node",
+      "log": "build/golden-make/pagerank/nodes1048576-m1000/run/stdout.log",
+      "log_sha256": "f03145d50e115a8fa268816e198afe9d70acf2c4e0131bd38910cb9dc5c70493"
+    },
+    "tool_sha256": {
+      "hpcperf_golden.py": "f3ec0e762baad31d41c5e82ec8e224c978b8999376be4dbe4982c75a9beff48d",
+      "hpcperf_golden.h": "045931e42902827f6e54fa731378edef93480e457f4752b22a9890283bd131c3"
+    },
+    "store": "blobs of tolerance outputs: $HPCPERF_GOLDEN_STORE (default <repo>/.golden-store), content-addressed"
+  }
+}

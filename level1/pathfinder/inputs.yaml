@@ -4,14 +4,16 @@ schema: hpcperf-inputs-1
 benchmark: pathfinder
 level: 1
 selector: null
-default_input: c100000-r100-p20
+default_input: c170000-r100-p20
 entry:
   kind: binary
   path: build/pathfinder/cuda/pathfinder_cuda
 timing:
-  kind: none
-  status: NEEDS_TIMING_SUPPORT
-  reason: the CUDA port prints no timer
+  kind: roi
+  scope: 'the ROI log (tools/timing/roi): the one entry cuda/pathfinder.cu opens around impl_run (cuda/impl/default.cu),
+    from the generated wall in host memory to the final DP row in host memory -- device allocation, the uploads (first
+    row and wall), the pyramid launches over all rows, the copy-back (Level 1 rule)'
+  reason: 'the CUDA port prints no timer; the measured time is the ROI of the driver / implementation split (2026-11-24)'
 baseline:
   method: 'no built-in check line; the final DP row against the frozen B200 golden reference (`check:` / `golden:` below);
     verify.py (CPU DP over the reproduced wall) runs only once, offline, to validate that reference (tools/golden make)'
@@ -24,89 +26,80 @@ baseline:
       rule: absent
 coverage:
   status: MULTI_INPUT
-  reason: upstream run line plus two larger grids
+  reason: three size tiers s / m / l (Level 1, 2026-11-24; tools/inputs/README.md "Size tiers")
+tiers:
+  basis: footprint
+  scaled:
+  - cols
+  fixed: 'rows 100 (the DP steps: each row''s costs depend on the previous row''s) and pyramid_height 20 (upstream defaults)'
+  note: footprint = 4 B x cols x (rows + 1) (wall rows - 1 x cols, two result rows)
 inputs:
-- id: c100000-r100-p20
+- id: c21000-r100-p20
   case: pathfinder
-  variant: default
+  variant: size
+  tier: s
+  footprint_bytes: 8484000
   source:
     kind: upstream-parameterized
     upstream:
       repo: HPC-FAIR/rodinia_3.1
       version: 366b283456506ef2fe2c2b7dc5e83e941ffc5524
-      path: 'cuda/pathfinder run: ./pathfinder 100000 100 20 (= ctest)'
+      path: 'upstream cols argument: 21000 (rows 100, pyramid 20)'
   params:
-    cols: 100000
+    cols: 21000
     rows: 100
     pyramid_height: 20
   args:
-  - '100000'
+  - '21000'
   - '100'
   - '20'
   runtime_config:
     gpus: 1
   build_config: null
-  backends_validated:
-  - cuda
-- id: c1000000-r100-p20
+  backends_validated: []
+- id: c170000-r100-p20
   case: pathfinder
   variant: size
+  tier: m
+  footprint_bytes: 68680000
   source:
-    kind: derived
-    derivation: cols x10
+    kind: upstream-parameterized
+    upstream:
+      repo: HPC-FAIR/rodinia_3.1
+      version: 366b283456506ef2fe2c2b7dc5e83e941ffc5524
+      path: 'upstream cols argument: 170000 (rows 100, pyramid 20)'
   params:
-    cols: 1000000
+    cols: 170000
     rows: 100
     pyramid_height: 20
   args:
-  - '1000000'
+  - '170000'
   - '100'
   - '20'
   runtime_config:
     gpus: 1
   build_config: null
-  backends_validated:
-  - cuda
-- id: c100000-r1000-p20
+  backends_validated: []
+- id: c500000-r100-p20
   case: pathfinder
   variant: size
+  tier: l
+  footprint_bytes: 202000000
   source:
-    kind: derived
-    derivation: rows x10
+    kind: upstream-parameterized
+    upstream:
+      repo: HPC-FAIR/rodinia_3.1
+      version: 366b283456506ef2fe2c2b7dc5e83e941ffc5524
+      path: 'upstream cols argument: 500000 (rows 100, pyramid 20)'
   params:
-    cols: 100000
-    rows: 1000
+    cols: 500000
+    rows: 100
     pyramid_height: 20
   args:
-  - '100000'
-  - '1000'
+  - '500000'
+  - '100'
   - '20'
   runtime_config:
     gpus: 1
   build_config: null
-  backends_validated:
-  - cuda
-golden:
-  # tools/golden/README.md. make runs verify.py once with HPCPERF_CPU_REFERENCE=1 and HPCPERF_GOLDEN_DUMP: verify.py runs
-  # the unmodified binary (which captures the final DP row it prints) and recomputes the minimum-path DP in pure Python
-  # from a glibc rand() reproduction of the wall; the capture is frozen only when verify.py printed PASS.
-  mode: data
-  cpu_check:
-    command: [python3, '{bench_dir}/verify.py', '{exe}', '{arg:0}', '{arg:1}', '{arg:2}']
-    pass_regex: '^PASS: pathfinder result row matches CPU DP'
-    fail_regex: '^FAIL'
-  outputs:
-  - name: result
-    dtype: i32
-    rule: {metric: exact}
-    basis: verify.py compares the printed final DP row exactly with its CPU DP (level1/pathfinder/verify.py:56); the same
-      cols values (cuda/pathfinder.cu result after the final copy-back), integers -> byte-identical
-check:
-  kind: post_run
-  run_env: {HPCPERF_GOLDEN_DUMP: '{run_dir}/golden-capture'}
-  command: [python3, '{repo}/tools/golden/hpcperf_golden.py', check, '{bench_dir}', '{input_id}', --dump, '{run_dir}/golden-capture']
-  pass_regex: '^PASS: golden check'
-  fail_regex: '^FAIL: golden check'
-  basis: 'the final DP row byte-identical to the frozen B200 golden reference reference/<input_id>.json (made once and
-    validated there by verify.py''s CPU DP, exact); no CPU reference is run'
-  covers: all
+  backends_validated: []

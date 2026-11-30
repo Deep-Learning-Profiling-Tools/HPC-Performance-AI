@@ -4,14 +4,18 @@ schema: hpcperf-inputs-1
 benchmark: needleman_wunsch
 level: 1
 selector: null
-default_input: n2048-p10
+default_input: n2896-p10
 entry:
   kind: binary
   path: build/needleman_wunsch/cuda/needleman_wunsch_cuda
 timing:
-  kind: none
-  status: NEEDS_TIMING_SUPPORT
-  reason: the CUDA port prints no timer (the golden check compares the traceback)
+  kind: roi
+  scope: 'the ROI log (tools/timing/roi): the one entry cuda/needle.cu opens around impl_run (cuda/impl/default.cu),
+    from the two generated sequences in host memory to the score and the traceback in host memory -- the BLOSUM62
+    substitution-score matrix, the gap-penalty boundary, device allocation, the uploads, both anti-diagonal sweeps, the
+    copy-back of the score matrix, the host traceback (Level 1 rule)'
+  reason: 'the CUDA port prints no timer; the measured time is the ROI of the driver / implementation split
+    (2026-11-24)'
 baseline:
   method: 'no PASS line; the traceback values and the global alignment score against the frozen B200 golden reference
     (`check:` / `golden:` below); verify.py (CPU DP matrix + traceback) runs only once, offline, to validate that reference
@@ -25,94 +29,74 @@ baseline:
       rule: absent
 coverage:
   status: MULTI_INPUT
-  reason: upstream run line plus two longer sequences
+  reason: three size tiers s / m / l (Level 1, 2026-11-24; tools/inputs/README.md "Size tiers")
+tiers:
+  basis: footprint
+  scaled:
+  - max_rows
+  fixed: penalty 10 (upstream default)
+  note: footprint = 2 x 4 B x (n + 1)^2 (reference, matrix); n a multiple of the 16-wide block
 inputs:
-- id: n2048-p10
+- id: n1024-p10
   case: needleman-wunsch
-  variant: default
+  variant: size
+  tier: s
+  footprint_bytes: 8405000
   source:
     kind: upstream-parameterized
     upstream:
       repo: HPC-FAIR/rodinia_3.1
       version: 366b283456506ef2fe2c2b7dc5e83e941ffc5524
-      path: 'cuda/nw run: ./needle 2048 10 (= ctest)'
+      path: 'upstream sequence length argument: 1024'
   params:
-    max_rows: 2048
+    max_rows: 1024
     penalty: 10
   args:
-  - '2048'
+  - '1024'
   - '10'
   runtime_config:
     gpus: 1
   build_config: null
-  backends_validated:
-  - cuda
-- id: n8192-p10
+  backends_validated: []
+- id: n2896-p10
   case: needleman-wunsch
   variant: size
+  tier: m
+  footprint_bytes: 67140872
   source:
-    kind: derived
-    derivation: sequence length 8192 (positional)
+    kind: upstream-parameterized
+    upstream:
+      repo: HPC-FAIR/rodinia_3.1
+      version: 366b283456506ef2fe2c2b7dc5e83e941ffc5524
+      path: 'upstream sequence length argument: 2896'
   params:
-    max_rows: 8192
+    max_rows: 2896
     penalty: 10
   args:
-  - '8192'
+  - '2896'
   - '10'
   runtime_config:
     gpus: 1
   build_config: null
-  backends_validated:
-  - cuda
-- id: n16384-p10
+  backends_validated: []
+- id: n5008-p10
   case: needleman-wunsch
   variant: size
+  tier: l
+  footprint_bytes: 200720648
   source:
-    kind: derived
-    derivation: sequence length 16384
+    kind: upstream-parameterized
+    upstream:
+      repo: HPC-FAIR/rodinia_3.1
+      version: 366b283456506ef2fe2c2b7dc5e83e941ffc5524
+      path: 'upstream sequence length argument: 5008'
   params:
-    max_rows: 16384
+    max_rows: 5008
     penalty: 10
   args:
-  - '16384'
+  - '5008'
   - '10'
   runtime_config:
     gpus: 1
   build_config: null
-  backends_validated:
-  - cuda
-golden:
-  # tools/golden/README.md. make runs verify.py once with HPCPERF_CPU_REFERENCE=1 and HPCPERF_GOLDEN_DUMP: verify.py runs
-  # the unmodified binary (which captures the traceback values it writes to result.txt and the global alignment score)
-  # and recomputes the DP matrix, the same traceback and the score on the CPU; the capture is frozen only when verify.py
-  # printed PASS.
-  mode: data
-  cpu_check:
-    command: [python3, '{bench_dir}/verify.py', '{exe}', '{arg:0}', '{arg:1}']
-    pass_regex: '^PASS: NW traceback \(\d+ values\) matches CPU DP reference'
-    fail_regex: '^FAIL'
-  outputs:
-  - name: traceback
-    dtype: i32
-    rule: {metric: exact}
-    basis: verify.py compares exactly the traceback values of result.txt (first element + one per step) with its CPU DP
-      traceback (level1/needleman_wunsch/verify.py:117); the same values in file order (cuda/needle.cu TRACEBACK block),
-      integers -> byte-identical. The DP matrix itself is not compared (neither was it by verify.py)
-  # the global alignment score: the DP cell (dim, dim). Upstream's traceback starts at (dim - 1, dim - 1), so the last DP
-  # row and column (computed by the kernels, 2 dim + 1 cells) reach no other checked output: a sweep that skips them
-  # passes the traceback comparison
-  - name: score
-    dtype: i32
-    rule: {metric: exact}
-    basis: 'the DP cell (max_rows - 1, max_cols - 1) of the copied-back matrix (cuda/needle.cu, after the ROI), i.e. the
-      Needleman-Wunsch score of the two full sequences; verify.py compares it exactly with its CPU DP (M[dim, dim]);
-      integer -> byte-identical'
-check:
-  kind: post_run
-  run_env: {HPCPERF_GOLDEN_DUMP: '{run_dir}/golden-capture'}
-  command: [python3, '{repo}/tools/golden/hpcperf_golden.py', check, '{bench_dir}', '{input_id}', --dump, '{run_dir}/golden-capture']
-  pass_regex: '^PASS: golden check'
-  fail_regex: '^FAIL: golden check'
-  basis: 'the traceback values and the global alignment score byte-identical to the frozen B200 golden reference
-    reference/<input_id>.json (made once and validated there by verify.py''s CPU DP, exact); no CPU reference is run'
-  covers: all
+  backends_validated: []

@@ -5,12 +5,18 @@
 // default problem size, reps, and data initialization.
 // Validation: element-wise comparison of GPU vs CPU p_new (and bvc).
 //
+// pressure: the frozen DRIVER. It generates RAJAPerf's input (or the correctness-probe data) in host memory, creates
+// the device context and times one call of the implementation (hip/impl/default.cpp, interface hip/impl/impl.h) as
+// the region of interest; then the device-error check, the golden capture, the optional CPU reference check and the
+// prints.
+//
 #include "hpcperf_roi.h"
 #include "hpcperf_golden.h"
 #include "rp_common.hpp"
 #include <cstring>
+#include "impl/impl.h"
 
-// upstream PRESSURE.hpp
+// upstream PRESSURE.hpp (the CPU reference below; the GPU kernels are in impl/default.cpp)
 #define PRESSURE_BODY1 \
   bvc[i] = cls * (compression[i] + 1.0);
 
@@ -19,33 +25,6 @@
   if ( fabs(p_new[i]) < p_cut ) p_new[i] = 0.0 ; \
   if ( vnewc[i] >= eosvmax ) p_new[i] = 0.0 ; \
   if ( p_new[i] < pmin ) p_new[i] = pmin ;
-
-constexpr size_t block_size = 256;  // upstream default_gpu_block_size
-
-// upstream PRESSURE-Cuda.cpp (Base_CUDA kernels)
-__launch_bounds__(block_size)
-__global__ void pressurecalc1(Real_ptr bvc, Real_ptr compression,
-                              const Real_type cls,
-                              Index_type iend)
-{
-   Index_type i = blockIdx.x * block_size + threadIdx.x;
-   if (i < iend) {
-     PRESSURE_BODY1;
-   }
-}
-
-__launch_bounds__(block_size)
-__global__ void pressurecalc2(Real_ptr p_new, Real_ptr bvc, Real_ptr e_old,
-                              Real_ptr vnewc,
-                              const Real_type p_cut, const Real_type eosvmax,
-                              const Real_type pmin,
-                              Index_type iend)
-{
-   Index_type i = blockIdx.x * block_size + threadIdx.x;
-   if (i < iend) {
-     PRESSURE_BODY2;
-   }
-}
 
 struct Data {
   Real_ptr compression, bvc, p_new, e_old, vnewc;
@@ -95,38 +74,31 @@ int main(int argc, char** argv)
   }
   const Index_type ibegin = 0;
   const Index_type iend = size;
-  const size_t bytes = size * sizeof(Real_type);
 
   // ------------------------- GPU (upstream Base_CUDA) ----------------------
   Data g; setUp(g, size, probe);
-  Real_ptr d_compression, d_bvc, d_p_new, d_e_old, d_vnewc;
-  GPU_CHECK(cudaMalloc(&d_compression, bytes));
-  GPU_CHECK(cudaMalloc(&d_bvc, bytes));
-  GPU_CHECK(cudaMalloc(&d_p_new, bytes));
-  GPU_CHECK(cudaMalloc(&d_e_old, bytes));
-  GPU_CHECK(cudaMalloc(&d_vnewc, bytes));
-  GPU_CHECK(cudaMemcpy(d_compression, g.compression, bytes, cudaMemcpyHostToDevice));
-  GPU_CHECK(cudaMemcpy(d_bvc, g.bvc, bytes, cudaMemcpyHostToDevice));
-  GPU_CHECK(cudaMemcpy(d_p_new, g.p_new, bytes, cudaMemcpyHostToDevice));
-  GPU_CHECK(cudaMemcpy(d_e_old, g.e_old, bytes, cudaMemcpyHostToDevice));
-  GPU_CHECK(cudaMemcpy(d_vnewc, g.vnewc, bytes, cudaMemcpyHostToDevice));
+  // the result buffers, separate from the inputs p_new and bvc (upstream updated them in place): poisoned (all-ones
+  // bytes, NaN) before the ROI (tools/golden), so an implementation that does not write them fails the check instead
+  // of passing
+  Real_ptr p_new_out, bvc_out;
+  allocData(p_new_out, size);
+  allocData(bvc_out, size);
+  memset(p_new_out, 0xFF, size * sizeof(Real_type));
+  memset(bvc_out, 0xFF, size * sizeof(Real_type));
+  Input in = {g.compression, g.bvc, g.p_new, g.e_old, g.vnewc,
+              g.cls, g.p_cut, g.pmin, g.eosvmax, size, run_reps};
+  Output out = {p_new_out, bvc_out};
 
-  HPCPERF_ROI_BEGIN();  // tools/timing ROI: the timed repetition loop
-  for (Index_type irep = 0; irep < run_reps; ++irep) {
-    const size_t grid_size = RP_DIVIDE_CEILING_INT(iend, block_size);
-    pressurecalc1<<<grid_size, block_size>>>(d_bvc, d_compression, g.cls, iend);
-    pressurecalc2<<<grid_size, block_size>>>(d_p_new, d_bvc, d_e_old, d_vnewc,
-                                             g.p_cut, g.eosvmax, g.pmin, iend);
-  }
-  GPU_CHECK(cudaGetLastError());
+  GPU_CHECK(cudaFree(0));  // tools/timing: CUDA context (+ EAGER module load) before the ROI, input-independent
+  HPCPERF_ROI_BEGIN_SYNC();  // tools/timing ROI (Level 1 rule): one entry, the whole task of the implementation
+  impl_run(in, out);
+  HPCPERF_ROI_END_SYNC();  // tools/timing ROI: the checked result is in host memory
+  // [HPC-Performance-AI fix] a failed run must not exit 0: an error the implementation left pending fails it here
   GPU_CHECK(cudaDeviceSynchronize());
-  HPCPERF_ROI_END();
-  GPU_CHECK(cudaMemcpy(g.p_new, d_p_new, bytes, cudaMemcpyDeviceToHost));
-  GPU_CHECK(cudaMemcpy(g.bvc, d_bvc, bytes, cudaMemcpyDeviceToHost));
-  hpcperf_golden_output("bvc", g.bvc, size, "f64");   // tools/golden: the checked outputs
-  hpcperf_golden_output("p_new", g.p_new, size, "f64");
-  cudaFree(d_compression); cudaFree(d_bvc); cudaFree(d_p_new);
-  cudaFree(d_e_old); cudaFree(d_vnewc);
+  GPU_CHECK(cudaGetLastError());
+  impl_release();
+  hpcperf_golden_output("bvc", bvc_out, size, "f64");   // tools/golden: the checked outputs
+  hpcperf_golden_output("p_new", p_new_out, size, "f64");
 
   bool ok = true;
   if (hpcperf_skip_verify()) {
@@ -155,9 +127,10 @@ int main(int argc, char** argv)
     hpcperf_golden_output("p_new.cpu", c.p_new, size, "f64");
 
     // ------------------------------ validate ---------------------------------
-    ok = compareArrays("bvc", c.bvc, g.bvc, size, 1.0e-10)
-            & compareArrays("p_new", c.p_new, g.p_new, size, 1.0e-10);
+    ok = compareArrays("bvc", c.bvc, bvc_out, size, 1.0e-10)
+            & compareArrays("p_new", c.p_new, p_new_out, size, 1.0e-10);
     printf("%s\n", ok ? "PASS" : "FAIL");
   }
+  deallocData(p_new_out); deallocData(bvc_out);
   return ok ? 0 : 1;
 }

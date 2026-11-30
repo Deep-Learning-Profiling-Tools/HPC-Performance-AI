@@ -41,10 +41,14 @@
 #ifndef SRC_FIR_FIR_BENCHMARK_H_
 #define SRC_FIR_FIR_BENCHMARK_H_
 
-#include "benchmark.h"
-#include "time_measurement.h"
+#include <cstdint>
 
-class FirBenchmark : public Benchmark {
+// HPC-Performance-AI (driver / implementation split, 2026-11-24): the DRIVER's part of upstream's FirBenchmark --
+// the input (Initialize: the signal and the coefficients from the input seed), the CPU reference (Verify), the golden
+// capture and the clean-up. The GPU part (upstream FirCudaBenchmark / FirHipBenchmark) is the implementation,
+// <backend>/impl/; the upstream Benchmark / BenchmarkRunner framework with its timers and CPU/GPU activity logger is
+// gone, and so is the data dump Summarize() (never called: the driver always ran in quiet mode).
+class FirBenchmark {
  protected:
   uint32_t num_tap_ = 16;
   uint32_t num_data_per_block_ = 0;
@@ -56,20 +60,26 @@ class FirBenchmark : public Benchmark {
   float *coeff_ = nullptr;
 
  public:
-  FirBenchmark() : Benchmark() {}
+  FirBenchmark() {}
   virtual ~FirBenchmark() {}
-  void Initialize() override;
-  void Run() override{};
-  void Verify() override;
-  void Summarize() override;
-  void Cleanup() override;
-  void CaptureGoldenOutputs() override;  // tools/golden
+  void Initialize();  // the input in host memory and the poisoned result buffer (before the ROI)
+  void Verify();
+  void Cleanup();
+  void CaptureGoldenOutputs();  // tools/golden
 
   void SetNumBlock(uint32_t num_block) { num_block_ = num_block; }
   void SetNumDataPerBlock(uint32_t num_data_per_block) {
     num_data_per_block_ = num_data_per_block;
   }
   void SetNumTap(uint32_t num_tap) { num_tap_ = num_tap; }
+
+  // HPC-Performance-AI: what the driver hands to the implementation (impl/impl.h Input / Output)
+  const float *input() const { return input_; }
+  const float *coeff() const { return coeff_; }
+  uint32_t num_tap() const { return num_tap_; }
+  uint32_t num_data_per_block() const { return num_data_per_block_; }
+  uint32_t num_block() const { return num_block_; }
+  float *output() { return output_; }
 };
 
 #endif  // SRC_FIR_FIR_BENCHMARK_H_

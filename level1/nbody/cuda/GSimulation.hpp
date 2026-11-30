@@ -15,7 +15,6 @@
 #include <sstream>
 #include <string>
 #include <vector>
-#include <chrono>
 
 #include "Particle.hpp"
 
@@ -41,9 +40,6 @@ class GSimulation {
   RealType kenergy_;  // kinetic energy
   RealType ref_kenergy_;  // kinetic energy
 
-  double total_time_;   // total time of the simulation
-  double total_flops_;  // total number of FLOPS
-
   void InitPos();
   void InitVel();
   void InitAcc();
@@ -62,24 +58,6 @@ class GSimulation {
   int get_sfreq() const { return sfreq_; }
 
   void PrintHeader();
-};
-
-// The TimeInterval is a simple RAII class.
-// Construct the timer at the point you want to start timing.
-// Use the Elapsed() method to return time since construction.
-
-class TimeInterval {
- public:
-  TimeInterval() : start_(std::chrono::steady_clock::now()) {}
-
-  double Elapsed() {
-    auto now = std::chrono::steady_clock::now();
-    return std::chrono::duration_cast<Duration>(now - start_).count();
-  }
-
- private:
-  using Duration = std::chrono::duration<double>;
-  std::chrono::steady_clock::time_point start_;
 };
 
 #endif

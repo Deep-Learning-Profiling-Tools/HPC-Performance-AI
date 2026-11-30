@@ -2,6 +2,10 @@
  * nn.cu
  * Nearest Neighbor
  *
+ * The frozen DRIVER (HPC-Performance-AI, 2026-11-24): the command line, the records loaded from the file list into
+ * host memory, the device queries, the device context, one timed call of the implementation (cuda/impl/default.cu,
+ * interface cuda/impl/impl.h) as the region of interest, the device-error check, the golden capture and the printed
+ * records.
  */
 
 #include "hpcperf_roi.h"
@@ -18,16 +22,9 @@
 #include <vector>
 #include <algorithm>   // std::sort of the captured top-k copy (tools/golden)
 #include "cuda.h"
-
-#define min( a, b )			a > b ? b : a
-#define ceilDiv( a, b )		( a + b - 1 ) / b
-#define print( x )			printf( #x ": %lu\n", (unsigned long) x )
-#define DEBUG				false
-
-#define DEFAULT_THREADS_PER_BLOCK 256
+#include "impl/impl.h"
 
 #define MAX_ARGS 10
-#define REC_LENGTH 53 // size of a record in db
 #define LATITUDE_POS 28	// character position of the latitude value in each record
 #define OPEN 10000	// initial value of nearest neighbors
 // [HPC-Performance-AI fix] the longest path accepted: Linux PATH_MAX (4096 bytes including the NUL) - 1, i.e. the
@@ -40,39 +37,15 @@
     fprintf(stderr, "error: %s failed: %s\n", #call, cudaGetErrorString(nn_err_)); exit(1); } } while (0)
 
 
-typedef struct latLong
-{
-  float lat;
-  float lng;
-} LatLong;
-
-typedef struct record
-{
-  char recString[REC_LENGTH];
-  float distance;
-} Record;
-
 int loadData(char *filename,std::vector<Record> &records,std::vector<LatLong> &locations);
-void findLowest(std::vector<Record> &records,float *distances,int numRecords,int topN);
+// [HPC-Performance-AI, Level 1 size tiers 2026-11-24] the record set generated in the driver instead of read from a file
+// list: `--gen <records> [seed]` in place of the file list (see genData)
+int genData(int numRecords, unsigned int seed, std::vector<Record> &records, std::vector<LatLong> &locations);
+static int nn_gen_records = 0;        // > 0: --gen mode, the number of records to generate
+static unsigned int nn_gen_seed = 1;  // --gen seed (default 1: glibc's initial seed, i.e. rand() without srand)
 void printUsage();
 int parseCommandline(int argc, char *argv[], char* filename,int *r,float *lat,float *lng,
                      int *q, int *t, int *p, int *d);
-
-/**
-* Kernel
-* Executed on GPU
-* Calculates the Euclidean distance from each record in the database to the target position
-*/
-__global__ void euclid(LatLong *d_locations, float *d_distances, int numRecords,float lat, float lng)
-{
-	//int globalId = gridDim.x * blockDim.x * blockIdx.y + blockDim.x * blockIdx.x + threadIdx.x;
-	int globalId = blockDim.x * ( gridDim.x * blockIdx.y + blockIdx.x ) + threadIdx.x; // more efficient
-    LatLong *latLong = d_locations+globalId;
-    if (globalId < numRecords) {
-        float *dist=d_distances+globalId;
-        *dist = (float)sqrt((lat-latLong->lat)*(lat-latLong->lat)+(lng-latLong->lng)*(lng-latLong->lng));
-	}
-}
 
 /**
 * This program finds the k-nearest neighbors
@@ -96,92 +69,42 @@ int main(int argc, char* argv[])
                      &quiet, &timing, &platform, &device);
     if (parsed) {
       printUsage();
-      return parsed == 1 ? 0 : 1;
+      return parsed == 1 ? 0 : (parsed == 3 ? 2 : 1);   // 3: an invalid --gen argument (exit 2)
     }
 
-    int numRecords = loadData(filename,records,locations);
+    int numRecords = nn_gen_records > 0 ? genData(nn_gen_records, nn_gen_seed, records, locations)
+                                        : loadData(filename,records,locations);
     if (resultsCount > numRecords) resultsCount = numRecords;
-
-    //for(i=0;i<numRecords;i++)
-    //  printf("%s, %f, %f\n",(records[i].recString),locations[i].lat,locations[i].lng);
-
-
-    //Pointers to host memory
-	float *distances;
-	//Pointers to device memory
-	LatLong *d_locations;
-	float *d_distances;
-
-
+    // tools/timing: the input-independent device queries of upstream's scaling calculations (device properties, free
+    // device memory) before the context and the ROI; their uses (the input-size check, the launch geometry) stay inside
 	// Scaling calculations - added by Sam Kauffman
 	cudaDeviceProp deviceProp;
 	NN_CUDA_CHECK(cudaGetDeviceProperties( &deviceProp, 0 ));
 	cudaDeviceSynchronize();
 	unsigned long maxGridX = deviceProp.maxGridSize[0];
-	unsigned long threadsPerBlock = min( deviceProp.maxThreadsPerBlock, DEFAULT_THREADS_PER_BLOCK );
 	size_t totalDeviceMemory;
 	size_t freeDeviceMemory;
 	NN_CUDA_CHECK(cudaMemGetInfo(  &freeDeviceMemory, &totalDeviceMemory ));
 	cudaDeviceSynchronize();
-	unsigned long usableDeviceMemory = freeDeviceMemory * 85 / 100; // 85% arbitrary throttle to compensate for known CUDA bug
-	unsigned long maxThreads = usableDeviceMemory / 12; // 4 bytes in 3 vectors per thread
-	if ( numRecords > maxThreads )
-	{
-		fprintf( stderr, "Error: Input too large.\n" );
-		exit( 1 );
-	}
-	unsigned long blocks = ceilDiv( numRecords, threadsPerBlock ); // extra threads will do nothing
-	unsigned long gridY = ceilDiv( blocks, maxGridX );
-	unsigned long gridX = ceilDiv( blocks, gridY );
-	// There will be no more than (gridY - 1) extra blocks
-	dim3 gridDim( gridX, gridY );
 
-	if ( DEBUG )
-	{
-		print( totalDeviceMemory ); // 804454400
-		print( freeDeviceMemory );
-		print( usableDeviceMemory );
-		print( maxGridX ); // 65535
-		print( deviceProp.maxThreadsPerBlock ); // 1024
-		print( threadsPerBlock );
-		print( maxThreads );
-		print( blocks ); // 130933
-		print( gridY );
-		print( gridX );
-	}
+    // tools/golden: the distance of every record is poisoned (NaN; loadData leaves it unset) before the ROI, so an
+    // implementation that does not report a record's distance fails the check instead of passing on stale memory
+    for (int g = 0; g < numRecords; g++) records[g].distance = NAN;
+    Input in = {locations.data(), numRecords, lat, lng, resultsCount, maxGridX, deviceProp.maxThreadsPerBlock,
+                freeDeviceMemory};
+    Output out = {records.data()};
 
-	/**
-	* Allocate memory on host and device
-	*/
-	distances = (float *)malloc(sizeof(float) * numRecords);
-	if (distances == NULL) {   // [HPC-Performance-AI fix] unchecked upstream
-		fprintf(stderr, "error: cannot allocate the host distances of %d records\n", numRecords);
-		exit(1);
-	}
-	NN_CUDA_CHECK(cudaMalloc((void **) &d_locations,sizeof(LatLong) * numRecords));
-	NN_CUDA_CHECK(cudaMalloc((void **) &d_distances,sizeof(float) * numRecords));
-
-   /**
-    * Transfer data from host to device
-    */
-    NN_CUDA_CHECK(cudaMemcpy( d_locations, &locations[0], sizeof(LatLong) * numRecords, cudaMemcpyHostToDevice));
-
-    /**
-    * Execute kernel
-    */
-    HPCPERF_ROI_BEGIN_SYNC();  // tools/timing ROI: distance kernel, copy back, host k-nearest selection
-    euclid<<< gridDim, threadsPerBlock >>>(d_locations,d_distances,numRecords,lat,lng);
-    cudaDeviceSynchronize();
-
-    //Copy data from device memory to host memory
-    cudaMemcpy( distances, d_distances, sizeof(float)*numRecords, cudaMemcpyDeviceToHost );
-
-	// find the resultsCount least distances
-    findLowest(records,distances,numRecords,resultsCount);
-    HPCPERF_ROI_END_SYNC();
-    // [HPC-Performance-AI fix] after the ROI: an error of the kernel launch, the synchronization or the copy back
-    // (all unchecked inside the ROI, as upstream) is still pending here and fails the run instead of printing garbage
-    NN_CUDA_CHECK(cudaGetLastError());
+    cudaFree(0);  // tools/timing: CUDA context (+ EAGER module load) before the ROI, input-independent
+    HPCPERF_ROI_BEGIN_SYNC();  // tools/timing ROI (Level 1 rule): one entry, the whole task of the implementation
+    impl_run(in, out);
+    HPCPERF_ROI_END_SYNC();  // tools/timing ROI: the checked result (the k nearest records and their distances) is in host memory
+    // [HPC-Performance-AI fix] a failed run must not exit 0: the device calls of the implementation need not be checked
+    // (upstream's kernel launch, synchronization and copy back are not), so an error may still be pending here and
+    // fails the run instead of printing garbage
+    { cudaError_t hpcperf_err = cudaDeviceSynchronize();
+      if (hpcperf_err == cudaSuccess) hpcperf_err = cudaGetLastError();
+      if (hpcperf_err != cudaSuccess) { fprintf(stderr, "CUDA error: %s\n", cudaGetErrorString(hpcperf_err)); exit(1); } }
+    impl_release();
     if (hpcperf_golden_active()) {
       // tools/golden: the checked outputs: the k reported distances (records[i].distance, printed below),
       // sorted ascending exactly as verify.py compares them (findLowest already leaves them ascending)
@@ -211,10 +134,6 @@ int main(int argc, char* argv[])
     for(i=0;i<resultsCount;i++) {
       printf("%s --> Distance=%f\n",records[i].recString,records[i].distance);
     }
-    free(distances);
-    //Free memory
-	cudaFree(d_locations);
-	cudaFree(d_distances);
 
 }
 
@@ -319,39 +238,99 @@ int loadData(char *filename,std::vector<Record> &records,std::vector<LatLong> &l
     return recNum;
 }
 
-void findLowest(std::vector<Record> &records,float *distances,int numRecords,int topN){
-  int i,j;
-  float val;
-  int minLoc;
-  Record tempRec;   // [HPC-Performance-AI fix] was `Record *tempRec` (see the swap below)
-  float tempDist;
-
-  for(i=0;i<topN;i++) {
-    minLoc = i;
-    for(j=i;j<numRecords;j++) {
-      val = distances[j];
-      if (val < distances[minLoc]) minLoc = j;
-    }
-    // swap locations and distances
-    // [HPC-Performance-AI fix] upstream swapped through a pointer to records[i] taken before records[i] was
-    // overwritten (`tempRec = &records[i]; records[i] = records[minLoc]; records[minLoc] = *tempRec;`), so
-    // records[minLoc] got its own value back and the record that sat at position i was lost while its distance
-    // moved to minLoc: once a lost record is among the topN it is reported as a duplicate of an earlier record
-    // with the lost record's distance (cane4, -lat 30 -lng 90: correct up to -r 363; at -r 364 one duplicate, at
-    // -r 42764 only 21447 distinct records). The distances were always right. Swap by value; the k <= 363
-    // queries (the registered cane4-k5 included) print and capture byte-identical output.
-    tempRec = records[i];
-    records[i] = records[minLoc];
-    records[minLoc] = tempRec;
-
-    tempDist = distances[i];
-    distances[i] = distances[minLoc];
-    distances[minLoc] = tempDist;
-
-    // add distance to the min we just found
-    records[i].distance = distances[i];
-  }
+// [HPC-Performance-AI, Level 1 size tiers 2026-11-24] the record set generated in host memory (before the device context
+// and the ROI) by Rodinia's own generator, data/nn/inputGen/hurricanegen.c (HPC-FAIR/rodinia_3.1@366b283), ported here:
+// per record the same rand() draws in the same order with the same arithmetic, written with the same format into the
+// 48-character record string, and lat / lng parsed from that string exactly as loadData does -- so the records and the
+// locations are those loadData would read from the file `hurricanegen numRecords 1` writes on glibc, with two
+// differences: the seed is srand(seed) instead of upstream's srand(time(NULL)) (deterministic), and the count is exactly
+// numRecords (upstream rounds it up to a multiple of 1024). Upstream's lat / lon expressions call rand() twice with an
+// unspecified evaluation order; here the two draws are sequenced left to right. rand() is glibc's, reimplemented
+// below (NnRand), so the records do not depend on the host's C library: srandom_r / random_r of TYPE_3 (the default
+// state of rand()), the additive feedback generator r[i] = r[i-3] + r[i-31] seeded by Schrage's 16807 LCG with 310
+// draws discarded -- equal to glibc's srand(seed) / rand() (checked on dgx003, glibc 2.39: 9 seeds incl. 0, 2^31 and
+// 2^32-1, 2e7 draws each, no difference).
+struct NnRand { int r[31]; int f, b; };
+static int nn_rand_step(NnRand &g) {
+    unsigned int v = (unsigned int)g.r[g.f] + (unsigned int)g.r[g.b];   // modulo 2^32, as glibc's uint32_t sum
+    g.r[g.f] = (int)v;
+    g.f = (g.f + 1) % 31;
+    g.b = (g.b + 1) % 31;
+    return (int)(v >> 1);
 }
+static void nn_srand(NnRand &g, unsigned int seed) {
+    int word = (int)(seed == 0 ? 1u : seed);   // glibc: seed 0 is 1; the state words are int32_t
+    g.r[0] = word;
+    for (int i = 1; i < 31; i++) {             // Schrage: 16807 * word % 2147483647 without overflow
+        int hi = word / 127773, lo = word % 127773;
+        word = 16807 * lo - 2836 * hi;
+        if (word < 0) word += 2147483647;
+        g.r[i] = word;
+    }
+    g.f = 3;
+    g.b = 0;
+    for (int i = 0; i < 310; i++) nn_rand_step(g);
+}
+
+int genData(int numRecords, unsigned int seed, std::vector<Record> &records, std::vector<LatLong> &locations){
+    int i, k;
+    int year, month, date, hour, num, speed, press;
+    float lat, lon;
+    int hours[4] = { 0, 6, 12, 18 };
+    const char *name;
+    static const char names[21][10] =
+    { "ALBERTO", "BERYL", "CHRIS", "DEBBY", "ERNESTO", "FLORENCE", "GORDON",
+            "HELENE", "ISAAC", "JOYCE", "KIRK", "LESLIE", "MICHAEL", "NADINE",
+            "OSCAR", "PATTY", "RAFAEL", "SANDY", "TONY", "VALERIE", "WILLIAM" };
+
+    records.reserve(numRecords);
+    locations.reserve(numRecords);
+    NnRand rng;
+    nn_srand(rng, seed);
+    for (i = 0; i < numRecords; i++) {
+        Record record;
+        LatLong latLong;
+        year = 1950 + nn_rand_step(rng) % 55;
+        month = 1 + nn_rand_step(rng) % 12;
+        date = 1 + nn_rand_step(rng) % 28;
+        hour = hours[nn_rand_step(rng) % 4];
+        num = 1 + nn_rand_step(rng) % 28;
+        name = names[nn_rand_step(rng) % 21];
+        int lat_deg = 7 + nn_rand_step(rng) % 63;
+        int lat_frac = nn_rand_step(rng);
+        lat = ((float) lat_deg) + ((float) lat_frac / (float) 0x7fffffff);
+        int lon_deg = nn_rand_step(rng) % 358;
+        int lon_frac = nn_rand_step(rng);
+        lon = ((float) lon_deg) + ((float) lon_frac / (float) 0x7fffffff);
+        speed = 10 + nn_rand_step(rng) % 155;
+        press = nn_rand_step(rng) % 900;
+
+        // upstream: fprintf(fp, "%4d %2d %2d %2d %2d %-9s %5.1f %5.1f %4d %4d\n", ...); loadData keeps the 48 characters
+        // before the newline (fgets(49) + the newline read by fgetc)
+        int len = snprintf(record.recString, sizeof(record.recString), "%4d %2d %2d %2d %2d %-9s %5.1f %5.1f %4d %4d",
+                           year, month, date, hour, num, name, lat, lon, speed, press);
+        if (len != 48) {   // cannot happen for the value ranges above; never a silently different record
+            fprintf(stderr, "error: generated record %d has %d characters instead of 48\n", i, len);
+            exit(1);
+        }
+
+        // parse for lat and long (exactly as loadData)
+        char substr[6];
+
+        for(k=0;k<5;k++) substr[k] = *(record.recString+k+28);
+        substr[5] = '\0';
+        latLong.lat = atof(substr);
+
+        for(k=0;k<5;k++) substr[k] = *(record.recString+k+33);
+        substr[5] = '\0';
+        latLong.lng = atof(substr);
+
+        locations.push_back(latLong);
+        records.push_back(record);
+    }
+    return numRecords;
+}
+
 
 // [HPC-Performance-AI fix] option values are parsed completely: upstream's atoi / atof turned a missing value into
 // a NULL dereference (SIGSEGV) and a malformed one ("abc", "5x", an out-of-range number) silently into 0 or a
@@ -401,6 +380,36 @@ int parseCommandline(int argc, char *argv[], char* filename,int *r,float *lat,fl
     if (strcmp(argv[1], "--help") == 0 ||                                         // upstream: --help crashed
         (argv[1][0] == '-' && strchr(argv[1], 'h') && strspn(argv[1] + 1, "hqt") == strlen(argv[1] + 1)))
       return 1;
+    int first_option = 2;   // the index of the first option after the record source
+    if (strcmp(argv[1], "--gen") == 0) {
+      // [HPC-Performance-AI, Level 1 size tiers 2026-11-24] `--gen <records> [seed]` in place of the file list: the
+      // records are generated in the driver (genData, Rodinia's hurricanegen). An invalid value is exit 2 (return 3).
+      // The seed is the next argument unless that is an option (options start with '-'; a seed is never negative).
+      int n;
+      if (argc < 3 || argv[2][0] == '-') {
+        fprintf(stderr, "error: --gen needs the number of records\n");
+        return 3;
+      }
+      if (nn_parse_int("--gen", argv[2], &n)) return 3;
+      if (n < 1) {
+        fprintf(stderr, "error: --gen needs a positive number of records, got '%s'\n", argv[2]);
+        return 3;
+      }
+      nn_gen_records = n;
+      first_option = 3;
+      if (argc > 3 && argv[3][0] != '-') {
+        char *end;
+        errno = 0;
+        unsigned long s = strtoul(argv[3], &end, 10);
+        if (end == argv[3] || *end != '\0' || errno == ERANGE || s > UINT_MAX || !isdigit((unsigned char)argv[3][0])) {
+          fprintf(stderr, "error: the --gen seed must be an integer 0..%u, got '%s'\n", UINT_MAX, argv[3]);
+          return 3;
+        }
+        nn_gen_seed = (unsigned int)s;
+        first_option = 4;
+      }
+      filename[0] = '\0';
+    } else {
     if (argv[1][0] == '-') {   // upstream took the option as the file name and ignored the real one
       fprintf(stderr, "error: the first argument must be the filelist, got the option %s\n", argv[1]);
       return 2;
@@ -413,12 +422,13 @@ int parseCommandline(int argc, char *argv[], char* filename,int *r,float *lat,fl
       exit(1);
     }
     strcpy(filename, argv[1]);   // fits: strlen(argv[1]) <= NN_PATH_CHARS, filename has NN_PATH_CHARS + 1 bytes
+    }
 
     // [HPC-Performance-AI fix] every argument after the filelist is one of the documented options, matched
     // exactly (upstream looked at the second character only, so "-long" was -lng, "-r5" took the NEXT argument
     // as the count, and an unknown option or a stray positional value -- e.g. "filelist 5 30 90" -- was ignored
     // silently, running another query with the defaults)
-    for(i=2;i<argc;i++) {
+    for(i=first_option;i<argc;i++) {
       const char *a = argv[i], *v;
       if (strcmp(a, "-r") == 0) {             // number of results
         if (!(v = nn_option_value(argc, argv, i)) || nn_parse_int(a, v, r)) return 2;
@@ -460,6 +470,8 @@ void printUsage(){
   printf("$ ./nearestNeighbor filelist.txt -r 5 -lat 30 -lng 90\n");
   printf("\n");
   printf("filename     the filename that lists the data input files\n");
+  printf("--gen [int] [seed]  instead of filename: generate that many records (Rodinia's hurricanegen,\n");
+  printf("             glibc srand(seed) / rand(), default seed 1)\n");
   printf("-r [int]     the number of records to return (default: 10)\n");
   printf("-lat [float] the latitude for nearest neighbors (default: 0)\n");
   printf("-lng [float] the longitude for nearest neighbors (default: 0)\n");

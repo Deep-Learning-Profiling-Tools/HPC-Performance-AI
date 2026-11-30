@@ -4,7 +4,8 @@
 // HPC-Performance-AI correctness switch.
 //
 // This benchmark validates by recomputing the GPU result on the CPU
-// (BenchmarkRunner::Run -> Verify(), gated upstream by verification_mode_).
+// (the driver <backend>/main.cc calls Verify() after the ROI; upstream: BenchmarkRunner::Run,
+// gated by verification_mode_).
 // That CPU reference runs ONLY on an explicit offline request
 // (HPCPERF_CPU_REFERENCE=1; tools/golden/hpcperf_golden.py make uses it once to
 // validate the frozen golden reference); by default verification stays off, the

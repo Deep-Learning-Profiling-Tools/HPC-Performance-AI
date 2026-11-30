@@ -9,10 +9,14 @@ entry:
   kind: binary
   path: build/black_scholes/cuda/black_scholes_cuda
 timing:
-  kind: none
-  status: NEEDS_TIMING_SUPPORT
-  reason: the port exposes no timing option (upstream's benchmark_runner -t timing mode is not wired into the CLI);
-    only the verification line is printed
+  kind: roi
+  scope: 'the ROI log (tools/timing/roi): the one entry cuda/main.cc opens around impl_run (cuda/impl/default.cu),
+    from the generated options in host memory to the call and put prices in host memory -- device allocation, the
+    uploads, the stream, the chunked launches (8 tiles of 256 options each, polled with cudaStreamQuery), the
+    copy-back (Level 1 rule)'
+  reason: 'the default output carries no timer (upstream''s per-Run CPU/GPU activity line and the
+    HPCPERF_L1_PHASE_TIMING phase summary went with the Benchmark framework); the measured time is the ROI of the
+    driver / implementation split (2026-11-24)'
 baseline:
   method: 'call/put prices against the frozen B200 golden reference (`check:` / `golden:` below); the upstream
     CPU implementation (Verify, BlackScholesCPU) runs only once, offline, to validate that reference (tools/golden make)'
@@ -54,11 +58,20 @@ check:
   covers: all
 coverage:
   status: MULTI_INPUT
-  reason: three points of the upstream -x size sweep
+  reason: three size tiers s / m / l (Level 1, 2026-11-24; tools/inputs/README.md "Size tiers")
+tiers:
+  basis: footprint
+  scaled:
+  - options
+  fixed: none (no repetition; the option count is the only size)
+  note: footprint = 12 B x options (rand_array, call_price, put_price floats); the three inputs registered in 2026-10 fall
+    into s / m / l and are kept unchanged
 inputs:
 - id: x1048576
   case: black-scholes
   variant: default
+  tier: s
+  footprint_bytes: 12582912
   source:
     kind: upstream-parameterized
     upstream:
@@ -78,6 +91,8 @@ inputs:
 - id: x4194304
   case: black-scholes
   variant: size
+  tier: m
+  footprint_bytes: 50331648
   source:
     kind: upstream-parameterized
     upstream:
@@ -97,6 +112,8 @@ inputs:
 - id: x16777216
   case: black-scholes
   variant: size
+  tier: l
+  footprint_bytes: 201326592
   source:
     kind: upstream-parameterized
     upstream:

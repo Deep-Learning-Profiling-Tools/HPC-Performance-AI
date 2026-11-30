@@ -42,9 +42,9 @@ fi
 mkdir -p "$TMP/fb/level1"
 rows="$(python3 "$TOOLS/cases.py" resolve --level 1 --build-root "$TMP/fb" --no-env-check all 2>&1 | noise)"
 n1="$(printf '%s\n' "$rows" | /usr/bin/grep -c .)"
-nbad="$(printf '%s\n' "$rows" | awk -F'\t' 'NF!=20' | wc -l)"
+nbad="$(printf '%s\n' "$rows" | awk -F'\t' 'NF!=21' | wc -l)"
 nbm="$(ls -d "$REPO"/level1/*/CMakeLists.txt 2>/dev/null | wc -l)"
-if [ "$nbad" -eq 0 ] && [ "$n1" -ge "$nbm" ]; then ok "1c: level 1 resolves to $n1 cases of 20 fields ($nbm benchmarks)"
+if [ "$nbad" -eq 0 ] && [ "$n1" -ge "$nbm" ]; then ok "1c: level 1 resolves to $n1 cases of 21 fields ($nbm benchmarks)"
 else bad "1c: level 1 resolve: $n1 rows, $nbad malformed"; fi
 if printf '%s\n' "$rows" | awk -F'\t' '$9 ~ /verify\.py|python/' | /usr/bin/grep -q .; then
     bad "1d: a Level 1 case runs a python wrapper instead of the binary"
@@ -113,7 +113,7 @@ PY
 
 echo
 echo "=== 1r: registered inputs (inputs.yaml -> generated cases/level<N>_registry.tsv)"
-pycheck "1r1: registry tables: one case per registered performance input (correctness probes excluded), case == input_id, no drift" <<'PY'
+pycheck "1r1: registry tables: one case per registered performance input (x version; correctness probes excluded), case == input_id (@version), no drift" <<'PY'
 import os, subprocess, sys, glob
 sys.path.insert(0, os.environ["TOOLS"])
 import cases, gen_registry_cases as g
@@ -123,31 +123,33 @@ for lvl, fn in ((1, cases.level1_registry_rows), (2, cases.level2_registry_rows)
     rows, _ = fn("CUDA")
     n = 0
     for f in glob.glob(os.path.join(repo, f"level{lvl}", "*", "inputs.yaml")):
-        out = subprocess.run([sys.executable, os.path.join(repo, "tools/inputs/hpcperf_inputs.py"), "list", os.path.dirname(f)],
-                             capture_output=True, text=True).stdout
-        n += len([l for l in out.splitlines() if l.strip() and "(correctness-probe)" not in l])   # probes are never timed
+        tool = [sys.executable, os.path.join(repo, "tools/inputs/hpcperf_inputs.py")]
+        out = subprocess.run(tool + ["list", os.path.dirname(f)], capture_output=True, text=True).stdout
+        nv = len(subprocess.run(tool + ["versions", os.path.dirname(f)], capture_output=True, text=True).stdout.splitlines())
+        n += max(1, nv) * len([l for l in out.splitlines() if l.strip() and "(correctness-probe)" not in l])   # probes are never timed
     if len(rows) != n:
-        bad.append(f"level {lvl}: {len(rows)} registry cases for {n} registered performance inputs")
-    if any(r["case"] != r["input_id"] or not r["input_id"] for r in rows):
-        bad.append(f"level {lvl}: a registry case without its input id")
+        bad.append(f"level {lvl}: {len(rows)} registry cases for {n} registered performance inputs (x versions)")
+    if any(r["case"] != (f"{r['input_id']}@{r['version']}" if r.get("version") else r["input_id"]) or not r["input_id"] for r in rows):
+        bad.append(f"level {lvl}: a registry case without its input id (and version)")
 if g.check():
     bad.append("drift: " + "; ".join(g.check()))
 print("ALLOK" if not bad else "\n".join(bad))
 PY
-pycheck "1r2: registry Level 1: a compile-time input runs its OWN binary (NPB class A/C), generated data per input id" <<'PY'
+pycheck "1r2: registry Level 1: a compile-time input runs its OWN binary (the NPB class tiers), generated data per input id" <<'PY'
 import os, sys, shlex
 sys.path.insert(0, os.environ["TOOLS"])
 import cases
 rows, _ = cases.level1_registry_rows("CUDA")
 by = {(r["app"], r["case"]): r for r in rows}
 bad = []
-for b in ("cg", "ep", "ft", "is", "mg"):
-    for cls, d in (("class-a", "cuda-classA"), ("class-c", "cuda-classC"), ("class-b", "cuda")):
+NPB = {"cg": ("w", "a", "b"), "ep": ("a", "b", "c"), "ft": ("s", "w", "a"), "mg": ("s", "w", "b")}   # the s / m / l classes
+for b, classes in NPB.items():
+    for c in classes:
+        cls, d = f"class-{c}", ("cuda" if c == "b" else f"cuda-class{c.upper()}")
         exe = shlex.split(by[(b, cls)]["argv"])[0]
         if not exe.endswith(f"/build/{b}/{d}/{b}_cuda"):
             bad.append(f"{b}/{cls} runs {exe}")
-for app, iid, data in (("aes", "plaintext-4mib", "input_4MB.hex"), ("aes", "plaintext-16mib", "input_16MB.hex"),
-                       ("pagerank", "nodes4096", "4096.data"), ("pagerank", "nodes1024", "1024.data")):
+for app, iid, data in (("aes", "plaintext-8mib", "key.hex"), ("aes", "plaintext-192mib", "key.hex")):
     argv = shlex.split(by[(app, iid)]["argv"])
     if not any(a.endswith(data) and os.path.isabs(a) for a in argv):
         bad.append(f"{app}/{iid}: {data} not passed as an absolute path: {argv}")
@@ -211,16 +213,16 @@ os.makedirs(tmp, exist_ok=True)
 for f in os.listdir(cases.CASES):
     shutil.copy(os.path.join(cases.CASES, f), tmp)
 p = os.path.join(tmp, "level1_registry.tsv")
-text = open(p).read().replace("build/cg/cuda-classC/cg_cuda", "build/cg/cuda/cg_cuda", 1)
+text = open(p).read().replace("build/cg/cuda-classW/cg_cuda", "build/cg/cuda/cg_cuda", 1)
 open(p, "w").write(text)
 cases.CASES = tmp
 problems = g.check()
 print("ALLOK" if any("level1_registry.tsv" in m for m in problems) else f"not detected: {problems}")
 PY
-out="$(bash "$TOOLS/measure_level1.sh" --registry --dry-run --no-profile cg/class-a cg/class-c 2>&1 || true)"
-if printf '%s\n' "$out" | /usr/bin/grep -q 'build/cg/cuda-classA/cg_cuda' && printf '%s\n' "$out" | /usr/bin/grep -q 'build/cg/cuda-classC/cg_cuda' \
+out="$(bash "$TOOLS/measure_level1.sh" --registry --dry-run --no-profile cg/class-a cg/class-w 2>&1 || true)"
+if printf '%s\n' "$out" | /usr/bin/grep -q 'build/cg/cuda-classA/cg_cuda' && printf '%s\n' "$out" | /usr/bin/grep -q 'build/cg/cuda-classW/cg_cuda' \
    && printf '%s\n' "$out" | /usr/bin/grep -q 'input    class-a (registry level1/cg/inputs.yaml'; then
-    ok "1r5: registry dry run: class-a / class-c commands name their materialized binaries and the registry input"
+    ok "1r5: registry dry run: class-a / class-w commands name their materialized binaries and the registry input"
 else
     bad "1r5: registry dry run: $(printf '%s\n' "$out" | /usr/bin/grep -E 'command|input' | head -4 | tr '\n' ' ')"
 fi
@@ -616,6 +618,16 @@ C
         fi
     done
     [ -z "$modes_bad" ] && ok "4a: compiles in$modes_ok" || bad "4a: does not compile:$modes_bad"
+    # 4a2. hpcperf_skip_output(): 1 only for HPCPERF_SKIP_OUTPUT set to a value not starting with '0'
+    printf '#include "hpcperf_roi.h"\nint main(void) { return hpcperf_skip_output(); }\n' > "$TMP/t_skip.c"
+    if "$CC_BIN" -std=c99 -Wall -Wextra -I"$TOOLS/roi" "$TMP/t_skip.c" -o "$TMP/t_skip" 2> "$TMP/cc_skip.log"; then
+        s_unset=$(env -u HPCPERF_SKIP_OUTPUT "$TMP/t_skip"; echo $?); s_empty=$(HPCPERF_SKIP_OUTPUT= "$TMP/t_skip"; echo $?)
+        s_zero=$(HPCPERF_SKIP_OUTPUT=0 "$TMP/t_skip"; echo $?); s_one=$(HPCPERF_SKIP_OUTPUT=1 "$TMP/t_skip"; echo $?)
+        [ "$s_unset$s_empty$s_zero$s_one" = 0001 ] && ok "4a2: hpcperf_skip_output() is 0 unset / empty / '0' and 1 for '1'" \
+            || bad "4a2: hpcperf_skip_output unset/empty/0/1 -> $s_unset/$s_empty/$s_zero/$s_one"
+    else
+        bad "4a2: $(head -3 "$TMP/cc_skip.log" | tr '\n' ' ')"
+    fi
     if [ -n "$CXX_BIN" ]; then
         printf '#include "hpcperf_roi.h"\n#include <vector>\nint main() { std::vector<int> v(3); HPCPERF_ROI_BEGIN(); v[0] = 1; HPCPERF_ROI_END(); return 0; }\n' > "$TMP/t_roi.cpp"
         if "$CXX_BIN" -std=c++17 -Wall -Wextra -I"$TOOLS/roi" "$TMP/t_roi.cpp" -o "$TMP/t_roi_cpp" 2> "$TMP/cxx.log"; then
@@ -920,18 +932,27 @@ res="$(. "$TOOLS/lib/collectors.sh"; collector_wrap amd_rocprofv3 /tmp/x 2>/dev/
        echo "$a $b $c ${#COLLECTOR_ARGV[@]} $(backend_env_allow XLA | tr -s ' \n' ' ')")"
 case "$res" in "2 2 0 0 TPU_NAME"*) ok "8b: the measurement side refuses interface-only collectors; XLA allow-list defined" ;;
                *) bad "8b: collector_wrap / backend_env_allow: $res" ;; esac
+res="$(. "$TOOLS/lib/collectors.sh"; unset HPCPERF_NSYS_TRACE HPCPERF_NSYS_SAMPLE
+       collector_wrap nvidia_nsys /tmp/x; echo "${COLLECTOR_ARGV[*]}"
+       HPCPERF_NSYS_SAMPLE=process-tree HPCPERF_NSYS_TRACE=cuda,nvtx,mpi collector_wrap nvidia_nsys /tmp/x
+       echo "${COLLECTOR_ARGV[*]}")"
+case "$res" in
+    *"-t cuda,nvtx -s none --cpuctxsw=none"*"-t cuda,nvtx,mpi --mpi-impl=openmpi -s process-tree --cpuctxsw=none"*)
+        ok "8c: nsys defaults unchanged (-t cuda,nvtx -s none); HPCPERF_NSYS_SAMPLE / HPCPERF_NSYS_TRACE (mpi -> --mpi-impl) override them" ;;
+    *)  bad "8c: collector_wrap nvidia_nsys: $res" ;;
+esac
 
 echo
 echo "=== 9: Level 1 CPU reference is off by default (tools/golden)"
 # Every skip switch of a CPU reference is the golden gate (hpcperf_cpu_reference_enabled: off unless
-# HPCPERF_CPU_REFERENCE=1). lud (L*U residual) and graph_coloring (validity scan) keep the plain
+# HPCPERF_CPU_REFERENCE=1). lud (L*U residual) and binary_search (verify()) keep the plain
 # HPCPERF_SKIP_VERIFY switch: their checks are property checks, not CPU references. No source enables
 # the CPU reference by itself.
 res="$(python3 - "$REPO" <<'PY'
 import glob, os, re, sys
 repo = sys.argv[1]
 defn = re.compile(r"\bhpcperf_skip_verify\s*\(\s*(void)?\s*\)\s*\{")
-keep_old = ("lud", "graph_coloring", "binary_search")   # property checks of the GPU output, not CPU references
+keep_old = ("lud", "binary_search")   # property checks of the GPU output, not CPU references
 defs = bad = 0; notes = []
 for f in sorted(glob.glob(os.path.join(repo, "level1", "*", "*", "*"))):
     if not os.path.isfile(f) or f.split(os.sep)[-2] not in ("cuda", "common", "hip"):
@@ -952,8 +973,44 @@ print(defs, bad, " ".join(notes[:6]))
 PY
 )"
 set -- $res; patched="$1"; nbad="$2"; shift 2; badlog="$*"
-[ "$patched" -ge 20 ] && [ "$nbad" = 0 ] && ok "9a: $patched definitions of the switch; every CPU-reference one is the golden gate (off by default), lud / graph_coloring keep their property-check switch" \
+[ "$patched" -ge 20 ] && [ "$nbad" = 0 ] && ok "9a: $patched definitions of the switch; every CPU-reference one is the golden gate (off by default), lud / binary_search keep their property-check switch" \
                                        || bad "9a: $patched definitions, $nbad not gated by hpcperf_cpu_reference_enabled: $badlog"
+
+# 9b: one uniform set of build flags for every Level 1 benchmark (level1/hpcperf_level1_flags.cmake, decision
+# 2026-11-24): a speed-up must come from the application, never from its compile flags. Every benchmark
+# CMakeLists.txt includes the shared file and sets no flags, definitions, standards, architectures or OpenMP of
+# its own; the one per-benchmark definition allowed is NPB's opt-in PROFILING table (option
+# HPCPERF_NPB_PROFILING, OFF by default, never in a measurement build).
+res="$(python3 - "$REPO" <<'PY'
+import glob, os, re, sys
+repo = sys.argv[1]
+forbidden = re.compile(r"target_compile_options|add_compile_options|add_definitions|add_compile_definitions|"
+                       r"target_link_options|CMAKE_[A-Z]+_FLAGS|CMAKE_[A-Z]+_STANDARD|CMAKE_CUDA_ARCHITECTURES|"
+                       r"CMAKE_BUILD_TYPE|CMAKE_CUDA_HOST_COMPILER|OpenMP|fopenmp|fast.math|-restrict|-Xptxas|-maxrregcount|"
+                       r"COMPILE_FLAGS|COMPILE_OPTIONS|COMPILE_DEFINITIONS|-arch|--gpu-architecture|-lineinfo")
+defs = re.compile(r"target_compile_definitions\s*\(([^)]*)\)")
+n = 0; bad = []
+for f in sorted(glob.glob(os.path.join(repo, "level1", "*", "CMakeLists.txt"))):
+    b = f.split(os.sep)[-2]; n += 1
+    code = "\n".join(l.split("#")[0] for l in open(f).read().splitlines())
+    if code.count("include(hpcperf_level1_flags)") != 1 or "CMAKE_MODULE_PATH ${CMAKE_CURRENT_SOURCE_DIR}/.." not in code:
+        bad.append(b + ": does not include level1/hpcperf_level1_flags.cmake")
+    m = forbidden.search(code)
+    if m:
+        bad.append(f"{b}: sets its own '{m.group(0)}'")
+    for d in defs.findall(code):
+        if not re.fullmatch(r"\s*\w+_cuda\s+PRIVATE\s+PROFILING\s*", d):
+            bad.append(f"{b}: target_compile_definitions({d.strip()})")
+shared = open(os.path.join(repo, "level1", "hpcperf_level1_flags.cmake")).read()
+for need in ('set(CMAKE_CUDA_FLAGS "-use_fast_math")', 'set(CMAKE_CXX_FLAGS "")', "CMAKE_CUDA_HOST_COMPILER"):
+    if need not in shared:
+        bad.append("level1/hpcperf_level1_flags.cmake lacks " + need)
+print(n, len(bad), " | ".join(bad[:6]))
+PY
+)"
+set -- $res; nfiles="$1"; nbad="$2"; shift 2; badlog="$*"
+[ "$nfiles" -ge 40 ] && [ "$nbad" = 0 ] && ok "9b: $nfiles Level 1 CMakeLists.txt use the uniform build flags and set none of their own" \
+                                     || bad "9b: $nfiles CMakeLists.txt, $nbad deviate from the uniform Level 1 build flags: $badlog"
 
 echo
 echo "=== 10: gen_cases.py resolves a working ctest and writes one row per ctest test"
@@ -1085,7 +1142,7 @@ if not amg or sorted(x["case"] for x in amg["cases"]) != ["default", "n128", "n1
 b = [x for x in apps2.get("appb", {}).get("cases", []) if x["case"] == "default"]
 if not b or (b[0]["cells"].get("test-platform") or {}).get("run", {}).get("status") != "roi_missing":
     bad.append("a combination without a successful run does not carry its status")
-if len(D["levels"]["1"]) < 50:
+if len(D["levels"]["1"]) < 45:
     bad.append("Level 1 benchmarks from the case tables are missing")
 if "</script><script>alert" in h or "alert(1)" not in h:
     bad.append("an operation name was not kept as inert JSON text")
@@ -1710,10 +1767,10 @@ PY
 echo "=== 13: Level 3 (the applications' own timers)"
 rows3="$(python3 "$TOOLS/cases.py" resolve --level 3 --no-env-check all 2>&1 | noise)"
 n3="$(printf '%s\n' "$rows3" | /usr/bin/grep -c .)"
-nbad3="$(printf '%s\n' "$rows3" | awk -F'\t' 'NF!=20' | wc -l)"
+nbad3="$(printf '%s\n' "$rows3" | awk -F'\t' 'NF!=21' | wc -l)"
 napps3="$(python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import cases; print(len(cases.level3_apps_in_suite()))' "$TOOLS" 2>&1 | noise)"
 if [ "$nbad3" -eq 0 ] && [ "$n3" -ge "$napps3" ] && [ "$napps3" -gt 0 ]; then
-    ok "13a: level 3 resolves to $n3 cases of 20 fields ($napps3 applications)"
+    ok "13a: level 3 resolves to $n3 cases of 21 fields ($napps3 applications)"
 else bad "13a: level 3 resolve: $n3 rows, $nbad3 malformed, $napps3 apps: $(printf '%s' "$rows3" | head -3)"; fi
 # every case is a declared input of a real run.sh; an undeclared variable in the shell is refused
 out="$(HPCPERF_LAMMPS_STEPS=7 python3 "$TOOLS/cases.py" resolve --level 3 lammps 2>&1 | noise)"
@@ -2352,6 +2409,671 @@ if cl["counts"]["roi_success"] != full["counts"]["roi_success"] or cl["counts"][
     bad.append(f"26y: latest-only counts / records / campaigns {cl['counts']['roi_success']} {cl['records']} {len(bl['campaigns'])}")
 print("ALLOK" if not bad else "\n".join(bad))
 PY
+
+
+# ---- 27. Level 1 measurement hygiene (review of 2026-11-24): stale binaries, unterminated ROIs, isolation, provenance ----
+echo "=== 27: Level 1 measurement hygiene (stale binaries, unterminated ROIs, device isolation, provenance)"
+# 27a. buildcheck.py on a fake repository: which files make an executable stale, and which never do
+FR27="$TMP/br27"
+for f in level1/bx/CMakeLists.txt level1/bx/cuda/main.cu level1/bx/common/util.h level1/bx/data/gen.py level1/bx/hip/main.cpp \
+         level1/bx/reference/a.json level1/bx/README.md level1/bx/inputs.yaml level1/bx/verify.py level1/bx/LICENSE \
+         level1/bx/inputs/npbparams.C.hpp tools/timing/roi/hpcperf_roi.h tools/golden/hpcperf_golden.h level1/hpcperf_level1_flags.cmake; do
+    mkdir -p "$(dirname "$FR27/$f")"; echo x > "$FR27/$f"; touch -d '2026-01-01 00:00:00' "$FR27/$f"
+done
+mkdir -p "$FR27/build/bx/cuda"; EXE27="$FR27/build/bx/cuda/bx_cuda"
+printf '#!/bin/sh\n' > "$EXE27"; chmod +x "$EXE27"; touch -d '2026-06-01 00:00:00' "$EXE27"
+bc27() { python3 "$TOOLS/buildcheck.py" stale --repo "$FR27" "$@" 2>/dev/null; }
+bad27=""
+o="$(bc27 bx "$EXE27")"; rc=$?
+[ "$rc" = 0 ] && case "$o" in fresh:*) ;; *) bad27="$bad27 fresh-text($o)" ;; esac || bad27="$bad27 fresh(rc=$rc $o)"
+for f in level1/bx/README.md level1/bx/hip/main.cpp level1/bx/reference/a.json level1/bx/inputs.yaml level1/bx/verify.py \
+         level1/bx/LICENSE level1/bx/inputs/npbparams.C.hpp; do
+    touch "$FR27/$f"; bc27 bx "$EXE27" >/dev/null || bad27="$bad27 $f-flagged"; touch -d '2026-01-01 00:00:00' "$FR27/$f"
+done
+for f in level1/bx/CMakeLists.txt level1/bx/cuda/main.cu level1/bx/common/util.h level1/bx/data/gen.py \
+         tools/timing/roi/hpcperf_roi.h tools/golden/hpcperf_golden.h level1/hpcperf_level1_flags.cmake; do
+    touch "$FR27/$f"; o="$(bc27 bx "$EXE27")"; rc=$?
+    { [ "$rc" = 1 ] && case "$o" in stale:*"$f"*) true ;; *) false ;; esac; } || bad27="$bad27 $f-missed(rc=$rc)"
+    touch -d '2026-01-01 00:00:00' "$FR27/$f"
+done
+touch "$FR27/level1/bx/hip/main.cpp"
+bc27 --backend HIP bx "$EXE27" >/dev/null; [ $? = 1 ] || bad27="$bad27 hip-tree-not-an-input-of-the-HIP-build"
+touch -d '2026-01-01 00:00:00' "$FR27/level1/bx/hip/main.cpp"
+bc27 bx "$FR27/build/bx/cuda/missing_cuda" >/dev/null; [ $? = 3 ] || bad27="$bad27 missing-exe-not-3"
+[ -z "$bad27" ] && ok "27a: buildcheck: a newer source / CMakeLists / header / data generator / shared ROI-golden header / flag file makes the executable stale (exit 1, named); docs, licence, hip/, reference/, inputs.yaml, verify.py, class headers do not; a missing executable is exit 3" \
+                || bad "27a: buildcheck:$bad27"
+
+# 27b. an NPB class build: the materializer's manifest, and a copy that differs from the sources is stale even when its binary is newer
+mkdir -p "$FR27/tools/inputs" "$FR27/level1/cg/cuda" "$FR27/level1/cg/common" "$FR27/level1/cg/inputs" "$TMP/cmshim27"
+cp "$REPO/tools/inputs/npb_materialize_class.sh" "$FR27/tools/inputs/"
+echo 'project(cg)' > "$FR27/level1/cg/CMakeLists.txt"; echo 'int main(){}' > "$FR27/level1/cg/cuda/cg.cu"
+echo '#define CLASS B' > "$FR27/level1/cg/cuda/npbparams.hpp"; echo 'c' > "$FR27/level1/cg/common/c.cpp"
+echo '#define CLASS C' > "$FR27/level1/cg/inputs/npbparams.C.hpp"
+for f in CMakeLists.txt cuda/cg.cu cuda/npbparams.hpp common/c.cpp inputs/npbparams.C.hpp; do touch -d '2026-01-01 00:00:00' "$FR27/level1/cg/$f"; done
+cat > "$TMP/cmshim27/cmake" <<'EOF'
+#!/bin/sh
+# cmake shim: configure does nothing, --build writes a fake executable named by --target
+if [ "$1" = --build ]; then t="$(echo "$*" | sed 's/.*--target //')"; printf '#!/bin/sh\n' > "$2/$t"; chmod +x "$2/$t"; fi
+exit 0
+EOF
+chmod +x "$TMP/cmshim27/cmake"
+PATH="$TMP/cmshim27:$PATH" bash "$FR27/tools/inputs/npb_materialize_class.sh" cg C >/dev/null 2>&1
+CX27="$FR27/build/cg/cuda-classC"; EXC27="$CX27/cg_cuda"; bad27=""
+o="$(bc27 cg "$EXC27")"; rc=$?
+{ [ "$rc" = 0 ] && case "$o" in *"manifest materialize_manifest.json matches"*) true ;; *) false ;; esac; } || bad27="$bad27 fresh(rc=$rc $o)"
+stale27() {   # stale27 <label> <expected text>: the class build must be stale, naming the expected reason
+    local o rc; o="$(bc27 cg "$EXC27")"; rc=$?
+    { [ "$rc" = 1 ] && case "$o" in *"$2"*) true ;; *) false ;; esac; } || bad27="$bad27 $1(rc=$rc: ${o:0:160})"
+}
+cp "$CX27/src/cuda/cg.cu" "$TMP/cg27.keep"; echo '// edited copy' >> "$CX27/src/cuda/cg.cu"; touch "$EXC27"
+stale27 copy-edited "copy src/cuda/cg.cu differs from level1/cg/cuda/cg.cu"
+stale27 copy-vs-manifest "copy src/cuda/cg.cu differs from materialize_manifest.json"
+cp "$TMP/cg27.keep" "$CX27/src/cuda/cg.cu"; touch "$EXC27"
+echo '// changed source' >> "$FR27/level1/cg/cuda/cg.cu"; touch "$EXC27"            # binary newer, copy now differs from the source
+stale27 source-changed "copy src/cuda/cg.cu differs from level1/cg/cuda/cg.cu"
+echo 'int main(){}' > "$FR27/level1/cg/cuda/cg.cu"; touch -d '2026-01-01 00:00:00' "$FR27/level1/cg/cuda/cg.cu"; touch "$EXC27"
+echo '#define CLASS C /* changed */' > "$FR27/level1/cg/inputs/npbparams.C.hpp"; touch "$EXC27"
+stale27 header-changed "the class header changed since the materialization"
+echo '#define CLASS C' > "$FR27/level1/cg/inputs/npbparams.C.hpp"; touch -d '2026-01-01 00:00:00' "$FR27/level1/cg/inputs/npbparams.C.hpp"; touch "$EXC27"
+echo 'x' > "$CX27/src/cuda/extra.cu"; touch "$EXC27"
+stale27 extra-file "copy src/cuda/extra.cu has no source in level1/cg"
+rm -f "$CX27/src/cuda/extra.cu"; touch "$EXC27"
+touch "$FR27/level1/cg/common/c.cpp"                                                  # same content, newer than the binary
+stale27 source-newer "level1/cg/common/c.cpp"
+touch -d '2026-01-01 00:00:00' "$FR27/level1/cg/common/c.cpp"
+mv "$CX27/materialize_manifest.json" "$TMP/man27.json"
+o="$(bc27 cg "$EXC27")"; rc=$?
+{ [ "$rc" = 0 ] && case "$o" in *"no materialization manifest"*) true ;; *) false ;; esac; } || bad27="$bad27 no-manifest(rc=$rc $o)"
+sed 's/"sha256": "[0-9a-f]\{8\}/"sha256": "00000000/' "$TMP/man27.json" > "$CX27/materialize_manifest.json"
+stale27 manifest-tampered "materialize_manifest.json"
+cp "$TMP/man27.json" "$CX27/materialize_manifest.json"
+o="$(bc27 cg "$EXC27")"; [ $? = 0 ] || bad27="$bad27 restored-not-fresh($o)"
+[ -z "$bad27" ] && ok "27b: NPB class build: manifest matches when fresh; an edited copy, a changed source or class header, an extra copied file, a newer source, a tampered manifest -> stale; no manifest -> judged by the direct comparison" \
+                || bad "27b: class build:$bad27"
+
+# 27c. the engine end to end, without a GPU: measure_case with a fake Level 1 binary, an nvidia-smi shim and a private lock dir
+E27="$TMP/e27"; mkdir -p "$E27/shim" "$E27/bin"; SENT27="$E27/ran"
+mkexe27() {   # mkexe27 <path> ok|unterminated: records that it ran (and CUDA_MODULE_LOADING), writes an ROI log as the markers do
+    cat > "$1" <<EOF
+#!/bin/sh
+echo "ran CUDA_MODULE_LOADING=\${CUDA_MODULE_LOADING:-unset}" >> "$SENT27"
+log="\$HPCPERF_ROI_LOG.\$\$"
+printf '# hpcperf-roi-log 2\npid %s\nrank 0\nargv ["x"]\nB 1000 2000\n' "\$\$" > "\$log"
+if [ "$2" = ok ]; then printf 'E 501000 502000\n' >> "\$log"; else printf 'U 501000 502000\n' >> "\$log"; fi
+exit 0
+EOF
+    chmod +x "$1"
+}
+cat > "$E27/shim/nvidia-smi" <<EOF
+#!/bin/sh
+case "\$*" in
+  *--query-gpu=index,uuid*) printf '0, GPU-aaaa-0000\n1, GPU-bbbb-1111\n' ;;
+  *--query-compute-apps*)   cat "$E27/apps" 2>/dev/null ;;
+esac
+exit 0
+EOF
+chmod +x "$E27/shim/nvidia-smi"
+mc27() {   # mc27 <exe> <run id> [nvidia-smi]: one Level 1 case through the engine (1 warm-up + 2 clean, no profiler)
+    ( LEVEL=1; . "$TOOLS/lib/engine.sh" >/dev/null 2>&1
+      RAW_ROOT="$E27/raw" RUN_ID="$2" PLATFORM_ID=test-platform COLLECTOR=none COLLECTOR_VERSION=- ENV_SCRIPT_ABS=""
+      DEVICE_JSON='{"schema":"hpcperf-device-1","device":{"vendor":"test","platform_id":"test-platform"},"host":{}}'
+      BINDPROBE_SO="" BINDPROBE_ID=none WARMUP_RUNS=1 CLEAN_RUNS=2 PROFILED_RUNS=0 SKIP_VERIFY=1
+      LOCK_DIR="$E27/locks" LOCK_WAIT_S=1 NVIDIA_SMI="${3:-$E27/shim/nvidia-smi}"
+      export CUDA_VISIBLE_DEVICES=0 CUDA_MODULE_LOADING=LAZY
+      measure_case 1 daxpy t27 CUDA - "$E27" 60 - "$1" - - - - - - outside - - - yes ) > "$E27/$2.out" 2>&1
+    sed -n 's/^status=//p' "$E27/raw/level1/daxpy/t27/$2/run_meta.txt" 2>/dev/null | tail -1
+}
+nran27() { cat "$SENT27" 2>/dev/null | /usr/bin/grep -c .; }
+mkexe27 "$E27/bin/fresh_cuda" ok; mkexe27 "$E27/bin/unterm_cuda" unterminated
+cp "$E27/bin/fresh_cuda" "$E27/bin/old_cuda"; touch -d '2000-01-01 00:00:00' "$E27/bin/old_cuda"
+: > "$E27/apps"; rm -f "$SENT27"
+s_ok="$(mc27 "$E27/bin/fresh_cuda" r27ok)"; n_ok="$(nran27)"; eager="$(cat "$SENT27" 2>/dev/null | /usr/bin/grep -c 'CUDA_MODULE_LOADING=EAGER')"
+locks_left="$(ls -A "$E27/locks"/* 2>/dev/null | wc -l)"
+rm -f "$SENT27"; s_stale="$(mc27 "$E27/bin/old_cuda" r27stale)"; n_stale="$(nran27)"
+echo "4242, GPU-aaaa-0000" > "$E27/apps"; rm -f "$SENT27"
+s_busy="$(mc27 "$E27/bin/fresh_cuda" r27busy)"; n_busy="$(nran27)"
+echo "4242, GPU-bbbb-1111" > "$E27/apps"; rm -f "$SENT27"
+s_other="$(mc27 "$E27/bin/fresh_cuda" r27other)"
+: > "$E27/apps"; rm -f "$SENT27"
+s_unt="$(mc27 "$E27/bin/unterm_cuda" r27unt)"
+s_nosmi="$(mc27 "$E27/bin/fresh_cuda" r27nosmi "$E27/no-such-nvidia-smi")"
+bad27=""
+[ "$s_ok" = ok ] && [ "$n_ok" = 3 ] && [ "$eager" = 3 ] || bad27="$bad27 ok(status=$s_ok runs=$n_ok eager=$eager)"
+[ "$locks_left" = 0 ] || bad27="$bad27 locks-not-released($locks_left)"
+[ "$s_stale" = stale_binary ] && [ "$n_stale" = 0 ] && [ ! -d "$E27/raw/level1/daxpy/t27/r27stale/clean.0" ] || bad27="$bad27 stale(status=$s_stale runs=$n_stale)"
+[ "$s_busy" = gpu_busy ] && [ "$n_busy" = 0 ] && /usr/bin/grep -q '^foreign=4242@GPU-aaaa-0000$' "$E27/raw/level1/daxpy/t27/r27busy/warmup.0/isolation.txt" 2>/dev/null \
+    || bad27="$bad27 busy(status=$s_busy runs=$n_busy)"
+[ "$s_other" = ok ] || bad27="$bad27 process-on-another-gpu(status=$s_other)"
+[ "$s_unt" = roi_unterminated ] || bad27="$bad27 unterminated(status=$s_unt)"
+[ "$s_nosmi" = ok ] && /usr/bin/grep -q '^foreign_check=unavailable$' "$E27/raw/level1/daxpy/t27/r27nosmi/clean.0/isolation.txt" 2>/dev/null || bad27="$bad27 no-nvidia-smi(status=$s_nosmi)"
+[ -z "$bad27" ] && ok "27c: engine: a fresh fake binary runs 1+2 times under CUDA_MODULE_LOADING=EAGER (caller: LAZY) and releases its locks; stale -> stale_binary, never run; a foreign process on the visible GPU -> gpu_busy, never run (one on another GPU does not count); an unended ROI -> roi_unterminated; no nvidia-smi -> runs, check unavailable" \
+                || bad "27c: engine:$bad27 ($(tail -2 "$E27/r27ok.out" 2>/dev/null | tr '\n' ' '))"
+
+# 27d. device locks: another live measurement's lock is waited for, then refused; a dead owner's lock is reclaimed
+LD27="$E27/locks/$(hostname -s 2>/dev/null || echo localhost)/gpu-GPU-aaaa-0000"; mkdir -p "$LD27"
+sleep 60 & SP27=$!
+printf 'pid=%s\nstart=%s\nrun_id=other\ncase=x\n' "$SP27" "$(sed 's/.*) //' "/proc/$SP27/stat" | awk '{print $20}')" > "$LD27/owner"
+s_live="$(mc27 "$E27/bin/fresh_cuda" r27live)"
+kill "$SP27" 2>/dev/null; wait "$SP27" 2>/dev/null
+s_dead="$(mc27 "$E27/bin/fresh_cuda" r27dead)"                 # the same lock, its owner now dead: reclaimed
+mkdir -p "$LD27"; printf 'pid=%s\nstart=1\nrun_id=reused\ncase=x\n' "$$" > "$LD27/owner"     # a live pid with another start time: reused
+s_reuse="$(mc27 "$E27/bin/fresh_cuda" r27reuse)"
+if [ "$s_live" = gpu_busy ] && /usr/bin/grep -q 'lock_note=device lock gpu-GPU-aaaa-0000 held by pid=' "$E27/raw/level1/daxpy/t27/r27live/warmup.0/isolation.txt" 2>/dev/null \
+   && [ "$s_dead" = ok ] && [ "$s_reuse" = ok ] && [ ! -e "$LD27" ]; then
+    ok "27d: a live owner's lock is waited for (--lock-wait) and then refused (gpu_busy, named); a dead or reused owner's lock is reclaimed"
+else bad "27d: locks: live=$s_live dead=$s_dead reuse=$s_reuse"; fi
+
+# 27e. the records: engine settings, ROI rule, build-flag hash, dirty-tree hash, isolation (null without nvidia-smi)
+python3 "$TOOLS/summarize.py" --raw-root "$E27/raw" --out-root "$E27/res" --no-report >/dev/null 2>&1
+pycheck "27e: records carry engine_env, roi_rule, build_flags_sha256, git_dirty_hash, isolation; unavailable check -> null + caveat; statuses kept" <<'PY'
+import glob, json, os, re
+T = os.path.join(os.environ["TMP"], "e27", "res", "level1", "daxpy", "t27")
+rec = {os.path.basename(p)[:-5]: json.load(open(p)) for p in glob.glob(os.path.join(T, "*.json"))}
+bad = []
+ok = rec.get("r27ok")
+if not ok:
+    bad.append(f"no record r27ok ({sorted(rec)})")
+else:
+    m, pv = ok["measurement"], ok["provenance"]
+    if ok["status"] != "ok" or len(ok["roi"]["runs_s"]) != 2: bad.append(f"ok record {ok['status']} {ok['roi']['runs_s']}")
+    if "CUDA_MODULE_LOADING=EAGER" not in (m.get("engine_env") or []) or "HPCPERF_SKIP_VERIFY=1" not in (m.get("engine_env") or []) \
+            or "HPCPERF_SKIP_OUTPUT=1" not in (m.get("engine_env") or []):
+        bad.append(f"engine_env {m.get('engine_env')}")
+    if m.get("roi_rule") != "level1-2026-11-09": bad.append(f"roi_rule {m.get('roi_rule')}")
+    if not re.fullmatch(r"[0-9a-f]{64}", pv.get("build_flags_sha256") or ""): bad.append(f"build_flags_sha256 {pv.get('build_flags_sha256')}")
+    if not re.fullmatch(r"clean|[0-9a-f]{64}", pv.get("git_dirty_hash") or ""): bad.append(f"git_dirty_hash {pv.get('git_dirty_hash')}")
+    iso = m.get("isolation") or {}
+    if iso.get("foreign_process_check") != "ok" or sorted(iso.get("runs") or {}) != ["clean.0", "clean.1", "warmup.0"] or iso.get("devices") != ["GPU-aaaa-0000"]:
+        bad.append(f"isolation {iso}")
+    if not (m.get("build_check") or "").startswith("fresh:"): bad.append(f"build_check {m.get('build_check')}")
+for rid, st in (("r27stale", "stale_binary"), ("r27busy", "gpu_busy"), ("r27unt", "roi_unterminated"), ("r27live", "gpu_busy")):
+    if (rec.get(rid) or {}).get("status") != st: bad.append(f"{rid} status {(rec.get(rid) or {}).get('status')} (want {st})")
+ns = rec.get("r27nosmi") or {}
+iso = (ns.get("measurement") or {}).get("isolation") or {}
+if iso.get("foreign_process_check") is not None or "foreign_process_check" not in iso:
+    bad.append(f"no nvidia-smi: foreign_process_check {iso.get('foreign_process_check')!r} (must be null, never ok)")
+if not any("foreign compute-process check could not run" in c for c in ns.get("caveats") or []):
+    bad.append("no nvidia-smi: not caveated")
+if (rec.get("r27busy") or {}).get("roi", {}).get("wall_s") is not None: bad.append("a refused case has an ROI time")
+print("ALLOK" if not bad else "\n".join(bad))
+PY
+
+# 27f. an ROI that begins and never ends is no sample: summarize (status roi_unterminated, the run excluded) and the engine helpers
+mkraw "$TMP/raw27/level2/appu/default/r1" none 1 "Rate: 1"
+printf '# hpcperf-roi-log 2\npid 9\nrank 0\nargv ["x"]\nB 0 1000100000\nU 3000 1000103000\n' > "$TMP/raw27/level2/appu/default/r1/clean.1/roi.9"
+mkdir -p "$TMP/raw27/level2/appu/default/r1/warmup.0"; echo "start_ns=1 end_ns=2 rc=0" > "$TMP/raw27/level2/appu/default/r1/warmup.0/run.txt"
+printf '# hpcperf-roi-log 2\npid 8\nrank 0\nargv ["x"]\nB 0 1000100000\nE 900 1000100900\nB 1000 1000101000\n' > "$TMP/raw27/level2/appu/default/r1/warmup.0/roi.8"
+python3 "$TOOLS/summarize.py" --raw-root "$TMP/raw27" --out-root "$TMP/res27" --no-report >/dev/null 2>&1
+pycheck "27f: summarize: a U line (or a B without E) -> roi_unterminated, that run is not a sample, the warm-up's unended ROI is null" <<'PY'
+import glob, json, os
+bad = []
+p = glob.glob(os.path.join(os.environ["TMP"], "res27", "level2", "appu", "default", "*.json"))
+r = json.load(open(p[0])) if p else {}
+if r.get("status") != "roi_unterminated": bad.append(f"status {r.get('status')}")
+if (r.get("roi") or {}).get("runs_s") != [0.0005]: bad.append(f"runs_s {(r.get('roi') or {}).get('runs_s')} (the unended run counted)")
+if (r.get("roi") or {}).get("warmup_runs_s") != [None]: bad.append(f"warmup_runs_s {(r.get('roi') or {}).get('warmup_runs_s')}")
+if not any("clean.1" in c and "roi_unterminated" in c for c in r.get("caveats") or []): bad.append("not caveated with the run")
+print("ALLOK" if not bad else "\n".join(bad))
+PY
+res="$(LEVEL=1 bash -c '. "$1/lib/engine.sh" 2>/dev/null; roi_unterminated "$2" && echo U; roi_seconds "$2"; roi_unterminated "$3" || echo T; roi_seconds "$3"' _ \
+       "$TOOLS" "$TMP/raw27/level2/appu/default/r1/clean.1" "$TMP/raw27/level2/appu/default/r1/clean.0" 2>&1 | noise | tr '\n' ' ')"
+[ "$res" = "U unterminated T 0.000500 " ] && ok "27g: engine: roi_unterminated / roi_seconds see the unended ROI (no 0 s sample)" \
+                                         || bad "27g: engine helpers: '$res'"
+
+# 27h. provenance: git_dirty_hash of the app's paths (clean, a tracked change, an untracked file; other paths ignored), flag-file hash
+G27="$TMP/g27"; mkdir -p "$G27/level1/bx" "$G27/level1/other" "$G27/tools/timing/roi" "$G27/tools/golden"
+echo a > "$G27/level1/bx/a.cu"; echo o > "$G27/level1/other/o.cu"; echo f > "$G27/level1/hpcperf_level1_flags.cmake"
+echo r > "$G27/tools/timing/roi/hpcperf_roi.h"; echo g > "$G27/tools/golden/hpcperf_golden.h"
+git -C "$G27" init -q 2>/dev/null && git -C "$G27" add -A 2>/dev/null \
+    && git -C "$G27" -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false commit -qm init 2>/dev/null
+pv27() { python3 "$TOOLS/buildcheck.py" provenance --repo "$G27" --level "$1" "$2" 2>/dev/null | sed -n "s/^$3=//p"; }
+h0="$(pv27 1 bx git_dirty_hash)"; echo o2 > "$G27/level1/other/o.cu"; h_other="$(pv27 1 bx git_dirty_hash)"
+echo a2 > "$G27/level1/bx/a.cu"; h1="$(pv27 1 bx git_dirty_hash)"; echo a3 > "$G27/level1/bx/a.cu"; h2="$(pv27 1 bx git_dirty_hash)"
+echo n > "$G27/level1/bx/new.cu"; h3="$(pv27 1 bx git_dirty_hash)"
+fl="$(pv27 1 bx build_flags_sha256)"; fl2="$(pv27 2 bx build_flags_sha256)"
+if [ "$h0" = clean ] && [ "$h_other" = clean ] && [ ${#h1} = 64 ] && [ "$h1" != "$h2" ] && [ ${#h3} = 64 ] && [ "$h3" != "$h2" ] \
+   && [ "$fl" = "$(sha256sum "$G27/level1/hpcperf_level1_flags.cmake" | cut -d' ' -f1)" ] && [ "$fl2" = "-" ]; then
+    ok "27h: provenance: git_dirty_hash clean / per change / with an untracked file, other benchmarks ignored; build_flags_sha256 = sha256 of the flag file (Level 1 only)"
+else bad "27h: provenance h0=$h0 other=$h_other h1=${h1:0:8} h2=${h2:0:8} h3=${h3:0:8} flags=${fl:0:8}/$fl2"; fi
+
+# 27i. "vs previous" never chains records of another ROI rule or other build flags (registry view, config of a group, case-table view)
+pycheck "27i: the comparison key holds the ROI rule and the build-flag hash" <<'PY'
+import os, sys
+sys.path.insert(0, os.environ["TOOLS"])
+import report, registry_view as RV
+def rec(rule, flags, rid="r1"):
+    return {"level": 2, "app": "zz27", "case": "default", "platform": "p27", "run_id": rid, "utc": rid, "status": "ok",
+            "roi": {"wall_s": 1.0}, "measurement": {"protocol": {"warmup_runs": 1}, "roi_rule": rule},
+            "placement": {}, "provenance": {"build_flags_sha256": flags}}
+k = lambda r: report._protocol_key({"records": [r]})
+bad = []
+if k(rec("level1-2026-11-09", "a")) == k(rec(None, "a")): bad.append("ROI rule not in the protocol key")
+if k(rec("level1-2026-11-09", "a")) == k(rec("level1-2026-11-09", "b")): bad.append("build flags not in the protocol key")
+if k(rec("x", "a")) != k(rec("x", "a")): bad.append("equal records differ")
+if RV._config(rec("x", "a")) == RV._config(rec("y", "a")) or RV._config(rec("x", "a")) == RV._config(rec("x", "b")):
+    bad.append("registry_view._config does not separate ROI rule / flags")
+if len(RV.CONFIG_FIELDS) != len(RV._config(rec("x", "a"))): bad.append("CONFIG_FIELDS out of step with _config")
+def prev(recs):
+    d = report.build_data(recs)
+    for a in d["levels"]["2"]:
+        for c in a["cases"]:
+            if a["app"] == "zz27":
+                return c["cells"]["p27"]["prev"]
+p1 = prev([rec("A", None, "r1"), rec("B", None, "r2"), rec("B", None, "r3")])
+p2 = prev([rec("A", None, "r1"), rec("A", None, "r2"), rec("B", None, "r3")])
+if not p1 or p1["run_id"] != "r2": bad.append(f"case view prev under the same rule: {p1}")
+if p2 is not None: bad.append(f"case view chained across an ROI-rule change: {p2}")
+print("ALLOK" if not bad else "\n".join(bad))
+PY
+
+# 27j. the verify_vs_roi=none caveat is level-specific (Level 1: golden references outside the binary, no validate.sh)
+mkraw "$TMP/raw27b/level2/lone/default/r1" none 1 "x"
+sed -i -e 's/^level=2$/level=1/' -e 's/^verify_vs_roi=outside$/verify_vs_roi=none/' "$TMP/raw27b/level2/lone/default/r1/run_meta.txt"
+mkdir -p "$TMP/raw27b/level1"; mv "$TMP/raw27b/level2/lone" "$TMP/raw27b/level1/"
+python3 "$TOOLS/summarize.py" --raw-root "$TMP/raw27b" --out-root "$TMP/res27b" --no-report >/dev/null 2>&1
+c27="$(cat "$TMP"/res27b/level1/lone/default/*.json 2>/dev/null)"
+case "$c27" in *"golden reference"*) case "$c27" in *validate.sh*) bad "27j: the Level 1 'none' caveat still names validate.sh" ;;
+                                                   *) ok "27j: Level 1 verify_vs_roi=none: the caveat names the golden reference outside the binary, not validate.sh" ;; esac ;;
+               *) bad "27j: Level 1 verify_vs_roi=none caveat missing" ;; esac
+
+# 27k. front-ends: refusals, no default build root, initialised protocol variables, dry-run verdicts and collector
+dr27() { bash "$TOOLS/measure_level1.sh" "$@" 2>&1 | noise; }
+mkdir -p "$TMP/fb27/level1/daxpy"; printf '#!/bin/sh\n' > "$TMP/fb27/level1/daxpy/daxpy_cuda"; chmod +x "$TMP/fb27/level1/daxpy/daxpy_cuda"
+touch -d '2000-01-01 00:00:00' "$TMP/fb27/level1/daxpy/daxpy_cuda"
+bad27=""
+case "$(dr27 --dry-run daxpy)" in *"pass --build-root"*) ;; *) bad27="$bad27 implicit-build-root" ;; esac
+case "$(dr27 --registry --build-root "$TMP/fb27" --dry-run all)" in *"--build-root is not used with --registry"*) ;; *) bad27="$bad27 registry+build-root" ;; esac
+case "$(python3 "$TOOLS/cases.py" resolve --level 1 --registry --build-root "$TMP/fb27" all 2>&1)" in *"not used with --registry"*) ;; *) bad27="$bad27 cases.py-registry+build-root" ;; esac
+case "$(dr27 --registry --backend HIP --dry-run all)" in *"CUDA executables only"*) ;; *) bad27="$bad27 HIP-front-end" ;; esac
+case "$(python3 "$TOOLS/cases.py" resolve --level 1 --build-root "$TMP/fb27" --backend HIP --no-env-check all 2>&1)" in *"CUDA executables only"*) ;; *) bad27="$bad27 HIP-cases.py" ;; esac
+case "$(python3 "$TOOLS/cases.py" resolve --level 1 --registry --backend HIP --no-env-check all 2>&1)" in *"CUDA executables only"*) ;; *) bad27="$bad27 HIP-cases.py-registry" ;; esac
+case "$(dr27 --registry --lock-wait soon --dry-run all)" in *"--lock-wait must be a number"*) ;; *) bad27="$bad27 lock-wait" ;; esac
+o27="$(env LOCK_DIR=/planted/locks RESULTS_ROOT=/planted/res bash "$TOOLS/measure_level1.sh" --build-root "$TMP/fb27" --dry-run daxpy 2>&1 | noise)"
+case "$o27" in *"STALE_BINARY (would be refused)"*) ;; *) bad27="$bad27 dry-run-stale-verdict" ;; esac
+case "$o27" in *"1 stale_binary"*) ;; *) bad27="$bad27 dry-run-summary" ;; esac
+case "$o27" in *"collector=auto (resolved at run time)"*) ;; *) bad27="$bad27 dry-run-collector" ;; esac
+case "$o27" in *"no profiler for"*) bad27="$bad27 dry-run-claims-no-profiler" ;; esac
+case "$o27" in *"CUDA_MODULE_LOADING=EAGER"*) ;; *) bad27="$bad27 L1-no-EAGER" ;; esac
+case "$o27" in *"HPCPERF_SKIP_OUTPUT=1"*) ;; *) bad27="$bad27 L1-no-SKIP_OUTPUT" ;; esac
+case "$(bash "$TOOLS/measure_level2.sh" --dry-run --collector none amg2023/default 2>&1 | noise)" in *HPCPERF_SKIP_OUTPUT*) bad27="$bad27 L2-SKIP_OUTPUT" ;; esac
+case "$o27" in *"/planted/locks"*) bad27="$bad27 LOCK_DIR-from-caller" ;; *"(build/timing/.locks)"*) ;; *) bad27="$bad27 no-isolate-line" ;; esac
+case "$(bash "$TOOLS/measure_level2.sh" --dry-run --collector none amg2023/default 2>&1 | noise)" in *CUDA_MODULE_LOADING=EAGER*) bad27="$bad27 L2-EAGER" ;; esac
+for M in measure_level1.sh measure_level2.sh measure_level3.sh; do
+    pre="$(sed -n '1,/lib\/engine.sh"$/p' "$TOOLS/$M")"
+    for v in RESULTS_ROOT SUMMARIZE FORCE_PROFILE PROFILE_TIMEOUT_FACTOR BIND_POLICY BIND_PROBE LOCK_DIR LOCK_WAIT_S NVIDIA_SMI COLLECTOR RAW_ROOT; do
+        # the initialisation lines (column 0, before the engine is sourced) -- not the option parser's assignments
+        printf '%s\n' "$pre" | /usr/bin/grep -E '^[A-Z_]+=' | /usr/bin/grep -qE "(^|[[:space:]])$v=" || bad27="$bad27 $M:$v-not-initialised"
+    done
+done
+[ -z "$bad27" ] && ok "27k: front-ends: no default build root, --registry + --build-root and HIP refused (front-end and cases.py), --lock-wait checked; the dry run prints STALE_BINARY + the summary, collector auto unresolved, EAGER for Level 1 only; every protocol variable initialised by each front-end (none from the caller)" \
+                || bad "27k: front-ends:$bad27"
+
+# 27l. cases.py check: verify_vs_roi values, roi_excludes vs EXCLUDE markers, the device context before the ROI (negative fixtures)
+pycheck "27l: level1_source_problems refuses bad verify_vs_roi, excludes without / with markers, BEGIN before cudaFree(0), helpers called before it, no context call" <<'PY'
+import os, sys
+sys.path.insert(0, os.environ["TOOLS"])
+import cases
+T = os.path.join(os.environ["TMP"], "src27")
+def bench(name, text, hip=None):
+    os.makedirs(os.path.join(T, "level1", name, "cuda"), exist_ok=True)
+    open(os.path.join(T, "level1", name, "cuda", "main.cu"), "w").write(text)
+    if hip is not None:
+        os.makedirs(os.path.join(T, "level1", name, "hip"), exist_ok=True)
+        open(os.path.join(T, "level1", name, "hip", "main.cpp"), "w").write(hip)
+def app(name, excl="", verify="outside", backends="cuda"):
+    return {name: {"app": name, "backends": backends, "roi_excludes": excl, "verify_vs_roi": verify, "_where": name}}
+good = "int main(){ load(); cudaFree(0); HPCPERF_ROI_BEGIN_SYNC(); run(); HPCPERF_ROI_END_SYNC(); }\n"
+helper = "template <typename T>\nvoid bs(int n) {\n  HPCPERF_ROI_BEGIN_SYNC();\n  HPCPERF_ROI_END_SYNC();\n}\n"
+bench("ok1", good)
+bench("ok2", helper + "int main(){ cudaFree(0); bs<float>(1); }\n")
+bench("ok3", "void init(){ cudaFree(0); }\nint main(){ init(); HPCPERF_ROI_BEGIN(); }\n// HPCPERF_ROI_EXCLUDE_BEGIN() in a comment\n")
+bench("ok4", "#if X\nint main(){ {\n#else\nint main(){ {\n#endif\n cudaFree(0); HPCPERF_ROI_BEGIN(); HPCPERF_ROI_EXCLUDE_BEGIN(); HPCPERF_ROI_EXCLUDE_END(); } }\n",
+      hip="int main(){ hipFree(0); HPCPERF_ROI_BEGIN(); HPCPERF_ROI_EXCLUDE_BEGIN(); HPCPERF_ROI_EXCLUDE_END(); }\n")
+bench("late", "int main(){ HPCPERF_ROI_BEGIN_SYNC(); cudaFree(0); }\n")
+bench("early", helper + "int main(){ bs<float>(1); cudaFree(0); bs<float>(2); }\n")
+bench("noctx", "int main(){ /* cudaFree(0); */ HPCPERF_ROI_BEGIN_SYNC(); }\n")
+bench("hipnoexcl", "int main(){ cudaFree(0); HPCPERF_ROI_BEGIN(); HPCPERF_ROI_EXCLUDE_BEGIN(); HPCPERF_ROI_EXCLUDE_END(); }\n",
+      hip="int main(){ hipFree(0); HPCPERF_ROI_BEGIN(); }\n")
+bad = []
+P = lambda apps: cases.level1_source_problems(apps, T)
+for a in (app("ok1"), app("ok2"), app("ok3"), app("ok4", excl="printing", verify="excluded", backends="cuda,hip")):
+    if P(a): bad.append(f"false positive: {P(a)}")
+for a, want in ((app("ok1", verify="sometimes"), "verify_vs_roi 'sometimes'"),
+                (app("ok1", verify="excluded"), "excluded needs roi_excludes"),
+                (app("ok4", backends="cuda"), "EXCLUDE markers in cuda/main.cu"),
+                (app("ok1", excl="printing"), "has no EXCLUDE marker"),
+                (app("hipnoexcl", excl="printing", backends="cuda,hip"), "(hip) has no EXCLUDE marker"),
+                (app("late"), "HPCPERF_ROI_BEGIN before the device context"),
+                (app("early"), "bs: its HPCPERF_ROI_BEGIN is not reached only through calls made after"),
+                (app("noctx"), "no cudaFree(0) / hipFree(0) call"),
+                (app("ok1", backends="cuda,hip"), "backend hip listed")):
+    got = P(a)
+    if not any(want in g for g in got): bad.append(f"{list(a)[0]}: expected {want!r}, got {got}")
+print("ALLOK" if not bad else "\n".join(bad))
+PY
+
+# ---- 28. versions: several implementations of one Level 1 task, one executable per version (2026-11-24) ----
+echo "=== 28: versions (inputs.yaml versions:, <input_id>@<version>, never pooled)"
+# A fake repository with a versioned benchmark vb (k1, k2; inputs a, b) and an unversioned one (ux). The executables
+# write an ROI log as the markers do (exe / cwd / argv lines, one entry of 0.5 ms).
+V28="$TMP/v28"; FV="$V28/repo"; export FV V28
+mkdir -p "$FV/level1/vb/cuda/impl" "$FV/level1/ux/cuda" "$FV/build/vb/cuda" "$FV/build/ux/cuda" "$FV/tools/inputs" "$V28/shim"
+: > "$FV/hpcperf_env.sh"; cp "$REPO/tools/inputs/hpcperf_inputs.py" "$FV/tools/inputs/"
+echo 'project(vb)' > "$FV/level1/vb/CMakeLists.txt"; echo '// driver' > "$FV/level1/vb/cuda/main.cu"
+echo '// k1' > "$FV/level1/vb/cuda/impl/k1.cu"; echo '// k2' > "$FV/level1/vb/cuda/impl/k2.cu"; echo '// ux' > "$FV/level1/ux/cuda/main.cu"
+cat > "$FV/level1/vb/inputs.yaml" <<'EOF'
+schema: hpcperf-inputs-1
+benchmark: vb
+level: 1
+selector: null
+default_input: a
+entry:
+  kind: binary
+  path: build/vb/cuda/vb_{version}_cuda
+versions:
+  - {id: k1, impl: cuda/impl/k1.cu, outputs: [r.k1], summary: first kernel}
+  - {id: k2, impl: cuda/impl/k2.cu, outputs: [r.k2], summary: second kernel}
+timing: {scope: 'the ROI markers (Level 1 rule)', kind: roi}
+baseline:
+  quantities:
+    - {name: pass_marker, regex: '^PASS$', compare: {rule: present}}
+inputs:
+  - {id: a, case: c, variant: default, source: {kind: custom, derivation: test}, params: {n: 1}, args: ['7'], backends_validated: []}
+  - {id: b, case: c, variant: size, source: {kind: custom, derivation: test}, params: {n: 2}, args: ['9'], backends_validated: []}
+EOF
+for f in CMakeLists.txt cuda/main.cu cuda/impl/k1.cu cuda/impl/k2.cu inputs.yaml; do touch -d '2026-01-01 00:00:00' "$FV/level1/vb/$f"; done
+touch -d '2026-01-01 00:00:00' "$FV/level1/ux/cuda/main.cu"
+for x in vb/cuda/vb_k1_cuda vb/cuda/vb_k2_cuda ux/cuda/ux_cuda; do
+cat > "$FV/build/$x" <<EOF
+#!/bin/sh
+echo "ran \$(basename "\$0")" >> "$V28/ran"
+a=""; for x in "\$@"; do a="\$a, \\"\$x\\""; done
+printf '# hpcperf-roi-log 2\\npid %s\\nrank 0\\nexe %s\\ncwd %s\\nargv ["%s"%s]\\nB 1000 2000\\nE 501000 502000\\n' "\$\$" "\$(readlink -f "\$0")" "\$(pwd -P)" "\$0" "\$a" > "\$HPCPERF_ROI_LOG.\$\$"
+echo PASS
+EOF
+chmod +x "$FV/build/$x"
+done
+cat > "$V28/shim/nvidia-smi" <<'EOF'
+#!/bin/sh
+case "$*" in *--query-gpu=index,uuid*) printf '0, GPU-aaaa-0000\n' ;; esac
+exit 0
+EOF
+chmod +x "$V28/shim/nvidia-smi"
+
+pycheck "28a: gen_registry_cases: one row per input x version (case <input_id>@<version>, the version's executable, input_id unchanged, version column); cases.py reads them back; a hand edit of case / version refused" <<'PY'
+import os, sys, shutil
+sys.path.insert(0, os.environ["TOOLS"])
+import cases, gen_registry_cases as g
+FV, T = os.environ["FV"], os.path.join(os.environ["V28"], "cases_a"); os.makedirs(T, exist_ok=True)
+bad = []
+g.REPO = FV
+rows = g.level1_rows()
+got = [(r["case"], r["input_id"], r["version"], r["exe"], r["cwd"]) for r in rows]
+want = [(f"{i}@{v}", i, v, "{REPO}/build/vb/cuda/vb_%s_cuda" % v, "{REPO}/build/vb/cuda") for i in ("a", "b") for v in ("k1", "k2")]
+if got != want: bad.append(f"rows {got}")
+open(os.path.join(T, "level1_apps.tsv"), "w").write("vb\ttest\tcuda\t-\toutside\t-\t-\n")
+text = g.render(g.L1_FILE, 1, g.L1_COLS, rows)
+open(os.path.join(T, "level1_registry.tsv"), "w").write(text)
+cases.CASES = T
+rr, _ = cases.level1_registry_rows("CUDA")
+if [(r["case"], r["input_id"], r["version"], os.path.basename(r["argv"].split()[0])) for r in rr] != \
+   [(f"{i}@{v}", i, v, f"vb_{v}_cuda") for i in ("a", "b") for v in ("k1", "k2")]:
+    bad.append(f"resolved {[(r['case'], r['version'], r['argv']) for r in rr]}")
+if len(cases.render(rr).splitlines()[0].split("\t")) != 21 or cases.render(rr).splitlines()[0].split("\t")[-1] != "k1":
+    bad.append("rendered row lacks the version field")
+for label, old, new in (("case without @version", "\ta@k1\ta\t", "\ta\ta\t"), ("case of another version", "\ta@k1\ta\t", "\ta@k2\ta\t"),
+                        ("version column emptied", "\t1800\tk1\n", "\t1800\t-\n")):
+    open(os.path.join(T, "level1_registry.tsv"), "w").write(text.replace(old, new, 1))
+    try:
+        cases.level1_registry_rows("CUDA"); bad.append(f"{label}: accepted")
+    except cases.CaseError:
+        pass
+open(os.path.join(T, "level1_registry.tsv"), "w").write(text)
+sel = cases.select(rr, ["vb/a"])
+if [r["case"] for r in sel] != ["a@k1", "a@k2"]: bad.append(f"select vb/a -> {[r['case'] for r in sel]} (want every version)")
+if [r["case"] for r in cases.select(rr, ["vb/b@k2"])] != ["b@k2"]: bad.append("select vb/b@k2")
+try:
+    cases.select(rr, ["vb/a@k3"]); bad.append("select of an unknown version accepted")
+except cases.CaseError:
+    pass
+print("ALLOK" if not bad else "\n".join(bad))
+PY
+
+pycheck "28b: case tables (level1.tsv): one case per version, <case>@<version> on the version's executable; extra inputs expand per version; unversioned / unknown / foreign-executable / missing versions refused" <<'PY'
+import os, sys
+sys.path.insert(0, os.environ["TOOLS"])
+import cases
+FV, T = os.environ["FV"], os.path.join(os.environ["V28"], "cases_b"); os.makedirs(T, exist_ok=True)
+cases.REPO, cases.CASES = FV, T
+bad = []
+APPS = "vb\ttest\tcuda\t-\toutside\t-\t-\nux\ttest\tcuda\t-\toutside\t-\t-\n"
+ROW = "{app}\t{case}\t{{BUILD}}/level1/{app}/{exe}\t7\t{{BUILD}}/level1/{app}\t600\tgolden\t-\n"
+def tables(l1, extra=""):
+    open(os.path.join(T, "level1_apps.tsv"), "w").write(APPS)
+    open(os.path.join(T, "level1.tsv"), "w").write("".join(ROW.format(app=a, case=c, exe=e) for a, c, e in l1))
+    open(os.path.join(T, "level1_extra.tsv"), "w").write(extra)
+good = [("vb", "default@k1", "vb_k1_cuda"), ("vb", "default@k2", "vb_k2_cuda"), ("ux", "default", "ux_cuda")]
+tables(good, "vb\tbig\t99\t-\t-\t-\nux\tbig\t5\t-\t-\t-\n")
+rows, _ = cases.level1_rows("/b", "CUDA")
+got = sorted((r["app"], r["case"], r["version"], r["argv"]) for r in rows)
+want = sorted([("vb", "default@k1", "k1", "/b/level1/vb/vb_k1_cuda 7"), ("vb", "default@k2", "k2", "/b/level1/vb/vb_k2_cuda 7"),
+               ("vb", "big@k1", "k1", "/b/level1/vb/vb_k1_cuda 99"), ("vb", "big@k2", "k2", "/b/level1/vb/vb_k2_cuda 99"),
+               ("ux", "default", "", "/b/level1/ux/ux_cuda 7"), ("ux", "big", "", "/b/level1/ux/ux_cuda 5")])
+if got != want: bad.append(f"rows {got}")
+for label, l1, extra, msg in (
+        ("unversioned case of a versioned benchmark", [("vb", "default", "vb_k1_cuda")] + good[1:], "", "must name one"),
+        ("a version without a case", good[:1] + good[2:], "", "have no case"),
+        ("another version's executable", [("vb", "default@k1", "vb_k2_cuda")] + good[1:], "", "not the executable of version k1"),
+        ("unknown version", good + [("vb", "x@k9", "vb_k1_cuda")], "", "unknown version"),
+        ("a version of an unversioned benchmark", good + [("ux", "x@k1", "ux_cuda")], "", "has no versions block"),
+        ("an extra case naming a version", good, "vb\tbig@k1\t99\t-\t-\t-\n", "names no version")):
+    tables(l1, extra)
+    try:
+        cases.level1_rows("/b", "CUDA"); bad.append(f"{label}: accepted")
+    except cases.CaseError as e:
+        if msg not in str(e): bad.append(f"{label}: {e}")
+print("ALLOK" if not bad else "\n".join(bad))
+PY
+
+pycheck "28c: gen_cases.py: each ctest test's executable names its version (default@<v>, or the test name without the version token); a test running no version's executable, or a version no test runs, is an error" <<'PY'
+import os, sys
+sys.path.insert(0, os.environ["TOOLS"])
+import gen_cases as G
+FV = os.environ["FV"]; bad = []
+vers = G.bench_versions("vb", FV)
+if vers != {"k1": "vb_k1_cuda", "k2": "vb_k2_cuda"}: bad.append(f"bench_versions {vers}")
+if G.bench_versions("ux", FV) != {}: bad.append("an unversioned benchmark has versions")
+def mk(*specs):
+    tests = [{"name": n} for n, _ in specs]
+    return tests, [{"_exe": f"/b/level1/vb/{e}", "case": "x"} for _, e in specs]
+t, r = mk(("vb_k1_run", "vb_k1_cuda"), ("vb_k2_run", "vb_k2_cuda"))
+if [x["case"] for x in G.version_rows("vb", t, r, vers)] != ["default@k1", "default@k2"]: bad.append(f"single test per version: {[x['case'] for x in r]}")
+t, r = mk(("vb_k2_small", "vb_k2_cuda"), ("vb_k1", "vb_k1_cuda"), ("vb_k2_large", "vb_k2_cuda"))
+if [x["case"] for x in G.version_rows("vb", t, r, vers)] != ["default@k1", "small@k2", "large@k2"]: bad.append(f"several tests of a version: {[x['case'] for x in r]}")
+for label, specs, msg in (("unversioned executable", (("vb_run", "vb_cuda"), ("vb_k2_run", "vb_k2_cuda")), "the executable of no version"),
+                          ("version without a test", (("vb_k1_run", "vb_k1_cuda"),), "no ctest test runs version(s) k2"),
+                          ("two tests of one version with one name", (("vb_k1_run", "vb_k1_cuda"), ("vb_run_k1", "vb_k1_cuda"), ("vb_k2", "vb_k2_cuda")), "give the case")):
+    t, r = mk(*specs)
+    try:
+        G.version_rows("vb", t, r, vers); bad.append(f"{label}: accepted")
+    except RuntimeError as e:
+        if msg not in str(e): bad.append(f"{label}: {e}")
+print("ALLOK" if not bad else "\n".join(bad))
+PY
+
+# 28d. buildcheck per version executable
+bc28() { python3 "$TOOLS/buildcheck.py" stale --repo "$FV" "$@" 2>/dev/null; }
+b28=""
+o="$(bc28 --version k1 vb "$FV/build/vb/cuda/vb_k1_cuda")"; rc=$?; [ $rc = 0 ] && case "$o" in fresh:*"(version k1)") ;; *) false ;; esac || b28="$b28 fresh($rc:$o)"
+o="$(bc28 --version k2 vb "$FV/build/vb/cuda/vb_k1_cuda")"; rc=$?; [ $rc = 4 ] && case "$o" in "mismatch: vb_k1_cuda is not the executable of version k2"*) ;; *) false ;; esac || b28="$b28 other-version($rc:$o)"
+o="$(bc28 vb "$FV/build/vb/cuda/vb_k1_cuda")"; rc=$?; [ $rc = 4 ] && case "$o" in *"has versions (k1, k2)"*) ;; *) false ;; esac || b28="$b28 no-version($rc:$o)"
+o="$(bc28 --version k9 vb "$FV/build/vb/cuda/vb_k1_cuda")"; rc=$?; [ $rc = 4 ] && case "$o" in *"unknown version 'k9'"*) ;; *) false ;; esac || b28="$b28 unknown($rc:$o)"
+o="$(bc28 --version k1 ux "$FV/build/ux/cuda/ux_cuda")"; rc=$?; [ $rc = 4 ] && case "$o" in *"no versions block"*) ;; *) false ;; esac || b28="$b28 unversioned($rc:$o)"
+touch "$FV/level1/vb/cuda/impl/k2.cu"
+o="$(bc28 --version k1 vb "$FV/build/vb/cuda/vb_k1_cuda")"; rc=$?; [ $rc = 1 ] && case "$o" in stale:*impl/k2.cu*) ;; *) false ;; esac || b28="$b28 other-impl-newer($rc:$o)"
+touch -d '2026-01-01 00:00:00' "$FV/level1/vb/cuda/impl/k2.cu"
+[ -z "$b28" ] && ok "28d: buildcheck --version: each version's executable checked on its own (fresh, named); another version's executable, no version for a versioned benchmark, an unknown version, a version of an unversioned one -> mismatch (exit 4); any implementation file newer -> stale (conservative)" \
+              || bad "28d: buildcheck versions:$b28"
+
+# 28e. the engine end to end with versions (fake repository, no GPU): one case per version, the version's executable,
+#      identity / run_meta / build check name the version; refused cases never run
+mc28() {   # mc28 <run id> <case> <input id or -> <version or -> <exe> [dry]
+    ( LEVEL=1; . "$TOOLS/lib/engine.sh" >/dev/null 2>&1
+      REPO="$FV" RAW_ROOT="$FV/build/timing" RUN_ID="$1" PLATFORM_ID=test-platform COLLECTOR=none COLLECTOR_VERSION=- ENV_SCRIPT_ABS=""
+      DEVICE_JSON='{"schema":"hpcperf-device-1","device":{"vendor":"test","platform_id":"test-platform"},"host":{}}'
+      BINDPROBE_SO="" BINDPROBE_ID=none WARMUP_RUNS=0 CLEAN_RUNS=2 PROFILED_RUNS=0 SKIP_VERIFY=1 DRY_RUN="${6:-0}"
+      LOCK_DIR="$V28/locks" LOCK_WAIT_S=1 NVIDIA_SMI="$V28/shim/nvidia-smi"
+      export CUDA_VISIBLE_DEVICES=0
+      app="${2%%/*}"; case_="${2#*/}"
+      measure_case 1 "$app" "$case_" CUDA - "$(dirname "$5")" 60 - "$5 7" - - - - - - outside - "$3" - yes "$4" ) > "$V28/$1.out" 2>&1
+    sed -n 's/^status=//p' "$FV/build/timing/level1/${2%%/*}/${2#*/}/$1/run_meta.txt" 2>/dev/null | tail -1
+}
+rm -f "$V28/ran"
+s_k1="$(mc28 r28k1 vb/a@k1 a k1 "$FV/build/vb/cuda/vb_k1_cuda")"; ran_k1="$(cat "$V28/ran" 2>/dev/null | sort -u | tr '\n' ' ')"; rm -f "$V28/ran"
+s_k2="$(mc28 r28k2 vb/a@k2 a k2 "$FV/build/vb/cuda/vb_k2_cuda")"; rm -f "$V28/ran"
+s_nov="$(mc28 r28nov vb/a@k1 a - "$FV/build/vb/cuda/vb_k1_cuda")"
+s_wrong="$(mc28 r28wrong vb/a@k1 a k1 "$FV/build/vb/cuda/vb_k2_cuda")"
+s_unv="$(mc28 r28unv ux/default - k1 "$FV/build/ux/cuda/ux_cuda")"
+s_bad="$(mc28 r28bad vb/a@k9 a k9 "$FV/build/vb/cuda/vb_k1_cuda")"
+n_refused="$(cat "$V28/ran" 2>/dev/null | /usr/bin/grep -c .)"
+mc28 r28dry vb/a@k2 a k2 "$FV/build/vb/cuda/vb_k2_cuda" 1 >/dev/null
+M="$FV/build/timing/level1/vb"
+b28=""
+[ "$s_k1" = ok ] && [ "$ran_k1" = "ran vb_k1_cuda " ] || b28="$b28 k1(status=$s_k1 ran=$ran_k1 $(tail -1 "$V28/r28k1.out"))"
+[ "$s_k2" = ok ] || b28="$b28 k2($s_k2)"
+/usr/bin/grep -qx 'version=k1' "$M/a@k1/r28k1/run_meta.txt" 2>/dev/null && /usr/bin/grep -q '^build_check=fresh: .*(version k1)$' "$M/a@k1/r28k1/run_meta.txt" \
+    || b28="$b28 run_meta(k1)"
+python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); sys.exit(not (d["version"]=="k1" and d["executable"]=="build/vb/cuda/vb_k1_cuda" and d["complete"]))' \
+    "$M/a@k1/r28k1/workload_identity.json" 2>/dev/null || b28="$b28 identity(k1)"
+[ "$s_nov" = stale_binary ] && [ "$s_wrong" = stale_binary ] && [ "$s_unv" = stale_binary ] && [ "$s_bad" = identity_failed ] && [ "$n_refused" = 0 ] \
+    || b28="$b28 refusals(no-version=$s_nov wrong-exe=$s_wrong unversioned=$s_unv unknown=$s_bad ran=$n_refused)"
+/usr/bin/grep -q '^build_check=mismatch: vb_k2_cuda is not the executable of version k1' "$M/a@k1/r28wrong/run_meta.txt" 2>/dev/null || b28="$b28 wrong-exe-not-named"
+/usr/bin/grep -q '^    version  k2 ' "$V28/r28dry.out" && [ ! -d "$M/a@k2/r28dry" ] || b28="$b28 dry-run($(/usr/bin/grep version "$V28/r28dry.out"))"
+[ -z "$b28" ] && ok "28e: engine: a@k1 / a@k2 run their own executables; run_meta, build check and workload identity name the version; no / another / unknown version, or a version of an unversioned benchmark, is refused before any run; the dry run names the version" \
+              || bad "28e: engine with versions:$b28"
+
+# 28f. records, verification, registry view and page with versions: two versions of one input are two results
+python3 - <<'PY' >/dev/null 2>&1
+import os, sys
+sys.path.insert(0, os.environ["TOOLS"])
+import summarize
+summarize.REPO = os.environ["FV"]
+summarize.main(["--raw-root", os.path.join(os.environ["FV"], "build", "timing"), "--out-root", os.path.join(os.environ["V28"], "res"), "--no-report"])
+PY
+pycheck "28f: records carry the version (record + registry block + CSVs); the verifier PASSes each version and FAILs a record filed under another version's case; the registry view and the page list input x version, never pool them (a group linking two versions is rejected)" <<'PY'
+import csv, glob, json, os, shutil, sys
+sys.path.insert(0, os.environ["TOOLS"]); sys.path.insert(0, os.path.join(os.environ["REPO"], "tools", "inputs"))
+import verify_registry_runs as V, registry_view as RV, report
+FV, V28 = os.environ["FV"], os.environ["V28"]; res = os.path.join(V28, "res"); bad = []
+recs = {os.path.basename(p)[:-5]: (p, json.load(open(p))) for p in glob.glob(os.path.join(res, "level1", "vb", "*", "*.json"))}
+for rid, case, ver in (("r28k1", "a@k1", "k1"), ("r28k2", "a@k2", "k2")):
+    p, r = recs.get(rid, (None, {}))
+    if not (r.get("status") == "ok" and r.get("case") == case and r.get("version") == ver and (r.get("registry") or {}).get("version") == ver
+            and r["registry"]["input_id"] == "a" and r["registry"]["identity_complete"] and r["roi"]["runs_s"] == [0.0005, 0.0005]):
+        bad.append(f"{rid}: {r.get('status')} {r.get('case')} {r.get('version')} {(r.get('registry') or {}).get('version')}")
+        continue
+    v = V.verify_record(p, FV, V.load_rules(V.DEFAULT_RULES))
+    if v["verdict"] != "PASS": bad.append(f"{rid} verdict {v['verdict']}: {v['problems']} {v['gaps']}")
+rows = list(csv.DictReader(open(os.path.join(res, "summary_level1.csv"))))
+if sorted((r["case"], r["version"]) for r in rows if r["status"] == "ok") != [("a@k1", "k1"), ("a@k2", "k2")]: bad.append("summary_level1.csv version column")
+cur = {(r["input_id"], r["version"]): r for r in csv.DictReader(open(os.path.join(res, "registry_current.csv")))}
+if sorted(cur) != [("a", "k1"), ("a", "k2"), ("b", "k1"), ("b", "k2")] or cur[("a", "k1")]["status"] != "SUCCESS" \
+   or cur[("a", "k1")]["run_ids"] != "r28k1" or cur[("a", "k2")]["run_ids"] != "r28k2" or cur[("b", "k2")]["status"] != "NOT_MEASURED":
+    bad.append(f"registry_current.csv {[(k, v['status'], v['run_ids']) for k, v in sorted(cur.items())]}")
+# a measurement group that links the k1 and k2 runs of input a is rejected; each version keeps its own 2 samples
+res2 = os.path.join(V28, "res2"); shutil.copytree(res, res2)
+json.dump({"schema": "hpcperf-timing-measurement-groups-1", "groups": [{"id": "g", "level": 1, "app": "vb", "case": "a@k1",
+           "base_run_id": "r28k1", "extension_run_ids": ["r28k2"], "reason": "test", "evidence": ["test"]}]},
+          open(os.path.join(res2, "measurement_groups.json"), "w"))
+rows2, recs2, _m, orph = RV.current_view([res2], FV)
+by = {(r["input_id"], r["version"]): r for r in rows2}
+if not by[("a", "k1")]["link_problems"] or len(by[("a", "k1")]["current"]["samples"]) != 2 or by[("a", "k2")]["current"]["run_ids"] != ["r28k2"]:
+    bad.append(f"group across versions: {by[('a', 'k1')]['link_problems']} {by[('a', 'k1')]['current'] and by[('a', 'k1')]['current']['run_ids']}")
+c = RV.counts(rows2, recs2, orph)
+if c["not_measured"] != ["vb/b@k1", "vb/b@k2"] or c["registered_inputs"]["level1"] != 4: bad.append(f"counts {c['not_measured']} {c['registered_inputs']}")
+# a k2 record filed under a@k1 (case and version disagree): FAIL, listed as a version mismatch, never a@k1's result
+res3 = os.path.join(V28, "res3"); shutil.copytree(res, res3)
+p2, r2 = recs["r28k2"]; r2 = dict(r2, case="a@k1", run_id="r28x2")
+os.makedirs(os.path.join(res3, "level1", "vb", "a@k1"), exist_ok=True)
+px = os.path.join(res3, "level1", "vb", "a@k1", "r28x2.json"); json.dump(r2, open(px, "w"))
+v = V.verify_record(px, FV, V.load_rules(V.DEFAULT_RULES))
+if v["verdict"] != "FAIL" or not any("at version 'k2'" in p for p in v["problems"]): bad.append(f"tampered record: {v['verdict']} {v['problems']}")
+rows3, _r, _m, orph3 = RV.current_view([res3], FV)
+by3 = {(r["input_id"], r["version"]): r for r in rows3}
+if by3[("a", "k1")]["current"]["run_ids"] != ["r28k1"] or not any("a@k1 (version mismatch)" in o for o in orph3):
+    bad.append(f"tampered record pooled or not listed: {by3[('a', 'k1')]['current']['run_ids']} {orph3}")
+# the page: one row per input x version, selected by <input_id>@<version>, the registry id and version alongside
+report.REPO = FV
+b = report.build_registry([res])
+vb = next(a for a in b["levels"]["1"] if a["app"] == "vb")["inputs"]
+if [(i["input_id"], i["registry_input_id"], i["version"]) for i in vb] != [("a@k1", "a", "k1"), ("a@k2", "a", "k2"), ("b@k1", "b", "k1"), ("b@k2", "b", "k2")]:
+    bad.append(f"page rows {[(i['input_id'], i.get('registry_input_id'), i.get('version')) for i in vb]}")
+cells = {i["input_id"]: i["cells"].get("test-platform") for i in vb}
+if not cells["a@k1"] or not cells["a@k2"] or cells["b@k1"] is not None or cells["a@k1"]["set"]["run_ids"] != ["r28k1"]:
+    bad.append("page cells mix versions")
+print("ALLOK" if not bad else "\n".join(bad))
+PY
+
+pycheck "28g: cases.py check on a fixture with versions (a synthetic versioned daxpy, independent of the Level 1 tree): passes with per-version case and registry tables; a missing version case or registry row is caught" <<'PY'
+import os, shutil, sys
+sys.path.insert(0, os.environ["TOOLS"])
+import cases, gen_registry_cases as g
+T = os.path.join(os.environ["V28"], "cases_g"); shutil.copytree(cases.CASES, T); cases.CASES = T
+bad = []
+VERS = {"v1": "build/daxpy/cuda/daxpy_v1_cuda", "v2": "build/daxpy/cuda/daxpy_v2_cuda"}
+# only the synthetic benchmark is read for Level 1 (its registry, its versions); the Level 1 sources check is not about
+# versions and is left out here (1a runs it on the tree)
+cases.level1_versions = lambda app, repo=None: dict(VERS) if app == "daxpy" else {}
+cases.level1_source_problems = lambda apps, repo=None: []
+orig_docs = g.registry_docs
+def docs(level):
+    if level != 1:
+        yield from orig_docs(level); return
+    yield "daxpy", {"benchmark": "daxpy", "level": 1, "entry": {"kind": "binary", "path": "build/daxpy/cuda/daxpy_{version}_cuda"},
+                    "versions": [{"id": v, "impl": "cuda/main.cu", "summary": v} for v in VERS],
+                    "inputs": [{"id": f"n{k}", "args": [str(k)]} for k in (1, 2, 3)]}
+g.registry_docs = docs
+row = "daxpy\tdefault@{v}\t{{BUILD}}/level1/daxpy/daxpy_{v}_cuda\t-\t{{BUILD}}/level1/daxpy\t600\tgolden\t-\n"
+p1, pe, pr = (os.path.join(T, f) for f in ("level1.tsv", "level1_extra.tsv", "level1_registry.tsv"))
+open(pe, "w").write("")
+def write(vs, reg_drop=None):
+    open(p1, "w").write("".join(row.format(v=v) for v in vs))
+    text = g.expected()["level1_registry.tsv"]
+    open(pr, "w").write("".join(l for l in text.splitlines(True) if not (reg_drop and f"\t{reg_drop}\t" in l)))
+write(VERS)
+try:
+    msgs = cases.check_all(None)
+    if not any("(6 of them input x version)" in m for m in msgs): bad.append(f"check messages {msgs}")
+except cases.CaseError as e:
+    bad.append(f"check failed on the versioned fixture: {e}")
+write(["v1"])
+try:
+    cases.check_all(None); bad.append("a version without a case passed")
+except cases.CaseError as e:
+    if "have no case" not in str(e): bad.append(f"missing version case: {e}")
+write(VERS, reg_drop="n2@v2")
+try:
+    cases.check_all(None); bad.append("a missing registry row passed")
+except cases.CaseError as e:
+    if "level1_registry.tsv differs" not in str(e): bad.append(f"missing registry row: {e}")
+print("ALLOK" if not bad else "\n".join(bad))
+PY
+
+# 28h. cases.py run as a script: a registry error raised through gen_registry_cases (it imports `cases` itself) is the
+#      CaseError main() catches -- "cases: ..." and exit 2, not a traceback (here: {version} in the entry path without a
+#      versions block: cases.py reads no registry without one, only gen_registry_cases' validation sees it)
+FK="$V28/fk"; mkdir -p "$FK/tools" "$FK/level1/x/cuda" "$FK/level2" "$FK/level3"
+cp -r "$TOOLS" "$FK/tools/timing"; cp -r "$REPO/tools/inputs" "$FK/tools/inputs"; rm -f "$FK/tools/timing/cases/"*.tsv
+printf 'x\ttest\tcuda\t-\toutside\t-\t-\n' > "$FK/tools/timing/cases/level1_apps.tsv"
+printf 'x\tdefault\t{BUILD}/level1/x/x_cuda\t-\t{BUILD}/level1/x\t60\tdirect\t-\n' > "$FK/tools/timing/cases/level1.tsv"
+echo 'project(x)' > "$FK/level1/x/CMakeLists.txt"; echo '// x' > "$FK/level1/x/cuda/main.cu"
+sed -e 's/^benchmark: vb/benchmark: x/' -e '/^versions:/d' -e '/^  - {id: k[12],/d' -e 's#build/vb/cuda/vb_#build/x/cuda/x_#' \
+    "$FV/level1/vb/inputs.yaml" > "$FK/level1/x/inputs.yaml"
+o28="$(python3 "$FK/tools/timing/cases.py" check 2>&1)"; rc=$?
+if [ $rc = 2 ] && printf '%s\n' "$o28" | /usr/bin/grep -qF 'cases: level1/x/inputs.yaml is invalid: entry.path contains {version} but the benchmark has no versions block' \
+   && ! printf '%s\n' "$o28" | /usr/bin/grep -q 'Traceback'; then
+    ok "28h: cases.py check (as a script): a registry error raised through gen_registry_cases ({version} without a versions block) is reported as 'cases: ...' with exit 2, no traceback"
+else bad "28h: cases.py script error handling: rc=$rc $(printf '%s\n' "$o28" | noise | tail -3 | tr '\n' ' ')"; fi
 
 echo
 echo "tools/timing tests: $pass passed, $failn failed, $skipn skipped"

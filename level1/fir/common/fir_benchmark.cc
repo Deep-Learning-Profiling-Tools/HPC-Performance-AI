@@ -44,6 +44,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 
 void FirBenchmark::Initialize() {
   num_total_data_ = num_data_per_block_ * num_block_;
@@ -70,10 +71,15 @@ void FirBenchmark::Initialize() {
     coeff_[i] =
         static_cast<float>(rand_r(&seed)) / static_cast<float>(RAND_MAX);
   }
+
+  // HPC-Performance-AI (driver / implementation split): the result buffer (allocated above, as upstream) poisoned
+  // (all-ones bytes, NaN; tools/golden) so that an implementation that does not write it fails the golden check
+  // instead of passing on stale memory
+  memset(output_, 0xFF, num_total_data_ * sizeof(float));
 }
 
-// tools/golden: the filtered signal Verify() compares with the CPU FIR (written back
-// block by block by the last timed Run(); a no-op unless HPCPERF_GOLDEN_DUMP is set)
+// tools/golden: the filtered signal Verify() compares with the CPU FIR (the result of the
+// implementation, captured by the driver after the ROI; a no-op unless HPCPERF_GOLDEN_DUMP is set)
 void FirBenchmark::CaptureGoldenOutputs() {
   hpcperf_golden_output("output", output_, num_total_data_, "f32");
 }
@@ -103,20 +109,6 @@ void FirBenchmark::Verify() {
   }
 
   delete[] cpu_output;
-}
-
-void FirBenchmark::Summarize() {
-  printf("Input: \n");
-  for (unsigned i = 0; i < num_total_data_; i++) {
-    printf("%d: %f \n", i, input_[i]);
-  }
-  printf("\n");
-
-  printf("GPU Output: \n");
-  for (unsigned i = 0; i < num_total_data_; i++) {
-    printf("%d: %f \n", i, output_[i]);
-  }
-  printf("\n");
 }
 
 void FirBenchmark::Cleanup() {

@@ -41,10 +41,15 @@
 #ifndef SRC_AES_AES_BENCHMARK_H_
 #define SRC_AES_AES_BENCHMARK_H_
 
+#include <cstdint>
 #include <string>
-#include "benchmark.h"
 
-class AesBenchmark : public Benchmark {
+// HPC-Performance-AI (driver / implementation split, 2026-11-24): the DRIVER's part of upstream's AesBenchmark --
+// the input (Initialize: the plaintext and key files), the CPU reference (Verify), the golden capture and the
+// clean-up. The GPU part (upstream AesCudaBenchmark / AesHipBenchmark) is the implementation, <backend>/impl/; the
+// upstream Benchmark / BenchmarkRunner framework with its timers and CPU/GPU activity logger is gone, and so is the
+// data dump Summarize() (never called: the driver always ran in quiet mode).
+class AesBenchmark {
  protected:
   static const int kBytesPerWord = 4;
   static const int kKeyLengthInWords = 8;
@@ -58,6 +63,10 @@ class AesBenchmark : public Benchmark {
 
   std::string input_file_name_;
   std::string key_file_name_;
+  // HPC-Performance-AI (Level 1 size tiers, 2026-11-24): > 0 generates the plaintext in host memory (--gen <MiB>
+  // [seed], GeneratePlaintext) instead of reading the -i file
+  uint32_t gen_mib_ = 0;
+  uint32_t gen_seed_ = 0;
 
   uint64_t text_length_;
   uint8_t *plaintext_;
@@ -66,6 +75,7 @@ class AesBenchmark : public Benchmark {
   uint32_t expanded_key_[kExpandedKeyLengthInWords];
 
   void LoadPlaintext();
+  void GeneratePlaintext();  // HPC-Performance-AI: data/gen_input.py's content model, in memory
   void LoadKey();
 
   void InitiateCiphertext(uint8_t **ciphertext);
@@ -83,10 +93,6 @@ class AesBenchmark : public Benchmark {
   void ShiftRowsCpu(uint8_t *state);
   void MixColumnsCpu(uint8_t *state);
   void MixColumnsOneWord(uint8_t *word);
-
-  void DumpText(uint8_t *text);
-  void DumpKey();
-  void DumpExpandedKey();
 
   uint8_t s[256] = {
       0x63, 0x7C, 0x77, 0x7B, 0xF2, 0x6B, 0x6F, 0xC5, 0x30, 0x01, 0x67, 0x2B,
@@ -137,15 +143,13 @@ class AesBenchmark : public Benchmark {
       0x74, 0xe8, 0xcb, 0x8d};
 
  public:
-  AesBenchmark() : Benchmark() {}
+  AesBenchmark() {}
   virtual ~AesBenchmark() {}
 
-  void Initialize() override;
-  void Run() override {}
-  void Verify() override;
-  void Cleanup() override;
-  void Summarize() override;
-  void CaptureGoldenOutputs() override;  // tools/golden
+  void Initialize();  // the input in host memory and the poisoned result buffer (before the ROI)
+  void Verify();
+  void Cleanup();
+  void CaptureGoldenOutputs();  // tools/golden
 
   void SetInputFileName(const std::string &file_name) {
     input_file_name_ = file_name;
@@ -154,6 +158,18 @@ class AesBenchmark : public Benchmark {
   void SetKeyFileName(const std::string &file_name) {
     key_file_name_ = file_name;
   }
+
+  // HPC-Performance-AI (Level 1 size tiers): the plaintext generated in memory, mib MiB from random.Random(seed)
+  void SetPlaintextGenerator(uint32_t mib, uint32_t seed) {
+    gen_mib_ = mib;
+    gen_seed_ = seed;
+  }
+
+  // HPC-Performance-AI: what the driver hands to the implementation (impl/impl.h Input / Output)
+  const uint8_t *plaintext() const { return plaintext_; }
+  uint64_t text_length() const { return text_length_; }
+  const uint8_t *key() const { return key_; }
+  uint8_t *ciphertext() { return ciphertext_; }
 };
 
 #endif  // SRC_AES_AES_BENCHMARK_H_

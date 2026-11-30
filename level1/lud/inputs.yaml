@@ -4,17 +4,17 @@ schema: hpcperf-inputs-1
 benchmark: lud
 level: 1
 selector: null
-default_input: s256
+default_input: s2048
 entry:
   kind: binary
   path: build/lud/cuda/lud_cuda
 timing:
-  scope: the benchmark's own timer around the LU decomposition kernels (matrix generation and the -v verification
-    excluded)
-  kind: total
-  unit: ms
-  regex: '^Time consumed\(ms\): (?P<value>[0-9.eE+-]+)'
-  select: only
+  kind: roi
+  scope: 'the ROI log (tools/timing/roi): the one entry cuda/lud.cu opens around impl_run (cuda/impl/default.cu), from
+    the matrix create_matrix generated in host memory to the packed L/U factors in host memory -- device allocation,
+    the upload, the blocked diagonal / perimeter / internal launches, the copy-back (Level 1 rule)'
+  reason: 'upstream''s stopwatch (the ''Time consumed(ms)'' line: upload, kernels and copy-back, not the allocation)
+    was removed with the driver / implementation split (2026-11-24); the measured time is the ROI'
 baseline:
   method: 'the post-run residual check (`check:` below): upstream''s lud_verify criterion, every element of A - L*U
     within 1e-4, applied by lud_residual_check.py to the factors captured after the timed region; upstream''s own
@@ -45,31 +45,19 @@ check:
   covers: all
 coverage:
   status: MULTI_INPUT
-  reason: three matrix sizes through upstream's built-in generator (-s)
+  reason: three size tiers s / m / l (Level 1, 2026-11-24; tools/inputs/README.md "Size tiers")
+tiers:
+  basis: footprint
+  scaled:
+  - n
+  fixed: none (-v requests the CPU verification, which runs only with HPCPERF_CPU_REFERENCE=1)
+  note: footprint = 4 B x n^2 (d_m)
 inputs:
-- id: s256
-  case: lud-generated
-  variant: default
-  source:
-    kind: upstream-parameterized
-    upstream:
-      repo: HPC-FAIR/rodinia_3.1
-      version: 366b283456506ef2fe2c2b7dc5e83e941ffc5524
-      path: 'cuda/lud run: ./lud -s 256 -v (= ctest; upstream''s built-in matrix generator)'
-  params:
-    n: 256
-  args:
-  - -s
-  - '256'
-  - -v
-  runtime_config:
-    gpus: 1
-  build_config: null
-  backends_validated:
-  - cuda
 - id: s2048
   case: lud-generated
   variant: size
+  tier: s
+  footprint_bytes: 16777216
   source:
     kind: upstream-parameterized
     upstream:
@@ -87,9 +75,32 @@ inputs:
   build_config: null
   backends_validated:
   - cuda
+- id: s4096
+  case: lud-generated
+  variant: size
+  tier: m
+  footprint_bytes: 67108864
+  source:
+    kind: upstream-parameterized
+    upstream:
+      repo: HPC-FAIR/rodinia_3.1
+      version: 366b283456506ef2fe2c2b7dc5e83e941ffc5524
+      path: 'upstream -s (generated matrix): n = 4096'
+  params:
+    n: 4096
+  args:
+  - -s
+  - '4096'
+  - -v
+  runtime_config:
+    gpus: 1
+  build_config: null
+  backends_validated: []
 - id: s8192
   case: lud-generated
   variant: size
+  tier: l
+  footprint_bytes: 268435456
   source:
     kind: upstream-parameterized
     upstream:

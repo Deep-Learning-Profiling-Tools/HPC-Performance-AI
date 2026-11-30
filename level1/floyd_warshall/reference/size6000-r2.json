@@ -1,0 +1,100 @@
+{
+  "schema": "hpcperf-golden-1",
+  "benchmark": "floyd_warshall",
+  "level": 1,
+  "input_id": "size6000-r2",
+  "frozen": true,
+  "workload": {
+    "input_id": "size6000-r2",
+    "params": {
+      "size": 6000,
+      "reps": 2
+    },
+    "args": [
+      "6000",
+      "2"
+    ],
+    "env": {},
+    "files_sha256": {}
+  },
+  "inputs_yaml_sha256": "5ca0d6bccdc0045a0fe9fd18fc77cac98b716508508a6fc96811353c339c05ea",
+  "spec": {
+    "mode": "data",
+    "outputs": [
+      {
+        "name": "pout",
+        "match": null,
+        "count": null,
+        "dtype": "f64",
+        "rule": {
+          "metric": "max_rel1p",
+          "tol": 1e-10
+        },
+        "cpu": "pout.cpu",
+        "basis": "the driver's element-wise check of pout (f64[len]) against the upstream Base_Seq CPU reference, max |g - r| / (1 + |r|) <= 1e-10 (common/rp_common.hpp:121-124 compareArrays, cuda/main.cu:98); the check allows 1e-10 minus the B200 output's own deviation from the CPU reference",
+        "log": null
+      }
+    ]
+  },
+  "outputs": [
+    {
+      "name": "pout",
+      "dtype": "f64",
+      "count": 36000000,
+      "bytes": 288000000,
+      "sha256": "2b3101a54a0232d82150c3a6feb279cc62004b82c2e41f9a329126c00b668537",
+      "rule": {
+        "metric": "max_rel1p",
+        "tol": 1e-10,
+        "d0_vs_cpu_reference": 0.0,
+        "d0_source": "pout.cpu",
+        "tol_effective": 1e-10
+      },
+      "basis": "the driver's element-wise check of pout (f64[len]) against the upstream Base_Seq CPU reference, max |g - r| / (1 + |r|) <= 1e-10 (common/rp_common.hpp:121-124 compareArrays, cuda/main.cu:98); the check allows 1e-10 minus the B200 output's own deviation from the CPU reference",
+      "stats": {
+        "min": -0.399999999739314,
+        "max": 0.19999999986972222,
+        "sum": -5405675.565503792,
+        "nonfinite": 0
+      },
+      "blob": "sha256/2b/2b3101a54a0232d82150c3a6feb279cc62004b82c2e41f9a329126c00b668537.bin"
+    }
+  ],
+  "provenance": {
+    "made_utc": "2026-11-03T07:28:49Z",
+    "gpu": {
+      "name": "NVIDIA B200",
+      "driver": "595.58.03",
+      "compute_capability": "10.0"
+    },
+    "cuda_toolkit": "13.2.1",
+    "git_head": "f0fdc2d231a32cdc92bc220bc326066dd3347a9a",
+    "source_clean": true,
+    "binary": "build/floyd_warshall/cuda/floyd_warshall_cuda",
+    "binary_sha256": "16d82fbebc9c5e847b46e49a33bbb5a95bdb8778adde154e4649296dfca8904f",
+    "command": [
+      "build/floyd_warshall/cuda/floyd_warshall_cuda",
+      "6000",
+      "2"
+    ],
+    "gpu_run": null,
+    "env": {
+      "HPCPERF_CPU_REFERENCE": "1",
+      "HPCPERF_GOLDEN_MODE": "data"
+    },
+    "cpu_validation": {
+      "exit_code": 0,
+      "wall_s": 436.901,
+      "pass_line": "PASS",
+      "pass_regex": "^PASS$",
+      "fail_regex": "^FAIL$",
+      "log": "build/golden-make/floyd_warshall/size6000-r2/run/stdout.log",
+      "log_sha256": "14f8fbcabe074b037d42b063288a8635d9af2ae654374d602c01ba6b31ca59ba"
+    },
+    "tool_sha256": {
+      "hpcperf_golden.py": "f3ec0e762baad31d41c5e82ec8e224c978b8999376be4dbe4982c75a9beff48d",
+      "hpcperf_golden.h": "045931e42902827f6e54fa731378edef93480e457f4752b22a9890283bd131c3"
+    },
+    "store": "blobs of tolerance outputs: $HPCPERF_GOLDEN_STORE (default <repo>/.golden-store), content-addressed"
+  }
+}

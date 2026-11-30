@@ -1,12 +1,30 @@
+// burgers_equation: the frozen DRIVER (HeCBench burger-hip). It sets up upstream's grid and initial condition in host
+// memory, creates the device context and times one call of the implementation (hip/impl/default.cu, interface
+// hip/impl/impl.h) as the region of interest; then the device-error check, the golden capture, the optional CPU
+// reference check (upstream's serial solver) and the prints.
 #include "hpcperf_roi.h"
 #include "hpcperf_golden.h"
 #include <stdio.h>
 #include <stdlib.h>
+#include <limits.h>
 #include <string.h>
 #include <math.h>
-#include <chrono>
 #include <hip/hip_runtime.h>
-#include "kernels.h"
+#include "impl/impl.h"
+
+// upstream's index of point (i, j) in a field (formerly common/kernels.h; the kernels are in impl/default.cu)
+#define idx(i,j)   (i)*x_points+(j)
+
+// HPC-Performance-AI correctness switch. The host-side CPU reference below runs ONLY on an
+// explicit offline request (HPCPERF_CPU_REFERENCE=1; tools/golden/hpcperf_golden.py make uses it
+// once to validate the frozen golden reference); by default it is skipped and correctness is
+// judged by comparing the captured output (hpcperf_golden_output, HPCPERF_GOLDEN_DUMP) with the
+// frozen B200 golden reference (tools/golden). No kernel, data initialization, tolerance or
+// algorithm is touched.
+static bool hpcperf_skip_verify() {
+  return !hpcperf_cpu_reference_enabled();
+}
+
 
 // HPC-Performance-AI correctness probe (`--probe` as a 4th argument; set-up only, the kernels are unchanged).
 // Upstream's initial condition gives u and v the same hat (2 on 0.5 < x, y < 1, 1 elsewhere); the two
@@ -50,8 +68,18 @@ int main(int argc, char* argv[])
   const double del_x = x_len/(x_points-1);
   const double del_y = y_len/(y_points-1);
 
-  const int grid_elems = x_points * y_points;
-  const int grid_size = sizeof(double) * grid_elems;
+  // [HPC-Performance-AI fix] the element count and the byte size were int products (16400 x 16200 already needs
+  // 2125440000 bytes, 99% of INT_MAX): compute them in 64 bits and refuse grids the int kernels cannot index
+  // (idx(i,j), the update kernel's (grid_elems+255)/256 blocks) or whose launch grids would be empty (dim < 3) or
+  // taller than 65535 blocks; every registered input passes unchanged
+  const long long hpcperf_elems = (long long)x_points * (long long)y_points;
+  if (x_points < 3 || y_points < 3 || hpcperf_elems > (long long)INT_MAX - 255 || (y_points - 2 + 15) / 16 > 65535) {
+    fprintf(stderr, "error: grid %d x %d refused: need dim_x >= 3, 3 <= dim_y <= 1048562 and dim_x * dim_y <= %d\n",
+            x_points, y_points, INT_MAX - 255);
+    exit(2);
+  }
+  const int grid_elems = (int)hpcperf_elems;
+  const size_t grid_size = sizeof(double) * (size_t)grid_elems;
 
   double *x = (double*) malloc (sizeof(double) * x_points);
   double *y = (double*) malloc (sizeof(double) * y_points);
@@ -94,138 +122,103 @@ int main(int argc, char* argv[])
 
   if (probe) probe_initial_v(v, v_new, x, y, x_points, y_points);
 
-  double *d_u_new;
-  hipMalloc((void**)&d_u_new, grid_size);
+  // the result buffers are poisoned (all-ones bytes, NaN) before the ROI (tools/golden), so an implementation that
+  // does not write them fails the check instead of passing
+  memset(du, 0xFF, grid_size);
+  memset(dv, 0xFF, grid_size);
+  Input in = {u, v, u_new, v_new, x_points, y_points, num_itrs, nu, del_t, del_x, del_y};
+  Output out = {du, dv};
 
-  double *d_v_new;
-  hipMalloc((void**)&d_v_new, grid_size);
-
-  double *d_u;
-  hipMalloc((void**)&d_u, grid_size);
-
-  double *d_v;
-  hipMalloc((void**)&d_v, grid_size);
-
-  hipMemcpy(d_u_new, u_new, grid_size, hipMemcpyHostToDevice);
-  hipMemcpy(d_v_new, v_new, grid_size, hipMemcpyHostToDevice);
-  hipMemcpy(d_u, u, grid_size, hipMemcpyHostToDevice);
-  hipMemcpy(d_v, v, grid_size, hipMemcpyHostToDevice);
-
-  // ranges of the four kernels
-  dim3 grid ((x_points-2+15)/16, (y_points-2+15)/16);
-  dim3 block (16, 16);
-  dim3 grid2 ((x_points+255)/256);
-  dim3 block2 (256);
-  dim3 grid3 ((y_points+255)/256);
-  dim3 block3 (256);
-  dim3 grid4 ((grid_elems+255)/256);
-  dim3 block4 (256);
-
-  hipDeviceSynchronize();
-  auto start = std::chrono::steady_clock::now();
-  HPCPERF_ROI_BEGIN_SYNC();  // tools/timing ROI: this timed GPU region
-
-  for(int itr = 0; itr < num_itrs; itr++){
-
-    hipLaunchKernelGGL(core, dim3(grid), dim3(block), 0, 0, d_u_new, d_v_new, d_u, d_v, x_points, y_points, nu, del_t, del_x, del_y);
-
-    // Boundary conditions
-    hipLaunchKernelGGL(bound_h, dim3(grid2), dim3(block2), 0, 0, d_u_new, d_v_new, x_points, y_points);
-
-    hipLaunchKernelGGL(bound_v, dim3(grid3), dim3(block3), 0, 0, d_u_new, d_v_new, x_points, y_points);
-
-    // Updating older values to newer ones
-    hipLaunchKernelGGL(update, dim3(grid4), dim3(block4), 0, 0, d_u, d_v, d_u_new, d_v_new, grid_elems);
-  }
-
-  hipDeviceSynchronize();
-  HPCPERF_ROI_END_SYNC();
-  auto end = std::chrono::steady_clock::now();
-  auto time = std::chrono::duration_cast<std::chrono::nanoseconds>(end - start).count();
-  printf("Total kernel execution time %f (s)\n", time * 1e-9f);
-
-  hipMemcpy(du, d_u, grid_size, hipMemcpyDeviceToHost);
-  hipMemcpy(dv, d_v, grid_size, hipMemcpyDeviceToHost);
+  hipFree(0);  // tools/timing: device context before the ROI, input-independent
+  HPCPERF_ROI_BEGIN_SYNC();  // tools/timing ROI (Level 1 rule): one entry, the whole task of the implementation
+  impl_run(in, out);
+  HPCPERF_ROI_END_SYNC();  // tools/timing ROI: the checked result (u, v) is in host memory
+  // [HPC-Performance-AI fix] a failed run must not exit 0: the device calls of the implementation need not be checked
+  // (upstream's are not), so an allocation, launch or copy error may still be pending here
+  { hipError_t hpcperf_err = hipDeviceSynchronize();
+    if (hpcperf_err == hipSuccess) hpcperf_err = hipGetLastError();
+    if (hpcperf_err != hipSuccess) { fprintf(stderr, "HIP error: %s\n", hipGetErrorString(hpcperf_err)); exit(1); } }
+  impl_release();
   hpcperf_golden_output("du", du, (size_t)grid_elems, "f64");   // tools/golden: the checked outputs
   hpcperf_golden_output("dv", dv, (size_t)grid_elems, "f64");
 
-  if (!hpcperf_cpu_reference_enabled()) {
-    // default: the CPU reference is skipped; correctness = the captured outputs against the
-    // frozen golden reference (tools/golden). HPCPERF_CPU_REFERENCE=1 runs it (offline only).
+  if (hpcperf_skip_verify()) {
+    // default: the CPU reference (a serial re-run of all time steps on the host) is skipped;
+    // correctness = the captured outputs against the frozen golden reference (tools/golden)
     printf("SKIP_VERIFY\n");
   } else {
-  printf("Serial computing for verification...\n");
+    printf("Serial computing for verification...\n");
 
-  // Reset velocities
-  for(int i = 0; i < y_points; i++){
-    for(int j = 0; j < x_points; j++){
-      u[idx(i,j)] = 1.0;
-      v[idx(i,j)] = 1.0;
-      u_new[idx(i,j)] = 1.0;
-      v_new[idx(i,j)] = 1.0;
-
-      if(x[j] > 0.5 && x[j] < 1.0 && y[i] > 0.5 && y[i] < 1.0){
-        u[idx(i,j)] = 2.0;
-        v[idx(i,j)] = 2.0;
-        u_new[idx(i,j)] = 2.0;
-        v_new[idx(i,j)] = 2.0;
-      }
-    }
-  }
-
-  if (probe) probe_initial_v(v, v_new, x, y, x_points, y_points);
-
-  for(int itr = 0; itr < num_itrs; itr++){
-
-    for(int i = 1; i < y_points-1; i++){
-      for(int j = 1; j < x_points-1; j++){
-        u_new[idx(i,j)] = u[idx(i,j)] + (nu*del_t/(del_x*del_x)) * (u[idx(i,j+1)] + u[idx(i,j-1)] - 2 * u[idx(i,j)]) + 
-          (nu*del_t/(del_y*del_y)) * (u[idx(i+1,j)] + u[idx(i-1,j)] - 2 * u[idx(i,j)]) - 
-          (del_t/del_x)*u[idx(i,j)] * (u[idx(i,j)] - u[idx(i,j-1)]) - 
-          (del_t/del_y)*v[idx(i,j)] * (u[idx(i,j)] - u[idx(i-1,j)]);
-
-        v_new[idx(i,j)] = v[idx(i,j)] + (nu*del_t/(del_x*del_x)) * (v[idx(i,j+1)] + v[idx(i,j-1)] - 2 * v[idx(i,j)]) + 
-          (nu*del_t/(del_y*del_y)) * (v[idx(i+1,j)] + v[idx(i-1,j)] - 2 * v[idx(i,j)]) -
-          (del_t/del_x)*u[idx(i,j)] * (v[idx(i,j)] - v[idx(i,j-1)]) - 
-          (del_t/del_y)*v[idx(i,j)] * (v[idx(i,j)] - v[idx(i-1,j)]);
-      }
-    }
-
-    // Boundary conditions
-    for(int i = 0; i < x_points; i++){
-      u_new[idx(0,i)] = 1.0;
-      v_new[idx(0,i)] = 1.0;
-      u_new[idx(y_points-1,i)] = 1.0;
-      v_new[idx(y_points-1,i)] = 1.0;
-    }
-
-    for(int j = 0; j < y_points; j++){
-      u_new[idx(j,0)] = 1.0;
-      v_new[idx(j,0)] = 1.0;
-      u_new[idx(j,x_points-1)] = 1.0;
-      v_new[idx(j,x_points-1)] = 1.0;
-    }
-
-    // Updating older values to newer ones
+    // Reset velocities
     for(int i = 0; i < y_points; i++){
       for(int j = 0; j < x_points; j++){
-        u[idx(i,j)] = u_new[idx(i,j)];
-        v[idx(i,j)] = v_new[idx(i,j)];
+        u[idx(i,j)] = 1.0;
+        v[idx(i,j)] = 1.0;
+        u_new[idx(i,j)] = 1.0;
+        v_new[idx(i,j)] = 1.0;
+
+        if(x[j] > 0.5 && x[j] < 1.0 && y[i] > 0.5 && y[i] < 1.0){
+          u[idx(i,j)] = 2.0;
+          v[idx(i,j)] = 2.0;
+          u_new[idx(i,j)] = 2.0;
+          v_new[idx(i,j)] = 2.0;
+        }
       }
     }
-  }
 
-  hpcperf_golden_output("du.cpu", u, (size_t)grid_elems, "f64");   // the CPU reference (golden make only)
-  hpcperf_golden_output("dv.cpu", v, (size_t)grid_elems, "f64");
+    if (probe) probe_initial_v(v, v_new, x, y, x_points, y_points);
 
-  bool ok = true;
-  for(int i = 0; i < y_points; i++){
-    for(int j = 0; j < x_points; j++){
-      if (fabs(du[idx(i,j)] - u[idx(i,j)]) > 1e-6 || 
-          fabs(dv[idx(i,j)] - v[idx(i,j)]) > 1e-6) ok = false;
+    for(int itr = 0; itr < num_itrs; itr++){
+
+      for(int i = 1; i < y_points-1; i++){
+        for(int j = 1; j < x_points-1; j++){
+          u_new[idx(i,j)] = u[idx(i,j)] + (nu*del_t/(del_x*del_x)) * (u[idx(i,j+1)] + u[idx(i,j-1)] - 2 * u[idx(i,j)]) + 
+            (nu*del_t/(del_y*del_y)) * (u[idx(i+1,j)] + u[idx(i-1,j)] - 2 * u[idx(i,j)]) - 
+            (del_t/del_x)*u[idx(i,j)] * (u[idx(i,j)] - u[idx(i,j-1)]) - 
+            (del_t/del_y)*v[idx(i,j)] * (u[idx(i,j)] - u[idx(i-1,j)]);
+
+          v_new[idx(i,j)] = v[idx(i,j)] + (nu*del_t/(del_x*del_x)) * (v[idx(i,j+1)] + v[idx(i,j-1)] - 2 * v[idx(i,j)]) + 
+            (nu*del_t/(del_y*del_y)) * (v[idx(i+1,j)] + v[idx(i-1,j)] - 2 * v[idx(i,j)]) -
+            (del_t/del_x)*u[idx(i,j)] * (v[idx(i,j)] - v[idx(i,j-1)]) - 
+            (del_t/del_y)*v[idx(i,j)] * (v[idx(i,j)] - v[idx(i-1,j)]);
+        }
+      }
+
+      // Boundary conditions
+      for(int i = 0; i < x_points; i++){
+        u_new[idx(0,i)] = 1.0;
+        v_new[idx(0,i)] = 1.0;
+        u_new[idx(y_points-1,i)] = 1.0;
+        v_new[idx(y_points-1,i)] = 1.0;
+      }
+
+      for(int j = 0; j < y_points; j++){
+        u_new[idx(j,0)] = 1.0;
+        v_new[idx(j,0)] = 1.0;
+        u_new[idx(j,x_points-1)] = 1.0;
+        v_new[idx(j,x_points-1)] = 1.0;
+      }
+
+      // Updating older values to newer ones
+      for(int i = 0; i < y_points; i++){
+        for(int j = 0; j < x_points; j++){
+          u[idx(i,j)] = u_new[idx(i,j)];
+          v[idx(i,j)] = v_new[idx(i,j)];
+        }
+      }
     }
-  }
-  printf("%s\n", ok ? "PASS" : "FAIL");
+
+    hpcperf_golden_output("du.cpu", u, (size_t)grid_elems, "f64");   // the CPU reference (golden make only)
+    hpcperf_golden_output("dv.cpu", v, (size_t)grid_elems, "f64");
+
+    bool ok = true;
+    for(int i = 0; i < y_points; i++){
+      for(int j = 0; j < x_points; j++){
+        if (fabs(du[idx(i,j)] - u[idx(i,j)]) > 1e-6 || 
+            fabs(dv[idx(i,j)] - v[idx(i,j)]) > 1e-6) ok = false;
+      }
+    }
+    printf("%s\n", ok ? "PASS" : "FAIL");
   }
 
   free(x);
@@ -236,10 +229,6 @@ int main(int argc, char* argv[])
   free(dv);
   free(u_new);
   free(v_new);
-  hipFree(d_u);
-  hipFree(d_v);
-  hipFree(d_u_new);
-  hipFree(d_v_new);
 
   return 0;
 }

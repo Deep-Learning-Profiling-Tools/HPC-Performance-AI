@@ -22,6 +22,17 @@ Reproduce the toolchain from the repository root: `./setup_env.sh` then
 CUDA: working (configure + build + run + validation verified on B200)
 HIP: extracted, untested (no AMD GPU / ROCm on the development machine)
 
+## Structure: frozen driver + implementation (2026-11-24)
+
+| file | role |
+|---|---|
+| `cuda/main.cu`, `cuda/GSimulation.cu` | the **driver** (frozen): `main` (the arguments, upstream's `nstep >= 3` check, `Start()`, then `Verify()` or `SKIP_VERIFY`) and the simulation class -- `GSimulation::Start()` initialises the particles in host memory (`InitPos/Vel/Acc/Mass`, `mt19937(42)`), poisons the result, calls `cudaFree(0)`, runs the ROI around one `impl_run(in, out)`, then the device-error check, `impl_release()`, the `# Total Energy` print and the golden capture of `kenergy`, `pos`, `vel`; `cuda/GSimulation.hpp`, `cuda/Particle.hpp`, `cuda/type.hpp`, `common/GSimulationCapture.hpp` and the CPU reference `common/GSimulationReference.hpp` (`Verify()`, `HPCPERF_CPU_REFERENCE=1` only) belong to the driver |
+| `cuda/impl/impl.h` | the **interface**: `Input {particles, n, nsteps, dt}`, `Output {kenergy, state}` (the last step's kinetic energy and the final particle state), `impl_run`, `impl_release` |
+| `cuda/impl/default.cu` | the **implementation** (the only one; executable `nbody_cuda`): the three kernels (formerly `common/GSimulationKernels.hpp`, removed), the device particle and energy arrays and their uploads, every step (`accelerate_particles`, `update_particles` over blocks of 256 threads, `accumulate_energy` in one thread -- upstream's only launch configuration -- the one-float energy copy-back and KE = 0.5 x sum), the copy-back of the final particle state |
+| `hip/` | the same layout for HIP (untested: no ROCm) |
+
+The final particle state is copied back by the implementation, inside the ROI, as the last step of every run (since the 2026-11-24 fix; the driver captures `pos`/`vel` from that host copy). With the split upstream's timers -- `TimeInterval` per step and in total, with the per-step `cudaDeviceSynchronize` that only served them, the GFLOPS statistics and the `# Total Time (s)` / `# Average Performance` prints (and the `DEBUG` per-step table that printed them) -- are gone; the driver prints `# Total Energy` only and keeps `PrintHeader()` (`DEBUG` builds) before the ROI. The host energy vector (n zeros, the upload source of the device energy array and the destination of the per-step copy) moved into the implementation. The kinetic energy and the state are poisoned (NaN, all-ones bytes) before the ROI. Kernels and the order of the device calls are upstream's; the kernels' SASS is identical to the pre-split build's (cuobjdump of both B200 builds, 2026-11-24), so energy and state are bit-identical by construction (not re-run: no GPU was used for the split).
+
 ## Build
 
 ```bash
@@ -45,7 +56,7 @@ cmake --build build/nbody/hip
 
 ## Validation
 
-Golden reference (tools/golden): a plain run captures, after the timed loop, the final kinetic energy `kenergy` (f32 scalar -- the only quantity upstream's check compares) and the final particle state `pos` / `vel` (positions / velocities, 3 x n f32 each, particle-major x0 y0 z0 x1 ...; copied back from the device only when `HPCPERF_GOLDEN_DUMP` is set, `common/GSimulationCapture.hpp`). `hpcperf_golden.py check` compares them with the frozen B200 reference `reference/<input>.json`; each rule allows its tolerance minus d0, the golden's own deviation from the CPU reference (GSimulationReference.hpp, which captures `kenergy.cpu` / `pos.cpu` / `vel.cpu`), measured once when the reference was frozen (`tol - d0` for max_abs, `(tol - d0) / (1 + d0)` for max_rel). Every input has its own golden block in `inputs.yaml`:
+Golden reference (tools/golden): a plain run captures, after the timed loop, the final kinetic energy `kenergy` (f32 scalar -- the only quantity upstream's check compares) and the final particle state `pos` / `vel` (positions / velocities, 3 x n f32 each, particle-major x0 y0 z0 x1 ...; `common/GSimulationCapture.hpp`). Since 2026-11-24 the state is copied back from the device on every run, as the last step of the ROI (before, only when capturing, after the ROI); the capture reads that host copy when `HPCPERF_GOLDEN_DUMP` is set. `hpcperf_golden.py check` compares them with the frozen B200 reference `reference/<input>.json`; each rule allows its tolerance minus d0, the golden's own deviation from the CPU reference (GSimulationReference.hpp, which captures `kenergy.cpu` / `pos.cpu` / `vel.cpu`), measured once when the reference was frozen (`tol - d0` for max_abs, `(tol - d0) / (1 + d0)` for max_rel). Every input has its own golden block in `inputs.yaml`:
 
 | output | metric | n16000-s10 | n32000-s10 | n64000-s10 | d0 (B200 vs CPU), measured 2026-10-28 |
 |---|---|---|---|---|---|
@@ -77,9 +88,24 @@ ctest --test-dir build/nbody/cuda --output-on-failure
 
 **CPU reference switch.** By default the host-side CPU check is skipped: the benchmark prints `SKIP_VERIFY` (never PASS/FAIL) and its correctness is the golden check above. `HPCPERF_CPU_REFERENCE=1` runs the CPU reference and captures its own state for d0 (offline only: `hpcperf_golden.py make` uses it once to validate a new golden reference; no measurement, check or ctest path sets it, and nothing falls back to it); `HPCPERF_SKIP_VERIFY=1` (tools/timing) keeps it off as well. See [tools/golden](../../tools/golden/) and [tools/timing/README.md](../../tools/timing/README.md).
 
-**Measurement markers.** The region of interest `tools/timing` measures is marked with `hpcperf_roi.h` in `cuda/GSimulation.cu` and the HIP port: all integration steps. Pure insertions; a no-op unless measuring, so ctest is unaffected. Placement rule: [tools/timing/roi/README.md](../../tools/timing/roi/README.md).
+**Measurement markers.** One ROI entry (Level 1 rule: from the input in host memory to the checked result in host memory), in `GSimulation::Start()` of `cuda/GSimulation.cu` (`hip/GSimulation.cu` the same): before `HPCPERF_ROI_BEGIN_SYNC` the particles initialised in host memory (`InitPos/Vel/Acc/Mass`, `mt19937(42)`), the poisoned result and `cudaFree(0)` (`hipFree(0)`), the device context; inside exactly `impl_run(in, out)` -- the two device allocations and uploads, all `nsteps` integration steps (three kernels and the one-float energy copy-back per step, the host kinetic energy), the copy-back of the final particle state; after `HPCPERF_ROI_END_SYNC` a device-error check (the implementation's device calls are unchecked, as upstream's; a pending allocation, launch or copy error prints `CUDA error: ...` and exits 1), `impl_release()` (device frees), the `# Total Energy` print, the golden capture of `kenergy`, `pos` and `vel`, and `Verify()` (the CPU reference, in `main.cu`) only with `HPCPERF_CPU_REFERENCE=1`. Nothing is excluded. Before the split the entry also held upstream's timers and a `cudaDeviceSynchronize` per step that only served them. A no-op unless measuring, so ctest is unaffected. Placement rule: [tools/timing/roi/README.md](../../tools/timing/roi/README.md).
 
 ## LOC
 
-CUDA: 362 (7 source files, cloc, cuda/ + common/)
-HIP: 362
+CUDA: 397 (9 source files, cuda/ + common/: driver `main.cu` 31, `GSimulation.cu` 99, `GSimulation.hpp` 42, `Particle.hpp` 13, `type.hpp` 1, `common/GSimulationCapture.hpp` 18, `common/GSimulationReference.hpp` 85 (289 in all), `impl/impl.h` 16, `impl/default.cu` 92; non-blank non-comment lines, recounted 2026-11-24 after the driver / implementation split -- method in level1/README.md)
+HIP: 397 (9 source files, hip/ + common/; same split)
+
+## Size tiers (Level 1, 2026-11-24)
+
+The registered performance inputs are three size tiers s / m / l of the task (device footprint targets 8 / 64 / 192 MiB; rule and schema: [tools/inputs/README.md](../../tools/inputs/README.md) "Size tiers"). They replaced the earlier performance inputs on 2026-11-24.
+
+- basis: work; scaled: particles
+- fixed: steps 10 (the time steps, upstream default)
+- footprint: n^2 work per step on 44 B per particle: a footprint ladder would exceed the ROI cap already at m (~1.5 M particles), so basis work: particles x2.83 (work x8) per tier around the upstream 16000
+- default input: `n16000-s10`
+
+| id | tier | params | footprint (MiB) |
+|---|---|---|--:|
+| `n5632-s10` | s | particles 5632, steps 10 | 0.2 |
+| `n16000-s10` | m | particles 16000, steps 10 | 0.7 |
+| `n45056-s10` | l | particles 45056, steps 10 | 1.9 |

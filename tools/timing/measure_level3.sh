@@ -57,8 +57,11 @@
 set -u
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="$(cd "$HERE/../.." && pwd)"
-LEVEL=3 CLEAN_RUNS=3 WARMUP_RUNS=0 PROFILED_RUNS=1 SKIP_VERIFY=0 DRY_RUN=0 FORCE_PROFILE=0 REGISTRY=0
+# every protocol variable the engine reads is set here, never taken from the caller's environment
+LEVEL=3 CLEAN_RUNS=3 WARMUP_RUNS=0 PROFILED_RUNS=1 SKIP_VERIFY=0 DRY_RUN=0 FORCE_PROFILE=0 REGISTRY=0 BIND_PROBE=1
 COLLECTOR=auto BACKEND=CUDA BUILD_ROOT="" RAW_ROOT="$REPO/build/timing"
+RESULTS_ROOT="$REPO/results/timing" SUMMARIZE=1 PROFILE_TIMEOUT_FACTOR=3 BIND_POLICY=explicit
+LOCK_DIR="$REPO/build/timing/.locks" LOCK_WAIT_S=3600 NVIDIA_SMI=nvidia-smi
 ENV_SCRIPT="${HPCPERF_TIMING_ENV_SCRIPT:-hpcperf_env.sh}"
 SELECT=()
 die() { echo "measure_level3: $*" >&2; exit 2; }

@@ -4,17 +4,20 @@ schema: hpcperf-inputs-1
 benchmark: floyd_warshall
 level: 1
 selector: null
-default_input: size1000
+default_input: n1000-r1
 entry:
   kind: binary
   path: build/floyd_warshall/cuda/floyd_warshall_cuda
 timing:
-  kind: none
-  status: NEEDS_TIMING_SUPPORT
-  reason: the standalone port prints only PASS/FAIL; upstream RAJAPerf's kernel timer is not ported
+  kind: roi
+  scope: 'the ROI log (tools/timing/roi): the one entry cuda/main.cu opens around impl_run (cuda/impl/default.cu),
+    from the generated edge weights in host memory to the shortest-path matrix in host memory -- device allocation, the
+    upload, the N Floyd-Warshall steps (one launch each, per repetition), the copy-back (Level 1 rule)'
+  reason: 'the standalone port prints no timer (upstream RAJAPerf''s kernel timer is not ported); the measured time is
+    the ROI of the driver / implementation split (2026-11-24)'
 baseline:
   method: 'the output pout against the frozen B200 golden reference (`check:` / `golden:` below); the added
-    driver''s upstream Base_Seq CPU reference (element-wise, rel tol 1e-10) runs only once, offline, to validate that
+    driver''s upstream Base_Seq CPU reference (element-wise, |gpu - cpu| / (1 + |cpu|) <= 1e-10) runs only once, offline, to validate that
     reference (tools/golden make)'
   reference: reference/<input_id>.json (frozen golden reference; tools/golden)
   quantities:
@@ -23,6 +26,9 @@ baseline:
     regex: ^FAIL$
     compare:
       rule: absent
+# 2026-11-29: the task was redefined (README "Task redefinition": true Floyd-Warshall on non-negative weights, inputs
+# renamed). The baseline / golden / check blocks below and reference/*.json still describe the earlier single-relaxation
+# task; the correctness side re-makes them (the size tiers had no reference anyway).
 golden:
   # tools/golden. make runs the unmodified build once with HPCPERF_CPU_REFERENCE=1 and freezes pout only when the
   # driver's CPU check printed PASS; every later run is compared with that frozen output instead.
@@ -48,43 +54,84 @@ check:
   covers: all
 coverage:
   status: MULTI_INPUT
-  reason: upstream default size plus larger sizes through the port's size argument (upstream --size)
+  reason: three size tiers s / m / l (Level 1, 2026-11-24; tools/inputs/README.md "Size tiers")
+tiers:
+  basis: footprint
+  scaled:
+  - size
+  fixed: 'reps 1 (pure repetition: every repetition runs the whole Floyd-Warshall from the uploaded weights)'
+  note: 'footprint = 2 x 8 B x size^2 (the two matrices the steps use in turn); task redefined 2026-11-29: true
+    Floyd-Warshall on non-negative weights (upstream relaxed the same pin size times)'
 inputs:
-- id: size1000
-  case: floyd-warshall
-  variant: default
-  source:
-    kind: upstream-parameterized
-    upstream:
-      repo: LLNL/RAJAPerf
-      version: b0f1cd36afd7c2ac57fcb1dc676012be28fb1327
-      path: upstream default problem size 1000 (N vertices (N^3 work)), 8 reps (= ctest, no arguments)
-  params:
-    size: 1000
-    reps: 8
-  args: []
-  runtime_config:
-    gpus: 1
-  build_config: null
-  backends_validated:
-  - cuda
-- id: size2000
+- id: n1000-r1
   case: floyd-warshall
   variant: size
+  tier: s
+  footprint_bytes: 16000000
   source:
-    kind: upstream-parameterized
+    kind: derived
+    derivation: 'Level 1 size tier s: problem size 1000 (upstream --size mechanism); reps 1 (one pass);
+      true Floyd-Warshall on RAJAPerf initDataRandValue weights (uniform in [0, 1]) -- task redefined 2026-11-29,
+      upstream relaxed initDataRandSign values 1000 times from the same input'
     upstream:
       repo: LLNL/RAJAPerf
       version: b0f1cd36afd7c2ac57fcb1dc676012be28fb1327
-      path: 'upstream --size mechanism: problem size 2000 (N vertices (N^3 work)); reps unchanged'
+      path: 'POLYBENCH_FLOYD_WARSHALL, redefined: problem size 1000, the steps chained; reps 1 (one pass)'
   params:
-    size: 2000
-    reps: 8
+    size: 1000
+    reps: 1
   args:
-  - '2000'
-  - '8'
+  - '1000'
+  - '1'
   runtime_config:
     gpus: 1
   build_config: null
-  backends_validated:
-  - cuda
+  backends_validated: []
+- id: n2048-r1
+  case: floyd-warshall
+  variant: size
+  tier: m
+  footprint_bytes: 67108864
+  source:
+    kind: derived
+    derivation: 'Level 1 size tier m: problem size 2048 (upstream --size mechanism); reps 1 (one pass);
+      true Floyd-Warshall on RAJAPerf initDataRandValue weights (uniform in [0, 1]) -- task redefined 2026-11-29,
+      upstream relaxed initDataRandSign values 2048 times from the same input'
+    upstream:
+      repo: LLNL/RAJAPerf
+      version: b0f1cd36afd7c2ac57fcb1dc676012be28fb1327
+      path: 'POLYBENCH_FLOYD_WARSHALL, redefined: problem size 2048, the steps chained; reps 1 (one pass)'
+  params:
+    size: 2048
+    reps: 1
+  args:
+  - '2048'
+  - '1'
+  runtime_config:
+    gpus: 1
+  build_config: null
+  backends_validated: []
+- id: n3544-r1
+  case: floyd-warshall
+  variant: size
+  tier: l
+  footprint_bytes: 200958976
+  source:
+    kind: derived
+    derivation: 'Level 1 size tier l: problem size 3544 (upstream --size mechanism); reps 1 (one pass);
+      true Floyd-Warshall on RAJAPerf initDataRandValue weights (uniform in [0, 1]) -- task redefined 2026-11-29,
+      upstream relaxed initDataRandSign values 3544 times from the same input'
+    upstream:
+      repo: LLNL/RAJAPerf
+      version: b0f1cd36afd7c2ac57fcb1dc676012be28fb1327
+      path: 'POLYBENCH_FLOYD_WARSHALL, redefined: problem size 3544, the steps chained; reps 1 (one pass)'
+  params:
+    size: 3544
+    reps: 1
+  args:
+  - '3544'
+  - '1'
+  runtime_config:
+    gpus: 1
+  build_config: null
+  backends_validated: []

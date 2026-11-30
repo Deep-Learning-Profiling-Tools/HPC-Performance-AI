@@ -4,14 +4,18 @@ schema: hpcperf-inputs-1
 benchmark: bfs
 level: 1
 selector: null
-default_input: graph65536
+default_input: graphgen1572864-s1
 entry:
   kind: binary
   path: build/bfs/cuda/bfs_cuda
 timing:
-  kind: none
-  status: NEEDS_TIMING_SUPPORT
-  reason: the CUDA port prints only 'Kernel Executed N times'; hop counts go to result.txt (golden check)
+  kind: roi
+  scope: 'the ROI log (tools/timing/roi): the one entry cuda/bfs.cu opens around impl_run (cuda/impl/default.cu), from
+    the graph read from the file in host memory to the hop counts in host memory -- device allocation, the uploads, the
+    hop-count initialization, the frontier loop (per step the stop flag uploaded, Kernel, Kernel2, the stop flag
+    copied back), the copy-back (Level 1 rule)'
+  reason: 'the CUDA port prints no timer (progress lines and ''Kernel Executed N times''); the measured time is the ROI
+    of the driver / implementation split (2026-11-24)'
 baseline:
   method: 'no PASS line from the binary; the hop counts against the frozen B200 golden reference (`check:` / `golden:`
     below); verify.py (CPU BFS) runs only once, offline, to validate that reference (tools/golden make)'
@@ -22,57 +26,70 @@ baseline:
     regex: ^Kernel Executed \d+ times
     compare:
       rule: present
-coverage:
-  status: MULTI_INPUT
-  reason: two upstream graph files are vendored and registered; the canonical graph1MW_6.txt (1 M nodes, 64 MB)
-    is not
-  blocker: graph1MW_6.txt is too large for git and upstream's inputGen generator is not vendored; needs the external-artifact
-    mechanism or a vendored deterministic generator
-  upstream_inputs_not_added:
-  - data/bfs/graph1MW_6.txt (1,000,000 nodes)
+coverage: {status: MULTI_INPUT, reason: 'three size tiers s / m / l (Level 1, 2026-11-24)'}
+tiers:
+  basis: footprint
+  scaled: [nodes]
+  fixed: 'gen_seed 1 (upstream graphgen seeds both of its generators with time(NULL); one fixed seed for every tier,
+    the driver''s default, cuda/bfs.cu:71); graphgen''s degree model (2..4 edges drawn per node, each stored in both
+    directions, cuda/hpcperf_graphgen.h:90 = graphgen.cpp MIN_EDGES / MAX_INIT_EDGES); source node 0 (upstream
+    overrides the file''s source, cuda/bfs.cu:139); no repetition parameter -- the frontier loop runs until no node
+    is added (the task, cuda/impl/default.cu:82-98)'
+  note: 'footprint = 15 nodes + 4 edge entries + 1 bytes (Node 8 B, three bool masks, the int hop counts, the int edge
+    list, the stop flag; cuda/impl/default.cu:44,48,52,55,59,69,73), edge entries = the generated graph''s exact
+    count (about 6 per node). The graph is generated in memory by the driver option --gen <nodes> [seed] (2026-11-24;
+    a port of Rodinia''s graphgen, the same node and edge lists as its file for the same seed -- the file form
+    stays). Node counts 3 x 2^16, 3 x 2^19, 3 x 2^21 (2^22 gives 156 MiB, below 160). The upstream default problem
+    (cuda/bfs/run: graph1MW_6.txt, 10^6 nodes, ~37 MiB; not vendored) is nearest to m, the default_input'
 inputs:
-- id: graph65536
-  case: bfs-rodinia-graph
-  variant: default
-  source:
-    kind: upstream-file
-    upstream:
-      repo: HPC-FAIR/rodinia_3.1
-      version: 366b283456506ef2fe2c2b7dc5e83e941ffc5524
-      path: data/bfs/graph65536.txt (upstream file, = ctest)
-  params:
-    nodes: 65536
-  args:
-  - level1/bfs/data/graph65536.txt
-  runtime_config:
-    gpus: 1
-  build_config: null
-  backends_validated:
-  - cuda
-  files:
-  - data/graph65536.txt
-  input_form: file
-- id: graph4096
+- id: graphgen196608-s1
   case: bfs-rodinia-graph
   variant: size
+  tier: s
+  footprint_bytes: 7667417
   source:
-    kind: upstream-file
-    upstream:
-      repo: HPC-FAIR/rodinia_3.1
-      version: 366b283456506ef2fe2c2b7dc5e83e941ffc5524
-      path: data/bfs/graph4096.txt (upstream file)
-  params:
-    nodes: 4096
-  args:
-  - level1/bfs/data/graph4096.txt
-  runtime_config:
-    gpus: 1
+    kind: derived
+    derivation: 'Level 1 size tier s (device footprint ~8 MiB): the graph of Rodinia''s generator `graphgen
+      196608` (2..4 random edges per node, undirected, ~6 entries per node) generated in memory by the driver option
+      --gen 196608 1 (seed 1 instead of upstream''s time(NULL)) instead of a graph file'
+    upstream: {repo: HPC-FAIR/rodinia_3.1, version: 366b283456506ef2fe2c2b7dc5e83e941ffc5524, path: 'data/bfs/inputGen/graphgen.cpp (graphgen <nodes>: the generator of the graph<N>.txt inputs; cuda/bfs/run: ./bfs graph1MW_6.txt)'}
+  params: {nodes: 196608, gen_seed: 1}
+  args: ['--gen', '196608', '1']
+  runtime_config: {gpus: 1}
   build_config: null
-  backends_validated:
-  - cuda
-  files:
-  - data/graph4096.txt
-  input_form: file
+  backends_validated: []
+- id: graphgen1572864-s1
+  case: bfs-rodinia-graph
+  variant: size
+  tier: m
+  footprint_bytes: 61347321
+  source:
+    kind: derived
+    derivation: 'Level 1 size tier m (device footprint ~64 MiB): the graph of Rodinia''s generator `graphgen
+      1572864` (2..4 random edges per node, undirected, ~6 entries per node) generated in memory by the driver option
+      --gen 1572864 1 (seed 1 instead of upstream''s time(NULL)) instead of a graph file'
+    upstream: {repo: HPC-FAIR/rodinia_3.1, version: 366b283456506ef2fe2c2b7dc5e83e941ffc5524, path: 'data/bfs/inputGen/graphgen.cpp (graphgen <nodes>: the generator of the graph<N>.txt inputs; cuda/bfs/run: ./bfs graph1MW_6.txt)'}
+  params: {nodes: 1572864, gen_seed: 1}
+  args: ['--gen', '1572864', '1']
+  runtime_config: {gpus: 1}
+  build_config: null
+  backends_validated: []
+- id: graphgen6291456-s1
+  case: bfs-rodinia-graph
+  variant: size
+  tier: l
+  footprint_bytes: 245367393
+  source:
+    kind: derived
+    derivation: 'Level 1 size tier l (device footprint ~192 MiB): the graph of Rodinia''s generator `graphgen
+      6291456` (2..4 random edges per node, undirected, ~6 entries per node) generated in memory by the driver option
+      --gen 6291456 1 (seed 1 instead of upstream''s time(NULL)) instead of a graph file'
+    upstream: {repo: HPC-FAIR/rodinia_3.1, version: 366b283456506ef2fe2c2b7dc5e83e941ffc5524, path: 'data/bfs/inputGen/graphgen.cpp (graphgen <nodes>: the generator of the graph<N>.txt inputs; cuda/bfs/run: ./bfs graph1MW_6.txt)'}
+  params: {nodes: 6291456, gen_seed: 1}
+  args: ['--gen', '6291456', '1']
+  runtime_config: {gpus: 1}
+  build_config: null
+  backends_validated: []
 golden:
   # tools/golden/README.md. make runs verify.py once with HPCPERF_CPU_REFERENCE=1 and HPCPERF_GOLDEN_DUMP: verify.py runs
   # the unmodified binary (which captures its hop counts) and recomputes every hop count with an independent CPU BFS;

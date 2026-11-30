@@ -4,17 +4,19 @@ schema: hpcperf-inputs-1
 benchmark: hotspot_3d
 level: 1
 selector: null
-default_input: g64-l8-i100
+default_input: g320-l8-i100-gen1
 entry:
   kind: binary
   path: build/hotspot_3d/cuda/hotspot_3d_cuda
 timing:
-  scope: the benchmark's own timer around the 3D stencil iterations (printed with 3 decimals -- coarser than a 100-iteration
-    run on the 64x64x8 grid)
-  kind: total
-  unit: s
-  regex: '^Time: (?P<value>[0-9.]+) \(s\)'
-  select: only
+  kind: roi
+  scope: 'the ROI log (tools/timing/roi): the one entry cuda/3D.cu opens around impl_run (cuda/impl/default.cu), from
+    the power and temperature grids read from the files (or generated, --gen) in host memory to the final temperature
+    field in host memory
+    -- the stencil coefficients, device allocation, the uploads, the launches of all `iterations` time steps, the
+    copy-back of the final iterate (Level 1 rule)'
+  reason: 'upstream''s own timer around the stencil iterations (the ''Time: <s> (s)'' line, 3 decimals) was removed with
+    the driver / implementation split (2026-11-24); the measured time is the ROI'
 baseline:
   method: 'the temperature field tempOut against the frozen B200 golden reference (`check:` / `golden:` below); the
     built-in CPU reference computeTempCPU (cuda/3D.cu, RMSE ''Accuracy'' enforced <= 1e-2 by verify.py) runs only once,
@@ -72,92 +74,97 @@ check:
   covers: all
 coverage:
   status: MULTI_INPUT
-  reason: the vendored 64x8 grid at three iteration counts is registered; the canonical 512x8 grid is not vendored
-  blocker: power/temp_512x8 (~42 MB) are not in the repository; needs the external-artifact mechanism
-  upstream_inputs_not_added:
-  - data/hotspot3D/power_512x8+temp_512x8
+  reason: 'three size tiers s / m / l (Level 1, 2026-11-24)'
+tiers:
+  basis: footprint
+  scaled: [grid]
+  fixed: 'layers 8 (upstream default: Rodinia cuda/hotspot3D/run `./3D 512 8 100 power_512x8 temp_512x8 output.out`);
+    iterations 100 (the time steps are the task: upstream default; cuda/impl/default.cu:87-93, one launch per step); seed 1
+    of the generated input (--gen, cuda/3D.cu hs3d_generate); no repetition parameter'
+  note: 'footprint = 3 x 4 x grid^2 x layers bytes: the power map and two temperature buffers (cuda/impl/default.cu:75-78);
+    grid a multiple of 64 (64 x 4 thread blocks, cuda/impl/default.cu:84-85). Upstream''s grids are 64x8 (vendored, 0.375
+    MiB) and 512x2/4/8 (512x8: 24 MiB, between s and m; not vendored); Rodinia has no hotspot3D generator, so the driver''s
+    `--gen <seed>` reproduces the files'' content model (independent uniform power in [0, 1) W and temperature in [320, 340)
+    K per cell). s 320 (9.4 MiB) and m 832 (63.4 MiB) are the multiples of 64 nearest the targets; l 1344 (165.4 MiB) is the
+    largest multiple of 64 at which upstream''s fixed time step keeps the explicit scheme stable (8 ce + 5 ct <= 2 with ce =
+    1.30e-7 grid^2, ct = 5.3e-4 from the chip constants, cuda/3D.cu:195-205 and cuda/impl/default.cu:68-73: grid <= 1384),
+    not the nearer 1472 (198 MiB), where the 100 steps would amplify the checkerboard mode ~1e10-fold'
 inputs:
-- id: g64-l8-i100
+- id: g320-l8-i100-gen1
   case: hotspot-3d
-  variant: default
+  variant: size
+  tier: s
+  footprint_bytes: 9830400
   source:
-    kind: upstream-file
+    kind: derived
+    derivation: 'Level 1 size tier s (device footprint ~8 MiB): a 320 x 320 x 8 grid with the power map
+      and initial temperature generated in the driver (--gen 1: the content model of upstream''s data/hotspot3D files);
+      layers 8 and 100 iterations as upstream''s run; no repetition parameter'
     upstream:
       repo: HPC-FAIR/rodinia_3.1
       version: 366b283456506ef2fe2c2b7dc5e83e941ffc5524
-      path: 'cuda/hotspot3D run: ./3D 64 8 100 power_64x8 temp_64x8 output.out (= ctest)'
+      path: 'cuda/hotspot3D run: ./3D 512 8 100 power_512x8 temp_512x8 output.out; data/hotspot3D (content model)'
   params:
-    grid: 64
+    grid: 320
     layers: 8
     iterations: 100
-  args:
-  - '64'
-  - '8'
-  - '100'
-  - level1/hotspot_3d/data/power_64x8
-  - level1/hotspot_3d/data/temp_64x8
-  - output.out
+    seed: 1
+  args: ['320', '8', '100', --gen, '1', output.out]
   runtime_config:
     gpus: 1
   build_config: null
-  backends_validated:
-  - cuda
-  files:
-  - data/power_64x8
-  - data/temp_64x8
-  input_form: file
-- id: g64-l8-i1000
+  backends_validated: []
+  input_form: runtime
+- id: g832-l8-i100-gen1
   case: hotspot-3d
-  variant: steps
+  variant: size
+  tier: m
+  footprint_bytes: 66453504
   source:
     kind: derived
-    derivation: 1000 iterations
+    derivation: 'Level 1 size tier m (device footprint ~64 MiB): a 832 x 832 x 8 grid with the power map
+      and initial temperature generated in the driver (--gen 1: the content model of upstream''s data/hotspot3D files);
+      layers 8 and 100 iterations as upstream''s run; no repetition parameter'
+    upstream:
+      repo: HPC-FAIR/rodinia_3.1
+      version: 366b283456506ef2fe2c2b7dc5e83e941ffc5524
+      path: 'cuda/hotspot3D run: ./3D 512 8 100 power_512x8 temp_512x8 output.out; data/hotspot3D (content model)'
   params:
-    grid: 64
+    grid: 832
     layers: 8
-    iterations: 1000
-  args:
-  - '64'
-  - '8'
-  - '1000'
-  - level1/hotspot_3d/data/power_64x8
-  - level1/hotspot_3d/data/temp_64x8
-  - output.out
+    iterations: 100
+    seed: 1
+  args: ['832', '8', '100', --gen, '1', output.out]
   runtime_config:
     gpus: 1
   build_config: null
-  backends_validated:
-  - cuda
-  files:
-  - data/power_64x8
-  - data/temp_64x8
-  input_form: file
-- id: g64-l8-i10000
+  backends_validated: []
+  input_form: runtime
+- id: g1344-l8-i100-gen1
   case: hotspot-3d
-  variant: steps
+  variant: size
+  tier: l
+  footprint_bytes: 173408256
   source:
     kind: derived
-    derivation: 10000 iterations
+    derivation: 'Level 1 size tier l (device footprint ~192 MiB): a 1344 x 1344 x 8 grid with the power map
+      and initial temperature generated in the driver (--gen 1: the content model of upstream''s data/hotspot3D files);
+      layers 8 and 100 iterations as upstream''s run; no repetition parameter'
+    upstream:
+      repo: HPC-FAIR/rodinia_3.1
+      version: 366b283456506ef2fe2c2b7dc5e83e941ffc5524
+      path: 'cuda/hotspot3D run: ./3D 512 8 100 power_512x8 temp_512x8 output.out; data/hotspot3D (content model)'
   params:
-    grid: 64
+    grid: 1344
     layers: 8
-    iterations: 10000
-  args:
-  - '64'
-  - '8'
-  - '10000'
-  - level1/hotspot_3d/data/power_64x8
-  - level1/hotspot_3d/data/temp_64x8
-  - output.out
+    iterations: 100
+    seed: 1
+  args: ['1344', '8', '100', --gen, '1', output.out]
   runtime_config:
     gpus: 1
   build_config: null
-  backends_validated:
-  - cuda
-  files:
-  - data/power_64x8
-  - data/temp_64x8
-  input_form: file
+  backends_validated: []
+  input_form: runtime
 - id: g64-l8-i50-amp10
   purpose: correctness-probe
   probe_basis: >-

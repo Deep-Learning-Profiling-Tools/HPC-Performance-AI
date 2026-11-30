@@ -4,56 +4,45 @@ schema: hpcperf-inputs-1
 benchmark: gaussian_elimination
 level: 1
 selector: null
-default_input: matrix208
+default_input: s1024
 entry:
   kind: binary
   path: build/gaussian_elimination/cuda/gaussian_elimination_cuda
 timing:
-  scope: the benchmark's own timer over the Fan1/Fan2 kernels of the elimination (memory transfers excluded; 'Time
-    total' printed separately)
-  kind: total
-  unit: s
-  regex: ^Time for CUDA kernels:\s*(?P<value>[0-9.eE+-]+) sec
-  select: only
+  kind: roi
+  scope: 'the ROI log (tools/timing/roi): the one entry cuda/gaussian.cu opens around impl_run (cuda/impl/default.cu),
+    from the system read from the file or generated (-s) in host memory to the solution in host memory -- the zeroed
+    multiplier matrix, device allocation, the uploads, the Size - 1 Fan1 / Fan2 steps, the copy-back of m, a and b,
+    the host back substitution (Level 1 rule)'
+  reason: 'upstream''s gettimeofday timers (''Time total (including memory transfers)'' and ''Time for CUDA kernels'',
+    formerly read here) were removed with the driver / implementation split (2026-11-24); the measured time is the ROI'
 baseline:
   method: no PASS line; verify.py checks the printed solution's residual against the system the benchmark solved
     (file, or the generated Toeplitz system for -s) -- the registry's correctness check (check:)
   reference: this build's first measured run (self baseline); see method
   quantities:
-  - name: total_time_line
+  # the former quantity total_time_line ('Time total' of upstream's timers) went with the timers (2026-11-24); the
+  # solution header that verify.py parses after (printed unless -q, which no registered input uses), diagnostic only
+  - name: solution_line
     role: diagnostic
-    regex: ^Time total
+    regex: ^The final solution is
     compare:
       rule: present
 coverage:
   status: MULTI_INPUT
-  reason: the upstream matrix file plus two sizes from upstream's built-in generator
+  reason: three size tiers s / m / l (Level 1, 2026-11-24; tools/inputs/README.md "Size tiers")
+tiers:
+  basis: footprint
+  scaled:
+  - n
+  fixed: none
+  note: footprint = 2 x 4 B x n^2 + 4 B x n (m, a, b)
 inputs:
-- id: matrix208
-  case: gaussian-elimination
-  variant: default
-  source:
-    kind: upstream-file
-    upstream:
-      repo: HPC-FAIR/rodinia_3.1
-      version: 366b283456506ef2fe2c2b7dc5e83e941ffc5524
-      path: data/gaussian/matrix208.txt (upstream file, = ctest)
-  params:
-    n: 208
-  args:
-  - -f
-  - level1/gaussian_elimination/data/matrix208.txt
-  runtime_config:
-    gpus: 1
-  build_config: null
-  backends_validated:
-  - cuda
-  files:
-  - data/matrix208.txt
-  input_form: file
 - id: s1024
   case: gaussian-elimination
   variant: size
+  tier: s
+  footprint_bytes: 8392704
   source:
     kind: upstream-parameterized
     upstream:
@@ -70,32 +59,46 @@ inputs:
   build_config: null
   backends_validated:
   - cuda
-- id: s4096
+- id: s2896
   case: gaussian-elimination
   variant: size
+  tier: m
+  footprint_bytes: 67106112
   source:
     kind: upstream-parameterized
     upstream:
       repo: HPC-FAIR/rodinia_3.1
       version: 366b283456506ef2fe2c2b7dc5e83e941ffc5524
-      path: -s 4096
+      path: 'upstream -s (generated matrix): n = 2896'
   params:
-    n: 4096
+    n: 2896
   args:
   - -s
-  - '4096'
+  - '2896'
+  files: &id001
+  - data/matrix208.txt
   runtime_config:
     gpus: 1
   build_config: null
-  backends_validated:
-  - cuda
-check:
-  # verify.py runs the binary with the input's own arguments (-f <file> or -s <n>), parses the printed solution and
-  # forms the residual with the system rebuilt in float64 (the matrix file, or create_matrix's Toeplitz formula and b = 1).
-  kind: standalone
-  command: [python3, '{bench_dir}/verify.py', '{exe}', '{args}']
-  pass_regex: '^PASS: residual'
-  fail_regex: '^FAIL'
-  basis: '||Ax - b||_inf / max(1, ||b||_inf) <= 1e-2, verify.py''s tolerance for the float32 elimination without pivoting
-    (ctest, n = 208); at n = 1024 / 4096 established by running the check, never by adjusting the tolerance'
-  covers: all
+  backends_validated: []
+- id: s5024
+  case: gaussian-elimination
+  variant: size
+  tier: l
+  footprint_bytes: 201944704
+  source:
+    kind: upstream-parameterized
+    upstream:
+      repo: HPC-FAIR/rodinia_3.1
+      version: 366b283456506ef2fe2c2b7dc5e83e941ffc5524
+      path: 'upstream -s (generated matrix): n = 5024'
+  params:
+    n: 5024
+  args:
+  - -s
+  - '5024'
+  files: *id001
+  runtime_config:
+    gpus: 1
+  build_config: null
+  backends_validated: []

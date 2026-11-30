@@ -19,8 +19,9 @@ with open(os.path.join(out_dir, "input_1MB.hex"), "w") as f:
     f.write("".join(f"{rng.randrange(256):02x}" for _ in range(n_bytes)))
 with open(os.path.join(out_dir, "key.hex"), "w") as f:
     f.write("".join(f"{rng.randrange(256):02x}" for _ in range(32)))
-# Registered-input sizes (inputs.yaml): further points of the upstream 1KB..32MB sweep, each from
-# its own fixed seed so the 1 MiB file above is byte-identical to before (the ctest default).
+# Further points of the upstream 1KB..32MB sweep (registered inputs until the size tiers, 2026-11-24), each from
+# its own fixed seed so the 1 MiB file above is byte-identical to before. The size tiers are not files: the driver
+# generates them in memory with this content model (--gen <MiB> [seed], common/aes_benchmark.cc GeneratePlaintext).
 for mib in (4, 16):
     r = random.Random(20260831 + mib)
     with open(os.path.join(out_dir, f"input_{mib}MB.hex"), "w") as f:

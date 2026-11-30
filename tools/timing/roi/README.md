@@ -127,9 +127,51 @@ Annotation backend, chosen at compile time:
    ranges are per thread). Every MPI rank marks the same region; the job's ROI is
    the slowest rank's (multi-rank is UNVERIFIED on the node this was built on: one
    GPU is visible).
-9. **Inseparable checks are declared, not hidden.** NPB `is` verifies inside its
-   timed kernels; that is recorded as `verify_vs_roi=inside` in
-   `cases/level1_apps.tsv` and every record carries a caveat.
+9. **Inseparable checks are declared, not hidden.** A check that cannot be separated from the timed
+   code without editing an upstream kernel is recorded as `verify_vs_roi=inside` in
+   `cases/level1_apps.tsv` and every record carries a caveat (no Level 1 benchmark since NPB `is`,
+   whose partial verification ran inside its ranking kernel, was removed on 2026-11-24).
+
+### Level 1 rule (since 2026-11-09; replaces rules 1, 2, 5 and 7 for Level 1)
+
+The ROI is the whole task for one registered input: **from the input in host memory to
+the checked result in host memory**. The ROI is also what an optimization may change, so
+only what no implementation of the task can change stays outside.
+
+* **Before `BEGIN`:** input provision only -- reading the input file, or the generator of
+  the registered input, in the form that generator produces (for NPB what NPB itself leaves
+  untimed: CG `makea`, MG `zran3`, IS `create_seq`; FT times its initial conditions, so they
+  are inside) -- and the device context: every benchmark calls `cudaFree(0)` (`hipFree(0)`)
+  right before `HPCPERF_ROI_BEGIN_SYNC()`, and `measure_level1.sh` runs CUDA with
+  `CUDA_MODULE_LOADING=EAGER` (`lib/engine.sh`; `tools/inputs/hpcperf_inputs.py measure` too, and
+  `cases.py check` verifies the context call precedes the ROI), so context creation (444-642 ms on dgx003,
+  measured) and module loading never fall inside. `HPCPERF_ROI_BEGIN_SYNC` itself does not
+  create a context (`cuCtxSynchronize` of an already-loaded runtime only).
+* **Inside:** everything derived from the input -- device allocation, uploads, tables that
+  depend only on parameters, data-dependent preprocessing (key packing), the computation with all its repetitions, host steps of the algorithm,
+  the copy of the result to the host, and host work that produces the checked result
+  (gaussian back substitution, the ep reduction, the needleman_wunsch traceback).
+* **After `END`:** what only consumes the result -- checks, golden capture, printing, files,
+  clean-up. Bulk output files (a record of the result for a human, not an input of a check the run itself makes) are
+  written only when `hpcperf_skip_output()` is 0: every measurement sets `HPCPERF_SKIP_OUTPUT=1` (`lib/engine.sh`,
+  `hpcperf_inputs.py measure`), ctest and the checks never do (2026-11-24: bfs, needleman_wunsch, hotspot, hotspot_3d,
+  srad_v1, ao_bench).
+* **Excluded inside** (`roi_excludes` in `cases/level1_apps.tsv`): none since the
+  driver/implementation split (2026-11-24, level1/README.md "Driver and implementations"): every
+  Level 1 ROI is one entry, `HPCPERF_ROI_BEGIN_SYNC` -> `impl_run` -> `HPCPERF_ROI_END_SYNC`, with input
+  provision and the output buffers before it and prints, checks, golden capture and clean-up after it
+  (the excludes of before -- input generation after the device set-up, golden poison, per-iteration
+  prints, gaussian's mid-run `cudaFree` -- moved out of the ROI).
+* **No in-process warm-up.** The task is measured once, cold except for the context and the
+  modules. Upstream warm-ups are removed (aes, black_scholes, color_histogram, fir, pagerank:
+  the warm-up `Run()`; atomic_reduction, block_scan, histogram, cg, ft, mg); a check
+  that compared a warm-up result now compares the timed result, after the ROI. The measurement's
+  whole-process warm-up run is a separate process: nothing in device memory survives it (a new
+  process's allocations are zeroed, checked on dgx003), so it only warms file and JIT caches.
+* **Several implementations of one task:** one executable and one run per version
+  (`<benchmark>_<version>_cuda`, inputs.yaml `versions`), never several variants in one program.
+* Not pure insertions: removing a warm-up and moving its check change upstream driver code
+  (never a kernel or a number); each change is commented where it is made.
 
 Each application's placement is described where it is made: a comment at the
 markers, the `## Changes from upstream` section of each Level 2 README, and the

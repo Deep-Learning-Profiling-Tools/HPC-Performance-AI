@@ -14,7 +14,9 @@ executable, working directory and argv -- ran that input:
   Level 1   the registry's own executable, the registry's arguments element by element (a path
             argument compared by real path, relative ones resolved against the process's working
             directory) in the executable's directory, the input's env, and every argument / build file
-            still hashing to the identity's sha256.
+            still hashing to the identity's sha256. A benchmark with versions: the record's case is
+            <input_id>@<version>, its identity names the same version, and the executable is that
+            version's (the identity's `executable`, the entry path's {version} resolved).
   Level 2   the application's own binary (under build/level2/<app>/), the registry selector set to the
             input id, the registry arguments as one contiguous run of the argv (path arguments resolved
             the way run.sh resolves them -- the benchmark directory, then the `search_dirs` the evidence
@@ -242,7 +244,11 @@ def apply_templates(c, rule, params, runs, level):
 
 
 def verify_level1(c, repo, ident, rec, runs, rule):
-    exe = os.path.realpath(os.path.join(repo, ident.get("binary") or ident["entry"]["path"]))
+    rel = ident.get("executable") or ident.get("binary") or ident["entry"]["path"]
+    if "{version}" in rel:
+        c.fail(f"the identity names no version, but the registry's executable {rel} depends on one")
+        return
+    exe = os.path.realpath(os.path.join(repo, rel))
     want_cwd = os.path.dirname(exe)
     wl = ident["workload"]
     want = [os.path.join(repo, a) if str(a).startswith(REPO_PATH_PREFIXES) else str(a) for a in wl.get("args") or []]
@@ -734,8 +740,16 @@ def verify_record(path, repo, rules):
             c.fail(f"status {rec.get('status')}")
     if not reg.get("identity_complete") or not ident.get("complete"):
         c.fail("workload identity not complete")
-    if ident.get("input_id") != rec.get("case") or ident.get("benchmark") != rec.get("app"):
+    # the record's input: case == input id, or <input_id>@<version> for a benchmark with versions (the version is
+    # recorded next to the input id and must be the one the identity names)
+    iid = reg.get("input_id") or rec.get("case")
+    version = reg.get("version") or rec.get("version")
+    if rec.get("case") != (f"{iid}@{version}" if version else iid):
+        c.fail(f"case {rec.get('case')!r} is not the input {iid!r}" + (f" at version {version!r}" if version else ""))
+    if ident.get("input_id") != iid or ident.get("benchmark") != rec.get("app"):
         c.fail(f"identity is for {ident.get('benchmark')}/{ident.get('input_id')}")
+    if ident.get("version") != version:
+        c.fail(f"identity is for version {ident.get('version')!r}, the record for {version!r}")
     wi = os.path.join(raw, "workload_identity.json")
     if not os.path.isfile(wi) or json.load(open(wi)).get("workload") != ident.get("workload"):
         c.fail("raw workload_identity.json missing or differs from the record's")
@@ -749,7 +763,7 @@ def verify_record(path, repo, rules):
         for p in r["procs"]:
             if "argv" not in p or "cwd" not in p or "exe" not in p:
                 c.fail(f"{r['dir']}: ROI log {os.path.basename(p['log'])} lacks exe/cwd/argv")
-    cur = current_workload(repo, rec["level"], rec["app"], rec["case"])
+    cur = current_workload(repo, rec["level"], rec["app"], iid)
     used, file_identity = ident, "recorded"
     added = files_added(ident.get("workload"), cur)
     if added:

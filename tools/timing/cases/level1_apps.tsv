@@ -3,8 +3,10 @@
 # Tab-separated, "-" = empty.
 #   suite          upstream suite the benchmark was extracted from
 #   backends       cuda, or cuda,hip when a hip/ port exists (HIP is UNTESTED: no ROCm)
-#   roi_excludes   what HPCPERF_ROI_EXCLUDE_* carves out INSIDE the ROI ("-" = nothing); set-up,
-#                  warm-up and the final check are simply outside the ROI and not listed
+#   roi_excludes   what HPCPERF_ROI_EXCLUDE_* carves out INSIDE the ROI ("-" = nothing). Level 1 ROI rule
+#                  (tools/timing/roi/README.md): the ROI runs from the input in host memory to the checked
+#                  result in host memory -- input provision, the device context and the final check/output are
+#                  simply outside and not listed; device set-up, uploads and the result copy-back are inside
 #   verify_vs_roi  where the benchmark's own correctness check sits relative to the ROI:
 #                  outside   entirely before/after the ROI (the normal case)
 #                  excluded  inside the ROI, carved out with HPCPERF_ROI_EXCLUDE_*
@@ -13,53 +15,48 @@
 #   extra_env      variables a level1_extra.tsv case may set (Level 1 binaries read none by default)
 #   notes          free text
 #app	suite	backends	roi_excludes	verify_vs_roi	extra_env	notes
-adam	HeCBench	cuda,hip	-	outside	-	-
-aes	Hetero-Mark	cuda,hip	-	outside	-	-
-all_pairs_distance	HeCBench	cuda,hip	-	outside	-	-
-ao_bench	HeCBench	cuda,hip	-	none	-	checked outside the binary by verify.py (ctest wrapper)
-atomic_reduction	HeCBench	cuda,hip	-	outside	-	-
-background_subtraction	HeCBench	cuda,hip	synthetic frame generation; CPU reference (merge_ref)	excluded	-	-
-backprop	Rodinia	cuda	-	outside	-	-
-bezier_surface	HeCBench	cuda,hip	-	outside	-	-
-bfs	Rodinia	cuda	-	none	-	output captured after the ROI and compared with the frozen golden reference (tools/golden; ctest runs hpcperf_golden.py run); verify.py is only the one-time CPU validation of that reference
-bilateral_filter	HeCBench	cuda,hip	-	outside	-	-
-binary_search	HeCBench	cuda,hip	-	outside	-	-
-bitonic_sort	HeCBench	cuda,hip	-	outside	-	-
-black_scholes	Hetero-Mark	cuda,hip	-	outside	-	-
-block_scan	HeCBench	cuda,hip	-	outside	-	-
-burgers_equation	HeCBench	cuda,hip	-	outside	-	-
-burrows_wheeler_transform	HeCBench	cuda,hip	-	outside	-	-
-cg	NPB-GPU	cuda,hip	-	outside	-	-
-channel_shuffle	HeCBench	cuda,hip	-	outside	-	-
-color_histogram	Hetero-Mark	cuda,hip	-	outside	-	-
-daxpy	RAJAPerf	cuda,hip	-	outside	-	-
-del_dot_vec_2d	RAJAPerf	cuda,hip	-	outside	-	-
-energy	RAJAPerf	cuda,hip	-	outside	-	-
-ep	NPB-GPU	cuda,hip	-	outside	-	-
-fdtd_2d	RAJAPerf	cuda,hip	-	outside	-	-
-fir	Hetero-Mark	cuda,hip	-	outside	-	-
-floyd_warshall	RAJAPerf	cuda,hip	-	outside	-	-
-ft	NPB-GPU	cuda,hip	-	outside	-	-
-gaussian_elimination	Rodinia	cuda	-	none	-	checked outside the binary by verify.py (ctest wrapper)
-graph_coloring	Kokkos-Kernels	cuda,hip	-	outside	-	-
-histogram	HeCBench	cuda,hip	-	outside	-	-
-hotspot	Rodinia	cuda	-	none	-	output captured after the ROI and compared with the frozen golden reference (tools/golden; ctest runs hpcperf_golden.py run); verify.py is only the one-time CPU validation of that reference
-hotspot_3d	Rodinia	cuda	-	outside	-	-
-is	NPB-GPU	cuda,hip	-	inside	-	partial verification runs as a device kernel (rank_gpu_kernel_7) inside every timed iteration; inseparable without editing an upstream kernel
-jacobi_2d	RAJAPerf	cuda,hip	-	outside	-	-
-ltimes	RAJAPerf	cuda,hip	-	outside	-	-
-lud	Rodinia	cuda	-	outside	-	-
-mat_mat_shared	RAJAPerf	cuda,hip	-	outside	-	-
-matvec_3d_stencil	RAJAPerf	cuda,hip	-	outside	-	-
-mg	NPB-GPU	cuda,hip	-	outside	-	-
-murmurhash3	HeCBench	cuda,hip	-	outside	-	-
-nbody	HeCBench	cuda,hip	-	outside	-	-
-nearest_neighbor	Rodinia	cuda	-	none	-	output captured after the ROI and compared with the frozen golden reference (tools/golden; ctest runs hpcperf_golden.py run); verify.py is only the one-time CPU validation of that reference
-needleman_wunsch	Rodinia	cuda	-	none	-	output captured after the ROI and compared with the frozen golden reference (tools/golden; ctest runs hpcperf_golden.py run); verify.py is only the one-time CPU validation of that reference
-pagerank	Hetero-Mark	cuda,hip	-	outside	-	-
-pathfinder	Rodinia	cuda	-	none	-	output captured after the ROI and compared with the frozen golden reference (tools/golden; ctest runs hpcperf_golden.py run); verify.py is only the one-time CPU validation of that reference
-pressure	RAJAPerf	cuda,hip	-	outside	-	-
-spadd	Kokkos-Kernels	cuda,hip	-	outside	-	-
-spgemm	Kokkos-Kernels	cuda,hip	-	outside	-	-
-spmv	Kokkos-Kernels	cuda,hip	-	outside	-	-
-srad_v1	Rodinia	cuda	-	none	-	output captured after the ROI and compared with the frozen golden reference (tools/golden; ctest runs hpcperf_golden.py run); verify.py is only the one-time CPU validation of that reference
+adam	HeCBench	cuda,hip	-	outside	-	driver + implementation (2026-11-24, cuda/impl/default.cu): one ROI entry around impl_run
+aes	Hetero-Mark	cuda,hip	-	outside	-	driver + implementation (2026-11-24, cuda/impl/default.cu): one ROI entry around impl_run
+all_pairs_distance	HeCBench	cuda,hip	-	outside	-	driver + implementations (2026-11-24): versions k1, k2, k3 (inputs.yaml versions), one executable each (all_pairs_distance_<version>_cuda); one ROI entry around impl_run
+ao_bench	HeCBench	cuda,hip	-	none	-	driver + implementation (2026-11-24, cuda/impl/default.cu; formerly cuda/ao.cu): one ROI entry around impl_run (the iterations renders, each allocating, uploading, rendering, copying back and freeing); ao.ppm written after the ROI and checked outside the binary by verify.py (ctest wrapper) / check_ppm.py
+atomic_reduction	HeCBench	cuda,hip	-	outside	-	driver + implementations (2026-11-24): versions v1, v2, v4, v8, v16 (the five kernels at block size 128), one executable each (atomic_reduction_<version>_cuda); one ROI entry around impl_run; the input-independent device query (cudaGetDeviceProperties + the device-name print) runs before the context and the ROI
+background_subtraction	HeCBench	cuda,hip	-	outside	-	driver + implementations (2026-11-24): versions split (three kernels) and merged (the fused kernel), one executable each (background_subtraction_<version>_cuda; upstream's `merged` argument became the version); one ROI entry around impl_run, no exclude (the initial background/threshold and all repeat frames are generated before the ROI: one host buffer of repeat x width x height bytes; the CPU reference merge_ref runs after it, HPCPERF_CPU_REFERENCE=1 only)
+backprop	Rodinia	cuda	-	outside	-	driver + implementation (2026-11-24, cuda/impl/default.cu): one ROI entry around impl_run in bpnn_train_cuda (cuda/backprop_cuda.cu); the host layers of backprop.c (output layer, errors, hidden-weight update) run inside it
+bezier_surface	HeCBench	cuda,hip	-	outside	-	driver + implementation (2026-11-24, cuda/impl/default.cu): one ROI entry around impl_run; one launch configuration (blocks of 256 threads), the -g option is refused
+bfs	Rodinia	cuda	-	none	-	driver + implementation (2026-11-24, cuda/impl/default.cu): one ROI entry around impl_run; output captured after the ROI and compared with the frozen golden reference (tools/golden; ctest runs hpcperf_golden.py run); verify.py is only the one-time CPU validation of that reference
+bilateral_filter	HeCBench	cuda,hip	-	outside	-	driver + implementation (2026-11-24, cuda/impl/default.cu): one ROI entry around the three impl_run calls (radii 3, 6, 9), no exclude (the image is generated before the ROI); the first call allocates the device images and uploads the image (upstream's shared set-up)
+binary_search	HeCBench	cuda,hip	-	outside	-	driver + implementations (2026-11-24): versions bs1..bs4, one executable each (binary_search_<version>_cuda); one ROI entry around impl_run; verify() runs after it (off with HPCPERF_SKIP_VERIFY=1)
+bitonic_sort	HeCBench	cuda,hip	-	outside	-	driver + implementation (2026-11-24, cuda/impl/default.cu): one ROI entry around impl_run
+black_scholes	Hetero-Mark	cuda,hip	-	outside	-	driver + implementation (2026-11-24, cuda/impl/default.cu): one ROI entry around impl_run; launch/latency bound: the tiles go out 8 per launch (gpu_chunk_ = 8 tiles of 256 options) and the host polls cudaStreamQuery between launches (upstream design)
+block_scan	HeCBench	cuda,hip	-	outside	-	driver + implementations (2026-11-24): versions raking, raking_memoize, warp_scans (1024 threads x 1 item), one executable each (block_scan_<version>_cuda); one ROI entry around impl_run, no exclude (the golden poison of the device output is gone); task redefined 2026-11-29: each block scans its own tile (upstream's blocks all scanned one tile)
+burgers_equation	HeCBench	cuda,hip	-	outside	-	driver + implementation (2026-11-24, cuda/impl/default.cu; kernels formerly common/kernels.h): one ROI entry around impl_run
+burrows_wheeler_transform	HeCBench	cuda,hip	-	outside	-	driver + implementation (2026-11-24): driver common/main.cpp with its device helpers cuda/device.cu (context, error check), implementation cuda/impl/default.cu; one ROI entry around impl_run; upstream's copy-back of the whole rotation table (suffix array, table_size ints, freed unused) removed as dead work 2026-11-29
+cg	NPB-GPU	cuda,hip	-	outside	-	driver + implementation (2026-11-24, cuda/impl/default.cu): one ROI entry around impl_run, no exclude (the per-iteration report is printed after the ROI from the output); NPB's timer removed (Time in seconds prints 0.00); device query/selection (setup_gpu_device: cudaGetDeviceCount, cudaSetDevice, cudaGetDeviceProperties) before the context and the ROI
+channel_shuffle	HeCBench	cuda,hip	-	outside	-	driver + implementation (2026-11-24, cuda/impl/default.cu): one ROI entry around the 12 impl_run calls (one per (N, C) configuration, both layouts), no exclude (every configuration's input is generated before the ROI: 14.9 GB of inputs + 29.7 GB of result buffers in host memory at g2-w255-h255); per-configuration device allocation and frees inside the ROI
+color_histogram	Hetero-Mark	cuda,hip	-	outside	-	driver + implementation (2026-11-24, cuda/impl/default.cu): one ROI entry around impl_run
+daxpy	RAJAPerf	cuda,hip	-	outside	-	driver + implementation (2026-11-24, cuda/impl/default.cu): one ROI entry around impl_run
+del_dot_vec_2d	RAJAPerf	cuda,hip	-	outside	-	driver + implementation (2026-11-24, cuda/impl/default.cu): one ROI entry around impl_run
+energy	RAJAPerf	cuda,hip	-	outside	-	driver + implementation (2026-11-24, cuda/impl/default.cu): one ROI entry around impl_run
+ep	NPB-GPU	cuda,hip	-	outside	-	driver + implementation (2026-11-24, cuda/impl/default.cu): one ROI entry around impl_run, no exclude (EP has no input data); NPB's timer removed (CPU Time / Time in seconds print 0); device query/selection (setup_gpu_device: cudaGetDeviceCount, cudaSetDevice, cudaGetDeviceProperties) before the context and the ROI; q/sx/sy zeroed after their allocation (inside the ROI)
+fdtd_2d	RAJAPerf	cuda,hip	-	outside	-	driver + implementation (2026-11-24, cuda/impl/default.cu): one ROI entry around impl_run
+fir	Hetero-Mark	cuda,hip	-	outside	-	driver + implementation (2026-11-24, cuda/impl/default.cu): one ROI entry around impl_run; launch/latency bound: per data block a synchronous H2D copy of the block and the history, one launch and a synchronous D2H copy (upstream design)
+floyd_warshall	RAJAPerf	cuda,hip	-	outside	-	driver + implementation (2026-11-24, cuda/impl/default.cu): one ROI entry around impl_run; task redefined 2026-11-29: true Floyd-Warshall (each step reads the previous step's matrix, non-negative weights; upstream relaxed the same input N times)
+ft	NPB-GPU	cuda,hip	-	outside	-	driver + implementation (2026-11-24, cuda/impl/default.cu): one ROI entry around impl_run, no exclude (NPB FT times all of its operations, initial conditions included); NPB's timer and the 10 syncs that only served its PROFILING timers removed (Time in seconds prints 0.00); device query/selection (setup_gpu_device: cudaGetDeviceCount, cudaSetDevice, cudaGetDeviceProperties) before the context and the ROI; sums_device zeroed after its allocation (inside the ROI)
+gaussian_elimination	Rodinia	cuda	-	none	-	driver + implementation (2026-11-24, cuda/impl/default.cu): one ROI entry around impl_run, no exclude (the device frees moved to impl_release and the verbose printing of m, a, b to the driver, both after the ROI); upstream's gettimeofday timers removed; checked outside the binary by verify.py (ctest wrapper)
+histogram	HeCBench	cuda,hip	-	outside	-	driver + implementations (2026-11-24): versions smem, gmem, one executable each (histogram_<version>_cuda); one ROI entry around the impl_run call of each selected genre (registered inputs and ctest: one genre, --genre); program behaviour kept inside the ROI: every iteration calls cudaGetDeviceProperties and allocates and frees a 1 MB partial histogram (256 blocks x 1024 parts x 4 bytes)
+hotspot	Rodinia	cuda	-	none	-	driver + implementation (2026-11-24, cuda/impl/default.cu): one ROI entry around impl_run; output captured after the ROI and compared with the frozen golden reference (tools/golden; ctest runs hpcperf_golden.py run); verify.py is only the one-time CPU validation of that reference
+hotspot_3d	Rodinia	cuda	-	outside	-	driver + implementation (2026-11-24, cuda/impl/default.cu, formerly opt1.cu): one ROI entry around impl_run; upstream's timer (the Time: line and the cudaDeviceSynchronize that only served it) removed
+jacobi_2d	RAJAPerf	cuda,hip	-	outside	-	driver + implementation (2026-11-24, cuda/impl/default.cu): one ROI entry around impl_run
+ltimes	RAJAPerf	cuda,hip	-	outside	-	driver + implementation (2026-11-24, cuda/impl/default.cu): one ROI entry around impl_run
+lud	Rodinia	cuda	-	outside	-	driver + implementation (2026-11-24, cuda/impl/default.cu, formerly lud_kernel.cu): one ROI entry around impl_run; upstream's stopwatch (Time consumed) removed; upstream's unused n*n host buffer (m_debug, malloc'ed and never freed in lud_cuda) is removed from the ROI
+mat_mat_shared	RAJAPerf	cuda,hip	-	outside	-	driver + implementation (2026-11-24, cuda/impl/default.cu): one ROI entry around impl_run
+matvec_3d_stencil	RAJAPerf	cuda,hip	-	outside	-	driver + implementation (2026-11-24, cuda/impl/default.cu): one ROI entry around impl_run
+mg	NPB-GPU	cuda,hip	-	outside	-	driver + implementation (2026-11-24, cuda/impl/default.cu): one ROI entry around impl_run, no exclude (from zran3's right-hand side in host memory to rnm2); NPB's timer removed (Time in seconds prints 0.00); device query/selection (setup_gpu_device: cudaGetDeviceCount, cudaSetDevice, cudaGetDeviceProperties) before the context and the ROI
+murmurhash3	HeCBench	cuda,hip	-	outside	-	driver + implementation (2026-11-24, cuda/impl/default.cu; formerly cuda/murmurhash3.cu): one ROI entry around impl_run, the key packing inside; upstream's assert check of the packing (compiled out by NDEBUG, formerly the ROI's one exclude) removed
+nbody	HeCBench	cuda,hip	-	outside	-	driver + implementation (2026-11-24, cuda/impl/default.cu; driver cuda/main.cu + cuda/GSimulation.cu): one ROI entry around impl_run; the implementation copies the final particle state (positions, velocities: golden outputs) back as its last step, unconditionally; the golden capture reads that host copy after the ROI
+nearest_neighbor	Rodinia	cuda	-	none	-	driver + implementation (2026-11-24, cuda/impl/default.cu): one ROI entry around impl_run; output captured after the ROI and compared with the frozen golden reference (tools/golden; ctest runs hpcperf_golden.py run); verify.py is only the one-time CPU validation of that reference; the input-independent device queries of upstream's scaling calculation (cudaGetDeviceProperties, cudaMemGetInfo) run before the context and the ROI, the limits derived from them, the input-size check and the launch geometry inside impl_run
+needleman_wunsch	Rodinia	cuda	-	none	-	driver + implementation (2026-11-24, cuda/impl/default.cu): one ROI entry around impl_run; output captured after the ROI and compared with the frozen golden reference (tools/golden; ctest runs hpcperf_golden.py run); verify.py is only the one-time CPU validation of that reference; the host traceback (inside the ROI) fills the driver's result buffer, result.txt and the golden capture are written from it after the ROI
+pagerank	Hetero-Mark	cuda,hip	-	outside	-	driver + implementation (2026-11-24, cuda/impl/default.cu): one ROI entry around impl_run
+pathfinder	Rodinia	cuda	-	none	-	driver + implementation (2026-11-24, cuda/impl/default.cu): one ROI entry around impl_run; output captured after the ROI and compared with the frozen golden reference (tools/golden; ctest runs hpcperf_golden.py run); verify.py is only the one-time CPU validation of that reference
+pressure	RAJAPerf	cuda,hip	-	outside	-	driver + implementation (2026-11-24, cuda/impl/default.cu): one ROI entry around impl_run
+srad_v1	Rodinia	cuda	-	none	-	driver + implementation (2026-11-24, cuda/impl/default.cu): one ROI entry around impl_run; upstream's stage-timing table (timer.c) removed; output captured after the ROI and compared with the frozen golden reference (tools/golden; ctest runs hpcperf_golden.py run); verify.py is only the one-time CPU validation of that reference

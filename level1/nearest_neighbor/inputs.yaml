@@ -4,14 +4,18 @@ schema: hpcperf-inputs-1
 benchmark: nearest_neighbor
 level: 1
 selector: null
-default_input: cane4-k5
+default_input: cane512k-s1-k5
 entry:
   kind: binary
   path: build/nearest_neighbor/cuda/nearest_neighbor_cuda
 timing:
-  kind: none
-  status: NEEDS_TIMING_SUPPORT
-  reason: the CUDA port prints no timer (results checked by the golden check)
+  kind: roi
+  scope: 'the ROI log (tools/timing/roi): the one entry cuda/nn_cuda.cu opens around impl_run (cuda/impl/default.cu),
+    from the records loaded from the file list (or generated, --gen) in host memory to the k nearest records with their distances in host
+    memory -- the input-size check and launch geometry, the allocations, the upload of the locations, the distance
+    kernel, the copy-back of all distances, the host k-nearest selection (Level 1 rule)'
+  reason: 'the CUDA port prints no timer; the measured time is the ROI of the driver / implementation split
+    (2026-11-24)'
 baseline:
   method: 'no PASS line; the k reported records and their distances against the frozen B200 golden reference (`check:` /
     `golden:` below); verify.py (CPU distances, sort, k-nearest set) runs only once, offline, to validate that reference
@@ -24,47 +28,102 @@ baseline:
     compare:
       rule: absent
 coverage:
-  status: BLOCKED
-  reason: only the 4-file upstream sample set is vendored
-  blocker: larger upstream record sets come from Rodinia's hurricane_gen generator (not vendored); needs a vendored
-    deterministic generator or the external-artifact mechanism
-  upstream_inputs_not_added:
-  - data/nn hurricane_gen-generated record sets (filelist with more/larger .db files)
+  status: MULTI_INPUT
+  reason: 'three size tiers s / m / l (Level 1, 2026-11-24)'
+tiers:
+  basis: footprint
+  scaled: [records]
+  fixed: 'k 5 and the query lat 30, lng 90 (upstream default, Rodinia cuda/nn/run `./nn filelist_4 -r 5 -lat 30 -lng 90`;
+    k is the number of results reported, not a repetition: cuda/nn_cuda.cu:433, cuda/impl/default.cu:92); seed 1 of the
+    generated records (--gen, cuda/nn_cuda.cu:275 genData); no repetition parameter'
+  note: 'footprint = 12 x records bytes: the float2 locations and the float distances (cuda/impl/default.cu:74-75).
+    Upstream''s vendored set (filelist_4, 42764 records) is 0.5 MiB; larger sets come from upstream''s own generator
+    data/nn/inputGen/hurricanegen.c, ported into the driver as `--gen <records> <seed>` (genData; srand(seed) instead of
+    srand(time(NULL)), glibc rand() reimplemented so that the records do not depend on the C library). Sizes: the powers
+    of two of upstream''s data/nn/inputGen/gen_dataset.sh in the s / m / l ranges, 524288 / 4194304 / 16777216 records
+    (hurricanegen''s cane512k / cane4096k / cane16384k) = 6 / 48 / 192 MiB'
 inputs:
-- id: cane4-k5
+- id: cane512k-s1-k5
   case: nearest-neighbor-hurricane
-  variant: default
+  variant: size
+  tier: s
+  footprint_bytes: 6291456
   source:
-    kind: upstream-file
+    kind: derived
+    derivation: 'Level 1 size tier s (device footprint ~8 MiB): 524288 hurricane records generated in the driver
+      by upstream''s hurricanegen (ported as --gen 524288 1: srand(1)); k 5 and the query (30, 90) as upstream''s run; no
+      repetition parameter'
     upstream:
       repo: HPC-FAIR/rodinia_3.1
       version: 366b283456506ef2fe2c2b7dc5e83e941ffc5524
-      path: 'data/nn: filelist_4 (cane4_0..3.db, 4 upstream files) -r 5 -lat 30 -lng 90 (= ctest)'
+      path: 'data/nn/inputGen/hurricanegen.c, gen_dataset.sh (./hurricanegen 524288 1); cuda/nn run: ./nn filelist_4 -r 5 -lat 30
+        -lng 90'
   params:
-    db_files: 4
-    records: 4 x cane4_*.db
+    records: 524288
+    seed: 1
     k: 5
     lat: 30
     lng: 90
-  args:
-  - build/nearest_neighbor/cuda/filelist_4
-  - -r
-  - '5'
-  - -lat
-  - '30'
-  - -lng
-  - '90'
+  args: [--gen, '524288', '1', -r, '5', -lat, '30', -lng, '90']
   runtime_config:
     gpus: 1
   build_config: null
-  backends_validated:
-  - cuda
-  files:
-  - data/cane4_0.db
-  - data/cane4_1.db
-  - data/cane4_2.db
-  - data/cane4_3.db
-  input_form: file
+  backends_validated: []
+  input_form: runtime
+- id: cane4096k-s1-k5
+  case: nearest-neighbor-hurricane
+  variant: size
+  tier: m
+  footprint_bytes: 50331648
+  source:
+    kind: derived
+    derivation: 'Level 1 size tier m (device footprint ~64 MiB): 4194304 hurricane records generated in the driver
+      by upstream''s hurricanegen (ported as --gen 4194304 1: srand(1)); k 5 and the query (30, 90) as upstream''s run; no
+      repetition parameter'
+    upstream:
+      repo: HPC-FAIR/rodinia_3.1
+      version: 366b283456506ef2fe2c2b7dc5e83e941ffc5524
+      path: 'data/nn/inputGen/hurricanegen.c, gen_dataset.sh (./hurricanegen 4194304 1); cuda/nn run: ./nn filelist_4 -r 5 -lat 30
+        -lng 90'
+  params:
+    records: 4194304
+    seed: 1
+    k: 5
+    lat: 30
+    lng: 90
+  args: [--gen, '4194304', '1', -r, '5', -lat, '30', -lng, '90']
+  runtime_config:
+    gpus: 1
+  build_config: null
+  backends_validated: []
+  input_form: runtime
+- id: cane16384k-s1-k5
+  case: nearest-neighbor-hurricane
+  variant: size
+  tier: l
+  footprint_bytes: 201326592
+  source:
+    kind: derived
+    derivation: 'Level 1 size tier l (device footprint ~192 MiB): 16777216 hurricane records generated in the driver
+      by upstream''s hurricanegen (ported as --gen 16777216 1: srand(1)); k 5 and the query (30, 90) as upstream''s run; no
+      repetition parameter'
+    upstream:
+      repo: HPC-FAIR/rodinia_3.1
+      version: 366b283456506ef2fe2c2b7dc5e83e941ffc5524
+      path: 'data/nn/inputGen/hurricanegen.c, gen_dataset.sh (./hurricanegen 16777216 1); cuda/nn run: ./nn filelist_4 -r 5 -lat 30
+        -lng 90'
+  params:
+    records: 16777216
+    seed: 1
+    k: 5
+    lat: 30
+    lng: 90
+  args: [--gen, '16777216', '1', -r, '5', -lat, '30', -lng, '90']
+  runtime_config:
+    gpus: 1
+  build_config: null
+  backends_validated: []
+  input_form: runtime
 - id: cane4-all
   purpose: correctness-probe
   probe_basis: >-

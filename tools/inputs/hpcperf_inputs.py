@@ -18,12 +18,17 @@ Sub-commands (all read-only except `measure`, which writes into --out):
 
   validate <bench_dir>                     schema / consistency check (exit 1 on error)
   list     <bench_dir>                     one line per input id
+  versions <bench_dir>                     one line per version (id, executable, implementation file, summary);
+                                           nothing for a benchmark without a versions block
   show     <bench_dir> <input_id>          the resolved entry as JSON
   args     <bench_dir> <input_id>          the input's command-line arguments, one per line
                                            (run.sh reads these; unknown id -> exit 2)
   param    <bench_dir> <input_id> <key>    one parameter value (exit 2 if unknown)
-  identity <bench_dir> <input_id>          the input's workload identity as JSON (tools/timing links each ROI
-                                           measurement to it; exit 3 when it cannot be established)
+  identity <bench_dir> <input_id> [--version V]
+                                           the input's workload identity as JSON (tools/timing links each ROI
+                                           measurement to it; exit 3 when it cannot be established); with
+                                           --version also the version, its executable and implementation file
+                                           (outside the workload identity, which no version changes)
   shell-env <bench_dir> <input_id>         the input's env knobs and extra args as tab-separated
                                            lines (E/A) for run.sh's hpcperf_apply_input
   parse-timing <bench_dir> <log> [--rc N] [--input ID]
@@ -58,10 +63,13 @@ Sub-commands (all read-only except `measure`, which writes into --out):
                                            NEW file and records source/evidence/basis; never copies
                                            the candidate's identity; refused for an invalidated
                                            baseline or evidence (INVALIDATED.json)
-  measure  <bench_dir> <input_id> --out DIR [--warmup 1] [--reps 3] [--timeout S] [--gpus 1]
+  measure  <bench_dir> <input_id> --out DIR [--version V] [--warmup 1] [--reps 3] [--timeout S] [--gpus 1]
                                            warm-up run + N measured runs, one directory per run,
-                                           timing + baseline + summary (median, min, max, MAD, spread)
+                                           timing + baseline + summary (median, min, max, MAD, spread);
+                                           --version is required for a benchmark with versions (the
+                                           version's executable runs) and refused without one (exit 2)
   check    <bench_dir> <input_id> --out DIR [--timeout S] [--gpus 1] [--dry-run]
+                                           (refused for a benchmark with versions: no version selection)
                                            the input's correctness check (inputs.yaml `check:`): a
                                            standalone checker that runs the benchmark itself, or one
                                            benchmark run (never with HPCPERF_SKIP_VERIFY) followed by
@@ -91,8 +99,13 @@ compute), or `status: NO_TIMED_REGION` for an input in which the benchmark's tim
 {source: tools/timing/apptimers.py:<app>, region, relation}` for a Level 3 application whose headline timer
 tools/timing reads from the run directory (CP2K's .ener file, DFT-FE's per-step lines) -- `parse-timing`
 reports APP_TIMER and `measure` records E2E only; any kind may carry `app_timer:` to document the headline
-timer when it is not the stdout line the registry reads; top-level `coverage: {status: MULTI_INPUT|SINGLE_INPUT|BLOCKED, reason, blocker,
-upstream_inputs_not_added}` for the audit; per-input `input_form: runtime|file|compile-time`.
+timer when it is not the stdout line the registry reads; `timing.kind: roi` (Level 1, binary entry) = the
+benchmark's ROI log is the timer (measure sets HPCPERF_ROI_LOG=<run dir>/roi; per process sum(E - B) - excluded,
+the slowest process; no stdout line; timing_status ROI); top-level `coverage: {status: MULTI_INPUT|SINGLE_INPUT|BLOCKED, reason, blocker,
+upstream_inputs_not_added}` for the audit; per-input `input_form: runtime|file|compile-time`; top-level
+`versions: [{id, impl, outputs, summary}]` (several implementations of the same task, one executable per version:
+entry.path carries the literal {version} placeholder exactly when the block exists; ids [a-z0-9_]+, unique; impl an
+existing file of the benchmark; outputs an optional, informational list of output names).
   compute_ge_1s        median main compute >= 1 s (a reference value, not a gate)
   stable               n >= 3 and (max-min)/median <= 0.10 over the measured runs
 
@@ -169,6 +182,212 @@ def is_probe(inp) -> bool:
 
 
 TIMING_NONE_STATUS = ("NEEDS_TIMING_SUPPORT", "NO_TIMED_REGION")
+TIMING_KINDS = ("total", "per_iteration", "per_step", "none", "app_timer", "roi")
+# `timing.kind: roi` (Level 1): the timer is the benchmark's ROI log (tools/timing/roi/hpcperf_roi.h, HPCPERF_ROI_LOG,
+# format `hpcperf-roi-log 2`): per process sum(E - B) - sum(excluded) over the ROI entries, the job's value is the
+# slowest process's -- the same reading as tools/timing/analysis.py. No stdout line is parsed for it.
+ROI_LOG_VERSION = 2
+ROI_LOG_RX = re.compile(r"^roi\.\d+$")
+
+
+# ----------------------------------------------------------------------------- versions
+# Several implementations of the same task inside one Level 1 benchmark (`versions:`): one executable per version,
+# named by the entry path's literal `{version}` placeholder. The workload identity of an input does NOT include the
+# version (same task, same input); records carry the version separately.
+VERSION_PLACEHOLDER = "{version}"
+VERSION_ID_RX = re.compile(r"[a-z0-9_]+")
+VERSION_KEYS = ("id", "impl", "outputs", "summary")
+
+
+def is_versioned(doc: dict) -> bool:
+    return "versions" in doc            # an empty `versions:` is a versions block too (and invalid: validate)
+
+
+def version_ids(doc: dict) -> list:
+    return [v["id"] for v in (doc.get("versions") or []) if isinstance(v, dict) and isinstance(v.get("id"), str)]
+
+
+def get_version(doc: dict, version: str) -> dict:
+    for v in doc.get("versions") or []:
+        if isinstance(v, dict) and v.get("id") == version:
+            return v
+    raise InputError(f"unknown version '{version}' of {doc['benchmark']} (versions: {', '.join(version_ids(doc)) or 'none'})")
+
+
+def resolve_version(doc: dict, version=None):
+    """The version a command that runs the benchmark's executable uses: None for a benchmark without a versions
+    block (a named version is refused: there is one implementation), the named id for one with versions (a missing
+    or unknown id is refused, with the list of ids)."""
+    if not is_versioned(doc):
+        if version is not None:
+            raise InputError(f"{doc['benchmark']} has no versions block (one implementation, one executable): "
+                             f"--version {version} is refused")
+        return None
+    if version is None:
+        raise InputError(f"{doc['benchmark']} has versions ({', '.join(version_ids(doc))}): the executable depends on "
+                         f"the version -- name one with --version")
+    get_version(doc, version)
+    return version
+
+
+def entry_path(doc: dict, inp=None, version=None) -> str:
+    """The repository-relative executable of an input: a materialized compile-time input's own `binary`, else the
+    entry path; the `{version}` placeholder replaced by the version (left as is without one)."""
+    p = str((inp or {}).get("binary") or doc["entry"]["path"])
+    return p.replace(VERSION_PLACEHOLDER, version) if version is not None else p
+
+
+def _check_versions(doc, errs):
+    """The `versions:` block (optional): a non-empty list of {id, impl, outputs?, summary}; ids [a-z0-9_]+ and unique;
+    impl an existing file relative to the benchmark directory; outputs an optional, informational list of output
+    names; the entry path (and every input's own binary) carries the literal {version} placeholder exactly when the
+    block exists."""
+    e = doc.get("entry") if isinstance(doc.get("entry"), dict) else {}
+    paths = [("entry.path", e.get("path"))] + [(f"input '{i.get('id')}'.binary", i.get("binary"))
+                                                for i in doc.get("inputs") or [] if isinstance(i, dict) and i.get("binary")]
+    vs = doc.get("versions")
+    if "versions" not in doc:
+        for where, p in paths:
+            if isinstance(p, str) and VERSION_PLACEHOLDER in p:
+                errs.append(f"{where} contains {VERSION_PLACEHOLDER} but the benchmark has no versions block")
+        return
+    if not isinstance(vs, list) or not vs:
+        errs.append("versions must be a non-empty list of {id, impl, outputs, summary}"); return
+    if e.get("kind") != "binary":
+        errs.append("versions apply to a binary entry (one executable per version); this entry is not a binary")
+    for where, p in paths:
+        if isinstance(p, str) and p.count(VERSION_PLACEHOLDER) != 1:
+            errs.append(f"{where} must contain the literal placeholder {VERSION_PLACEHOLDER} exactly once (one executable per version)")
+    bdir = Path(doc["_path"]).parent
+    seen = set()
+    for k, v in enumerate(vs):
+        where = f"versions[{k}]"
+        if not isinstance(v, dict):
+            errs.append(f"{where} must be a mapping {{id, impl, outputs, summary}}"); continue
+        vid = v.get("id")
+        if not isinstance(vid, str) or not VERSION_ID_RX.fullmatch(vid):
+            errs.append(f"{where}.id must match [a-z0-9_]+ (got {vid!r})")
+        elif vid in seen:
+            errs.append(f"{where}: duplicate version id '{vid}'")
+        else:
+            seen.add(vid)
+            where = f"version '{vid}'"
+        for key in sorted(set(v) - set(VERSION_KEYS)):
+            errs.append(f"{where}: unknown key '{key}' (a version has {', '.join(VERSION_KEYS)})")
+        impl = v.get("impl")
+        if not isinstance(impl, str) or not impl.strip() or os.path.isabs(impl) or ".." in Path(impl).parts:
+            errs.append(f"{where}.impl must be the implementation file, relative to the benchmark directory")
+        elif not (bdir / impl).is_file():
+            errs.append(f"{where}.impl '{impl}' does not exist under the benchmark directory")
+        outs = v.get("outputs")
+        if outs is not None and (not isinstance(outs, list) or not all(isinstance(o, str) and o.strip() for o in outs)):
+            errs.append(f"{where}.outputs must be a list of output names (optional, informational)")
+        s = v.get("summary")
+        if not isinstance(s, str) or not s.strip() or "\n" in s.strip():
+            errs.append(f"{where}.summary must be one line")
+
+
+# ----------------------------------------------------------------------------- size tiers
+# Level 1 size tiers (2026-11-24, tools/inputs/README.md "Size tiers"): every benchmark registers three tiers s, m, l of
+# one task per tier group (one combination of the benchmark's problem parameters -- data type, radius, layout;
+# implementation variants are versions, not groups), chosen by the device footprint (s ~8 MiB, m ~64 MiB, l ~192 MiB).
+# The benchmark-level `tiers:` block states the basis, the parameters that scale and the ones held fixed; each tier input
+# carries `tier`, `footprint_bytes` and, with groups, `tier_group`. Further performance inputs may be registered next to
+# the tiers (no tier fields); correctness-probe inputs are never tiers.
+TIER_BASES = ("footprint", "work", "class")
+TIER_KEYS = ("basis", "scaled", "fixed", "groups", "note")
+TIER_INPUT_KEYS = ("tier", "tier_group", "footprint_bytes")
+TIERS = ("s", "m", "l")
+TIER_GROUP_RX = re.compile(r"[a-z0-9][a-z0-9._-]*")
+
+
+def _is_int(x) -> bool:
+    return isinstance(x, int) and not isinstance(x, bool)
+
+
+def _check_tiers(doc, errs):
+    """The `tiers:` block (optional in the schema; every committed Level 1 benchmark has one -- tests group 23b) and
+    the tier fields of the inputs: basis footprint | work | class; scaled = the non-empty list of params that change
+    with the tier; fixed = what is held constant and why (one text); groups = the tier_group values, when the benchmark
+    has problem parameters. A tier input (one with any tier field) has tier s | m | l, footprint_bytes a positive
+    integer, its tier_group one of the groups (absent without groups) and every scaled parameter in its params; each
+    group has exactly one input per tier; within a group every parameter outside `scaled` has one value; with basis
+    footprint the footprint grows strictly s < m < l; the default input is a tier."""
+    inputs = [i for i in doc.get("inputs") or [] if isinstance(i, dict) and i.get("id")]
+    for i in inputs:
+        if is_probe(i) and any(k in i for k in TIER_INPUT_KEYS):
+            errs.append(f"input '{i['id']}': a correctness-probe input is not a size tier (no {', '.join(TIER_INPUT_KEYS)})")
+    tiered = [i for i in inputs if not is_probe(i) and any(k in i for k in TIER_INPUT_KEYS)]
+    tb = doc.get("tiers")
+    if "tiers" not in doc:
+        for i in tiered:
+            errs.append(f"input '{i['id']}' carries tier fields but the benchmark has no `tiers:` block")
+        return
+    if not isinstance(tb, dict):
+        errs.append("tiers must be a mapping {basis, scaled, fixed, groups, note}"); return
+    for key in sorted(set(tb) - set(TIER_KEYS)):
+        errs.append(f"tiers: unknown key '{key}' (a tiers block has {', '.join(TIER_KEYS)})")
+    basis = tb.get("basis")
+    if basis not in TIER_BASES:
+        errs.append(f"tiers.basis must be one of {TIER_BASES} (got {basis!r})")
+    scaled = tb.get("scaled")
+    if not isinstance(scaled, list) or not scaled or not all(isinstance(s, str) and s.strip() for s in scaled) \
+            or len(set(scaled)) != len(scaled):
+        errs.append("tiers.scaled must be a non-empty list of distinct parameter names (the params that change with the tier)")
+        scaled = []
+    if not isinstance(tb.get("fixed"), str) or not tb["fixed"].strip():
+        errs.append("tiers.fixed must state what is held constant across the tiers and why (one text; 'none' if nothing)")
+    if "note" in tb and (not isinstance(tb["note"], str) or not tb["note"].strip()):
+        errs.append("tiers.note must be a text")
+    groups = tb.get("groups")
+    if "groups" in tb:
+        if not isinstance(groups, list) or not groups or not all(isinstance(g, str) and TIER_GROUP_RX.fullmatch(g) for g in groups) \
+                or len(set(groups)) != len(groups):
+            errs.append("tiers.groups must be a non-empty list of distinct ids [a-z0-9][a-z0-9._-]* (omit it without problem parameters)")
+            groups = None
+    for i in tiered:
+        where = f"input '{i['id']}'"
+        if i.get("tier") not in TIERS:
+            errs.append(f"{where}: tier must be one of s, m, l (got {i.get('tier')!r})")
+        fb = i.get("footprint_bytes")
+        if not _is_int(fb) or fb <= 0:
+            errs.append(f"{where}: footprint_bytes must be a positive integer (the device bytes of the task at this input)")
+        g = i.get("tier_group")
+        if groups:
+            if g not in groups:
+                errs.append(f"{where}: tier_group {g!r} is not one of tiers.groups {groups}")
+        elif "tier_group" in i:
+            errs.append(f"{where}: tier_group without tiers.groups")
+        params = i.get("params") if isinstance(i.get("params"), dict) else {}
+        for s in scaled:
+            if s not in params:
+                errs.append(f"{where}: scaled parameter '{s}' missing from params")
+    for g in (groups or [None]):
+        members = [i for i in tiered if i.get("tier_group") == g]
+        name = f"tier group '{g}'" if g is not None else "the tiers"
+        got = sorted((i.get("tier") for i in members if i.get("tier") in TIERS), key=TIERS.index)
+        if got != list(TIERS):
+            errs.append(f"{name}: tiers {got}, expected exactly one input per tier s, m, l")
+        keys = set().union(*[set((i.get("params") or {}) if isinstance(i.get("params"), dict) else {}) for i in members]) - set(scaled)
+        for k in sorted(keys):
+            vals = {json.dumps((i.get("params") or {}).get(k, "<absent>"), sort_keys=True) for i in members}
+            if len(vals) > 1:
+                errs.append(f"{name}: parameter '{k}' is not scaled but differs between tiers ({', '.join(sorted(vals))})")
+        if basis == "footprint":
+            ordered = sorted((i for i in members if i.get("tier") in TIERS and _is_int(i.get("footprint_bytes"))),
+                             key=lambda i: TIERS.index(i["tier"]))
+            for a, b in zip(ordered, ordered[1:]):
+                if b["footprint_bytes"] <= a["footprint_bytes"]:
+                    errs.append(f"{name}: footprint_bytes must grow with the tier ({a['tier']} {a['footprint_bytes']} "
+                                f">= {b['tier']} {b['footprint_bytes']})")
+    dflt = next((i for i in inputs if i["id"] == doc.get("default_input")), None)
+    if dflt is not None and not is_probe(dflt) and dflt.get("tier") not in TIERS:
+        errs.append(f"default_input '{dflt['id']}' is not a tier")
+
+
+def tier_of(inp) -> dict:
+    """{tier, tier_group, footprint_bytes} of an input (None values for an input that is not a tier)."""
+    return {k: (inp or {}).get(k) for k in TIER_INPUT_KEYS}
 
 
 def _check_app_timer(t, where, errs):
@@ -181,7 +400,18 @@ def _check_app_timer(t, where, errs):
         errs.append(f"{where}.app_timer must be {{source: tools/timing/apptimers.py:<app>, region: <what the timer covers>, relation: <optional>}}")
 
 
-def _check_timer(t, where, errs, need_work=True):
+def _check_timer(t, where, errs, need_work=True, allow_roi=True):
+    if t.get("kind") == "roi":
+        # the ROI log is the timer (Level 1; validate() checks the level): nothing is read from stdout
+        if not allow_roi:
+            errs.append(f"{where}.kind roi: a secondary timer is a stdout line; the ROI log is only the main timer")
+        for k in ("regex", "select", "section_start", "work"):
+            if k in t:
+                errs.append(f"{where}.{k}: a roi timer is the ROI log (HPCPERF_ROI_LOG), no stdout line is parsed")
+        if t.get("unit", "s") != "s":
+            errs.append(f"{where}.unit: a roi timer is in seconds (the log's nanoseconds, converted)")
+        _check_app_timer(t, where, errs)
+        return
     if t.get("kind") == "none":
         # no usable native timer (NEEDS_TIMING_SUPPORT), or the benchmark's timed region does not exist in this
         # input (NO_TIMED_REGION): the registry records why; measure() records only E2E wall as auxiliary
@@ -205,8 +435,8 @@ def _check_timer(t, where, errs, need_work=True):
         errs.append(f"{where}.unit must be one of {sorted(UNIT_TO_S)}")
     if t.get("select") not in SELECT:
         errs.append(f"{where}.select must be one of {SELECT}")
-    if t.get("kind", "total") not in ("total", "per_iteration", "per_step", "none", "app_timer"):
-        errs.append(f"{where}.kind must be total | per_iteration | per_step | none | app_timer")
+    if t.get("kind", "total") not in TIMING_KINDS:
+        errs.append(f"{where}.kind must be {' | '.join(TIMING_KINDS)}")
     if need_work and t.get("kind") in ("per_iteration", "per_step") and not t.get("work"):
         errs.append(f"{where}.work {{key, offset}} is required for per_iteration/per_step timers")
     try:
@@ -245,7 +475,16 @@ def validate(doc: dict) -> list:
         if not isinstance(sec, dict) or not sec.get("name") or not sec.get("scope"):
             errs.append(f"timing.secondary[{i}] needs name and scope")
         else:
-            _check_timer(sec, f"timing.secondary[{sec['name']}]", errs, need_work=False)
+            _check_timer(sec, f"timing.secondary[{sec['name']}]", errs, need_work=False, allow_roi=False)
+    # the ROI log as the timer is the Level 1 reading (a binary entry run once per repetition, one log per process)
+    roi_where = (["timing"] if t.get("kind") == "roi" else []) + \
+                [f"input '{i.get('id')}'.timing" for i in doc.get("inputs") or []
+                 if isinstance(i, dict) and isinstance(i.get("timing"), dict) and i["timing"].get("kind") == "roi"]
+    if roi_where and (doc["level"] != 1 or not isinstance(e, dict) or e.get("kind") != "binary"):
+        errs.append(f"{roi_where[0]}.kind roi is the Level 1 ROI log of a binary entry (level {doc['level']}, entry "
+                    f"{e.get('kind') if isinstance(e, dict) else e!r})")
+    _check_versions(doc, errs)
+    _check_tiers(doc, errs)
 
     def check_quantities(qs, where):
         for q in qs:
@@ -452,12 +691,17 @@ def check_of(doc: dict, inp=None):
     return doc.get("check")
 
 
-def check_context(doc, inp, root: Path, bench_dir: Path, run_dir: Path, log=None, outputs=None, require_built=True) -> dict:
-    """The values behind the template tokens of a check block for one input."""
+def check_context(doc, inp, root: Path, bench_dir: Path, run_dir: Path, log=None, outputs=None, require_built=True,
+                  version=None) -> dict:
+    """The values behind the template tokens of a check block for one input. A benchmark with versions has one
+    executable per version: rendering for validation (require_built False) keeps the {version} placeholder in {exe};
+    anything that runs it needs the version (resolve_version)."""
     e = doc["entry"]
     if inp.get("materialized", True) is False:
         raise InputError(f"input '{inp['id']}' is not materialized; nothing can be checked")
-    exe = root / (inp["binary"] if inp.get("binary") else e["path"])
+    if require_built or version is not None:
+        version = resolve_version(doc, version)
+    exe = root / entry_path(doc, inp, version)
     if require_built and (e["kind"] == "binary" or inp.get("binary")) and not (exe.is_file() and os.access(exe, os.X_OK)):
         raise InputError(f"binary {exe} not built")
     return {"exe": str(exe), "args": resolve_repo_args(root, inp.get("args") or []), "params": inp.get("params") or {},
@@ -596,6 +840,79 @@ def _read_timer(t: dict, lines, what: str, params=None) -> dict:
     return res
 
 
+def roi_log_files(path) -> list:
+    """The ROI logs (`<HPCPERF_ROI_LOG>.<pid>`, the prefix `roi` as measure sets it) of one run: `path` is one ROI log
+    (first line `# hpcperf-roi-log`), a run directory (its roi.<pid> files) or a file inside the run directory (the
+    stdout log: the roi.<pid> files next to it)."""
+    p = Path(path)
+    if p.is_file():
+        with open(p, errors="replace") as fh:
+            if fh.readline().startswith("# hpcperf-roi-log"):
+                return [p]
+        p = p.parent
+    if not p.is_dir():
+        return []
+    return sorted(f for f in p.iterdir() if f.is_file() and ROI_LOG_RX.match(f.name))
+
+
+def read_roi_timer(path, scope=None) -> dict:
+    """The ROI time of one run from its ROI logs (tools/timing/roi/hpcperf_roi.h, format `hpcperf-roi-log 2`): per
+    process sum(E - B) - sum(excluded) over its entries (monotonic ns), the run's value the slowest process's (one
+    process for Level 1). Refused (InputError): no log, another log version, an ROI that began and never ended (a `U`
+    line or a `B` without `E`: its entry would read 0), dropped events (`overflow`), an END without BEGIN, no entry."""
+    files = roi_log_files(path)
+    if not files:
+        raise InputError(f"ROI_MISSING: no ROI log (roi.<pid>, written when HPCPERF_ROI_LOG is set) at {path}: the markers "
+                         f"were not reached or the run did not set HPCPERF_ROI_LOG")
+    per = []
+    for f in files:
+        ev, overflow, unmatched, version = [], 0, 0, None
+        for line in Path(f).read_text(errors="replace").splitlines():
+            if line.startswith("# hpcperf-roi-log"):
+                version = line.split()[-1]
+                continue
+            head, _, rest = line.partition(" ")
+            try:
+                if head in ("B", "E", "U", "x"):
+                    a, b = rest.split()
+                    ev.append((head, int(a), int(b)))
+                elif head == "overflow":
+                    overflow += int(rest)
+                elif head == "unmatched_end":
+                    unmatched += int(rest)
+            except ValueError:
+                raise InputError(f"{f}: malformed ROI log line {line!r}")
+        if version != str(ROI_LOG_VERSION):
+            raise InputError(f"{f}: ROI log version {version}, expected {ROI_LOG_VERSION}")
+        entries, gross, excluded, b, unterminated = 0, 0, 0, None, False
+        for kind, a, _c in ev:
+            if kind == "B":
+                b = a; entries += 1
+            elif kind == "E" and b is not None:
+                gross += a - b; b = None
+            elif kind == "x":
+                excluded += a
+            elif kind == "U":
+                unterminated = True
+        if b is not None or unterminated:
+            raise InputError(f"ROI_UNTERMINATED: {f}: an ROI began and never ended (the program left it without END); not a sample")
+        if overflow:
+            raise InputError(f"{f}: {overflow} ROI events dropped (overflow); the ROI time is not reliable")
+        if unmatched:
+            raise InputError(f"{f}: {unmatched} ROI END without BEGIN; the markers are misplaced")
+        if entries:
+            per.append({"log": str(f), "entries": entries, "wall_ns": gross - excluded, "excluded_ns": excluded})
+    if not per:
+        raise InputError(f"ROI_MISSING: the ROI log(s) at {path} have no ROI entry (the markers were not reached)")
+    walls = [x["wall_ns"] for x in per]
+    seconds = max(walls) * 1e-9
+    return {"raw_value": seconds, "raw_text": f"{max(walls)} ns", "unit": "s", "kind": "roi", "line": None,
+            "scope": scope, "print_resolution_s": 1e-9, "seconds": seconds,
+            "roi": {"processes": len(per), "entries": max(x["entries"] for x in per),
+                    "excluded_s": max(x["excluded_ns"] for x in per) * 1e-9,
+                    "imbalance_s": (max(walls) - min(walls)) * 1e-9, "logs": [x["log"] for x in per]}}
+
+
 def timing_of(doc: dict, inp=None) -> dict:
     """The timer block that applies to an input: a per-input `timing` override (an input whose output
     differs from the benchmark's usual one, e.g. a sweep that prints one block per configuration, or an
@@ -617,10 +934,15 @@ def parse_timing(doc: dict, log_path: Path, rc=0, params=None, inp=None) -> dict
     if t.get("kind") == "app_timer":
         raise InputError("APP_TIMER: the headline timer of this input is read by tools/timing from the run directory "
                          f"({(t.get('app_timer') or {}).get('source')}); measure it with tools/timing/measure_level3.sh --registry")
-    if not Path(log_path).is_file():
-        raise InputError(f"log {log_path} missing")
-    lines = Path(log_path).read_text(errors="replace").splitlines()
-    main = _read_timer(t, lines, "timing", params)
+    if t.get("kind") == "roi":
+        # the ROI log of the run (the log path's directory, or the ROI log itself) is the timer
+        main = read_roi_timer(log_path, t.get("scope"))
+        lines = Path(log_path).read_text(errors="replace").splitlines() if Path(log_path).is_file() else []
+    else:
+        if not Path(log_path).is_file():
+            raise InputError(f"log {log_path} missing")
+        lines = Path(log_path).read_text(errors="replace").splitlines()
+        main = _read_timer(t, lines, "timing", params)
     res = dict(main)
     res["main_compute_s"] = main["seconds"]
     sec = {}
@@ -801,14 +1123,21 @@ WORKLOAD_KEYS = ("input_id", "params", "args", "env", "files_sha256")
 IDENTITY_SCHEMA = "hpcperf-workload-identity-1"
 
 
-def registry_identity(doc: dict, inp: dict) -> dict:
+def registry_identity(doc: dict, inp: dict, version=None) -> dict:
     """The full identity of one registered input, for linking a measurement made by another tool
     (tools/timing) back to the registry: the workload identity above plus the registry context
     (benchmark, level, selector, source kind, input form, build configuration, binary override) and
     the provenance of the registry file itself (its sha256, its git blob id and whether the tree's
     copy differs from the committed one). `complete` is False when a named input file is missing or
     the input is a compile-time configuration that is not materialized -- such a measurement cannot
-    count as a result for this input."""
+    count as a result for this input.
+
+    With a version (a benchmark with a versions block) the identity also names the version, its executable (the
+    entry path with {version} resolved) and its implementation file with its sha256 -- next to, never inside, the
+    workload identity: every version computes the same workload. A version named for a benchmark without versions,
+    or an unknown one, is refused (InputError)."""
+    if version is not None:
+        resolve_version(doc, version)
     path = Path(doc["_path"]).resolve()
     root = repo_root(path.parent)
     rel = str(path.relative_to(root))
@@ -835,7 +1164,7 @@ def registry_identity(doc: dict, inp: dict) -> dict:
         return out
     arg_files = repo_file_hashes(inp.get("args") or [])
     build_files = repo_file_hashes((inp.get("build_config") or {}).values())
-    return {
+    out = {
         "schema": IDENTITY_SCHEMA, "level": doc["level"], "benchmark": doc["benchmark"], "input_id": inp["id"],
         "selector": doc.get("selector"), "source_kind": (inp.get("source") or {}).get("kind"),
         "input_form": inp.get("input_form", "runtime"), "materialized": materialized,
@@ -847,6 +1176,15 @@ def registry_identity(doc: dict, inp: dict) -> dict:
         "complete": materialized and workload_complete(wl) and all(v is not None for v in arg_files.values())
                     and all(v is not None for v in build_files.values()),
     }
+    if "tier" in inp:      # a Level 1 size tier: its label, next to (never inside) the workload identity
+        out["tier"] = tier_of(inp)
+    if version is not None:
+        impl = get_version(doc, version)["impl"]
+        out["version"] = version
+        out["executable"] = entry_path(doc, inp, version)
+        out["version_impl"] = {"path": str(Path(rel).parent / impl), "sha256": sha256_file(path.parent / impl)}
+        out["complete"] = out["complete"] and out["version_impl"]["sha256"] is not None
+    return out
 
 
 def workload_complete(wl) -> bool:
@@ -1075,14 +1413,18 @@ def resolve_repo_args(root: Path, args):
     return out
 
 
-def build_command(doc, inp, root: Path, bench_dir: Path, gpus: int):
+def build_command(doc, inp, root: Path, bench_dir: Path, gpus: int, version=None):
+    """(command, environment, entry file) of one run of an input. A benchmark with versions runs the named version's
+    executable (the entry path's {version} placeholder); a missing / unknown version, or a version named for a
+    benchmark without versions, is refused (resolve_version)."""
     e = doc["entry"]
     env = dict(os.environ)
     if inp.get("materialized", True) is False:
         raise InputError(f"input '{inp['id']}' is a compile-time configuration that is not materialized in this worktree "
                          f"(build_config {inp.get('build_config')}); registered, NOT runnable -- nothing else is substituted")
+    version = resolve_version(doc, version)
     if inp.get("binary"):        # a materialized compile-time input carries its own binary (e.g. another NPB class)
-        exe = root / inp["binary"]
+        exe = root / entry_path(doc, inp, version)
         if not exe.is_file() or not os.access(exe, os.X_OK):
             raise InputError(f"binary {exe} of input '{inp['id']}' not built")
         cmd = [str(exe)] + resolve_repo_args(root, inp.get("args", []))
@@ -1091,9 +1433,9 @@ def build_command(doc, inp, root: Path, bench_dir: Path, gpus: int):
             env[str(k)] = str(v)
         return cmd, env, exe
     if e["kind"] == "binary":
-        exe = root / e["path"]
+        exe = root / entry_path(doc, None, version)
         if not exe.is_file() or not os.access(exe, os.X_OK):
-            raise InputError(f"binary {exe} not built")
+            raise InputError(f"binary {exe} not built" + (f" (version {version})" if version else ""))
         cmd = [str(exe)] + resolve_repo_args(root, inp.get("args", []))
         env["CUDA_VISIBLE_DEVICES"] = env.get("HPCPERF_CUDA_VISIBLE_DEVICE", "0")
         for k, v in (inp.get("env") or {}).items():
@@ -1150,7 +1492,8 @@ def summarize(doc, inp, runs, reps):
          "timing_ok": len(mc) == len(measured) and len(measured) == reps,
          "timing_status": (timing_of(doc, inp).get("status", "NEEDS_TIMING_SUPPORT") if timing_of(doc, inp).get("kind") == "none"
                            else "APP_TIMER" if timing_of(doc, inp).get("kind") == "app_timer"
-                           else ("NATIVE" if len(mc) == len(measured) and len(measured) == reps else "FAILED")),
+                           else (("ROI" if timing_of(doc, inp).get("kind") == "roi" else "NATIVE")
+                                 if len(mc) == len(measured) and len(measured) == reps else "FAILED")),
          "main_compute_s": stats(mc, res), "e2e_s": stats(e2e)}
     sec = {}
     for r in good:
@@ -1182,24 +1525,45 @@ def summarize(doc, inp, runs, reps):
     return s, good
 
 
-def measure(doc, inp, root: Path, bench_dir: Path, out: Path, warmup: int, reps: int, timeout: int, gpus: int):
+def measure(doc, inp, root: Path, bench_dir: Path, out: Path, warmup: int, reps: int, timeout: int, gpus: int, version=None):
+    version = resolve_version(doc, version)
     out.mkdir(parents=True, exist_ok=True)
-    cmd, env, entry_path = build_command(doc, inp, root, bench_dir, gpus)
+    cmd, env, entry_file = build_command(doc, inp, root, bench_dir, gpus, version)
     for k in CPU_REFERENCE_VARS:            # a measured run never runs the CPU reference nor captures outputs
         env.pop(k, None)
+    # timing.kind roi: the markers log their own timestamps into the run's directory (HPCPERF_ROI_LOG=<run dir>/roi,
+    # one roi.<pid> per process); the caller's value never reaches a run
+    roi_timer = timing_of(doc, inp).get("kind") == "roi"
+    env.pop("HPCPERF_ROI_LOG", None)
+    # Level 1 ROI rule (tools/timing/roi/README.md): the benchmarks create the device context before their timed
+    # region (cudaFree(0)) and have no in-process warm-up any more, so with lazy module loading the first launch of
+    # every kernel would load its module inside the benchmark's own timer (NPB is / ft time their kernels from the
+    # first launch). The Level 1 executables are CUDA builds: EAGER, as tools/timing/lib/engine.sh runs them,
+    # whatever the caller's shell says.
+    # Level 1 also skips the benchmark's bulk output after its ROI (HPCPERF_SKIP_OUTPUT, hpcperf_roi.h; 2026-11-24): result
+    # dumps, field files and images only lengthen a measured run -- `check` never sets it, so a check still finds them.
+    engine_env = {}
+    if doc["level"] == 1:
+        engine_env["CUDA_MODULE_LOADING"] = "EAGER"
+        engine_env["HPCPERF_SKIP_OUTPUT"] = "1"
+    env.update(engine_env)
     e2e_boundary = ("process wall of the benchmark binary (fork/exec to exit; includes CUDA context creation)"
                     if doc["entry"]["kind"] == "binary" else
                     "wrapper wall of run.sh (env sourcing, launcher, mpirun, binding audit, application)")
     meta = {"schema": "hpcperf-inputs-measurement-2", "benchmark": doc["benchmark"], "level": doc["level"],
             "input_id": inp["id"], "inputs_yaml_sha256": doc["_sha256"], "entry": doc["entry"],
-            "entry_sha256": sha256_file(entry_path), "command": cmd, "gpus": gpus,
+            "entry_sha256": sha256_file(entry_file), "command": cmd, "gpus": gpus,
+            # the implementation measured (a benchmark with versions; None without): never part of the workload identity
+            "version": version,
             "selector": {doc.get("selector"): inp["id"]} if doc.get("selector") else None,
             "host": socket.gethostname(), "gpu": gpu_info(), "git": git_head(root),
             "warmup_runs": warmup, "measured_runs": reps, "timeout_s": timeout,
+            "engine_env": engine_env,
             "e2e_boundary": e2e_boundary, "timing_scope": timing_of(doc, inp).get("scope") or timing_of(doc, inp).get("reason"),
             "timing_override": bool(inp.get("timing")),
             "secondary_timer_scopes": {s["name"]: s["scope"] for s in (timing_of(doc, inp).get("secondary") or [])},
             "started_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "runs": []}
+    tag = f"{doc['benchmark']}/{inp['id']}" + (f"@{version}" if version else "")
     for k in range(warmup + reps):
         label = f"warmup{k}" if k < warmup else f"rep{k - warmup + 1}"
         rdir = out / label
@@ -1209,6 +1573,8 @@ def measure(doc, inp, root: Path, bench_dir: Path, out: Path, warmup: int, reps:
         renv = dict(env)
         if doc["level"] == 3:
             renv["HPCPERF_L3_RUN_SUBDIR"] = f"run.inputs.{inp['id']}.{label}"   # isolate app-written results per run
+        if roi_timer:
+            renv["HPCPERF_ROI_LOG"] = str(rdir / "roi")     # roi.<pid> next to stdout.log: parse_timing reads them
         log = rdir / "stdout.log"
         t_start = time.time()
         rc, wall = run_once(cmd, renv, rdir, log, timeout)
@@ -1224,19 +1590,20 @@ def measure(doc, inp, root: Path, bench_dir: Path, out: Path, warmup: int, reps:
         blk = check_of(doc, inp)
         if isinstance(blk, dict) and blk.get("kind") in ("standalone", "post_run") and blk.get("outputs"):
             try:
-                ctx = check_context(doc, inp, root, bench_dir, rdir, log=log, outputs=rdir / "outputs", require_built=False)
+                ctx = check_context(doc, inp, root, bench_dir, rdir, log=log, outputs=rdir / "outputs", require_built=False,
+                                    version=version)
                 rec["outputs"] = collect_outputs(render_check(blk, ctx)["outputs"], rdir / "outputs", since=t_start - 0.05)
             except InputError as ex:
                 rec["outputs"] = [{"error": str(ex)}]
         rec["baseline_quantities"] = extract(doc, log, inp, run_dir=rdir) if rc == 0 and log.exists() else None
         (rdir / "result.json").write_text(json.dumps(rec, indent=2))
         meta["runs"].append(rec)
-        print(f"[{doc['benchmark']}/{inp['id']}] {label}: rc={rc} e2e={wall:.3f}s main_compute="
+        print(f"[{tag}] {label}: rc={rc} e2e={wall:.3f}s main_compute="
               f"{rec['main_compute_s'] if rec['main_compute_s'] is None else round(rec['main_compute_s'], 4)}"
               + (f" ({rec['timing_error']})" if 'timing_error' in rec else ""), flush=True)
         if rc == 124:                      # a timed-out run: the remaining repetitions would only repeat it
             meta["aborted"] = f"{label} exceeded the timeout of {timeout} s; the remaining runs were not started"
-            print(f"[{doc['benchmark']}/{inp['id']}] {meta['aborted']}", flush=True)
+            print(f"[{tag}] {meta['aborted']}", flush=True)
             break
     summary, good = summarize(doc, inp, meta["runs"], reps)
     # the working baseline comes from the first measured run that exited 0 AND passed the
@@ -1246,7 +1613,7 @@ def measure(doc, inp, root: Path, bench_dir: Path, out: Path, warmup: int, reps:
     if base:
         bfile = out / "baseline.json"
         bfile.write_text(json.dumps({"schema": "hpcperf-inputs-baseline-1", "benchmark": doc["benchmark"],
-                                     "input_id": inp["id"], "from_run": base["label"], "log": base["log"],
+                                     "input_id": inp["id"], "version": version, "from_run": base["label"], "log": base["log"],
                                      "log_sha256": sha256_file(base["log"]),
                                      "method": doc["baseline"].get("method"),
                                      "reference": (inp.get("baseline") or {}).get("reference", doc["baseline"].get("reference")),
@@ -1543,8 +1910,11 @@ def main(argv=None):
     sub = ap.add_subparsers(dest="cmd", required=True)
     for c in ("validate", "list"):
         s = sub.add_parser(c); s.add_argument("bench_dir")
+    s = sub.add_parser("versions"); s.add_argument("bench_dir")
     for c in ("show", "args", "shell-env", "identity"):
         s = sub.add_parser(c); s.add_argument("bench_dir"); s.add_argument("input_id")
+        if c == "identity":
+            s.add_argument("--version", help="a benchmark with versions: add the version, its executable and implementation file")
     s = sub.add_parser("param"); s.add_argument("bench_dir"); s.add_argument("input_id"); s.add_argument("key")
     s = sub.add_parser("parse-timing"); s.add_argument("bench_dir"); s.add_argument("log"); s.add_argument("--rc", type=int, default=0); s.add_argument("--input")
     s = sub.add_parser("extract"); s.add_argument("bench_dir"); s.add_argument("log"); s.add_argument("--input")
@@ -1562,6 +1932,7 @@ def main(argv=None):
     s.add_argument("--measurement", help="measurement.json of a `measure` run (its baseline verdict and pending quantities)")
     s.add_argument("--check", help="check.json of a `check` run")
     s = sub.add_parser("measure"); s.add_argument("bench_dir"); s.add_argument("input_id"); s.add_argument("--out", required=True)
+    s.add_argument("--version", help="required for a benchmark with versions (the implementation whose executable runs); refused without")
     s.add_argument("--warmup", type=int, default=1); s.add_argument("--reps", type=int, default=3)
     s.add_argument("--timeout", type=int, default=1800); s.add_argument("--gpus", type=int, default=1)
     a = ap.parse_args(argv)
@@ -1581,6 +1952,12 @@ def main(argv=None):
                 d = " (default)" if inp["id"] == doc["default_input"] else " (correctness-probe)" if is_probe(inp) else ""
                 print(f"{inp['id']:32s} {inp['variant']:20s} {inp['source']['kind']:24s} {inp['case']}{d}")
             return 0
+        if a.cmd == "versions":
+            # one line per version: id, executable (entry path with {version} resolved), implementation file, summary
+            for vid in version_ids(doc):
+                v = get_version(doc, vid)
+                print(f"{vid}\t{entry_path(doc, None, vid)}\t{v['impl']}\t{v['summary'].strip()}")
+            return 0
         if a.cmd == "show":
             print(json.dumps(get_input(doc, a.input_id), indent=2)); return 0
         if a.cmd == "args":
@@ -1589,7 +1966,7 @@ def main(argv=None):
                 print(x)
             return 0
         if a.cmd == "identity":
-            ident = registry_identity(doc, get_input(doc, a.input_id))
+            ident = registry_identity(doc, get_input(doc, a.input_id), a.version)
             print(json.dumps(ident, indent=1, sort_keys=True))
             return 0 if ident["complete"] else 3
         if a.cmd == "shell-env":
@@ -1694,13 +2071,22 @@ def main(argv=None):
             inp = get_input(doc, a.input_id)
             if is_probe(inp):
                 raise InputError(f"input '{inp['id']}' is a correctness-probe input: it is checked (`check`), never measured")
+            try:                                     # before anything is created: missing / unknown / unexpected version
+                resolve_version(doc, a.version)
+            except InputError as ex:
+                sys.stderr.write(f"hpcperf_inputs: {ex}\n"); return 2
             root = repo_root(bench_dir)
-            meta = measure(doc, inp, root, bench_dir, Path(a.out), a.warmup, a.reps, a.timeout, a.gpus)
+            meta = measure(doc, inp, root, bench_dir, Path(a.out), a.warmup, a.reps, a.timeout, a.gpus, a.version)
             s = meta["summary"]
             print(status_line(s))
             return 0 if s["run_completed"] and (s["timing_ok"] or s["timing_status"] in ("NEEDS_TIMING_SUPPORT", "NO_TIMED_REGION", "APP_TIMER")) else 1
         if a.cmd == "check":
             inp = get_input(doc, a.input_id)
+            if is_versioned(doc):
+                # one executable per version and no version selection here: a check of "the benchmark" would run nothing
+                # definite (correctness of the versions is not checked by this tool)
+                raise InputError(f"{doc['benchmark']} has versions ({', '.join(version_ids(doc))}): `check` runs no "
+                                 f"version-specific executable and is refused for it")
             root = repo_root(bench_dir)
             rec = run_check(doc, inp, root, bench_dir, Path(a.out), a.timeout, a.gpus, dry_run=a.dry_run)
             if a.dry_run:

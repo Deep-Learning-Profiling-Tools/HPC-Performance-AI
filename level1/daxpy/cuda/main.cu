@@ -5,27 +5,19 @@
 // run with the upstream default problem size, rep count, and data
 // initialization. Validation: element-wise comparison of GPU vs CPU result.
 //
+// daxpy: the frozen DRIVER. It generates RAJAPerf's input in host memory, creates the device context and times one
+// call of the implementation (cuda/impl/default.cu, interface cuda/impl/impl.h) as the region of interest; then the
+// device-error check, the golden capture, the optional CPU reference check and the prints.
+//
 #include "hpcperf_roi.h"
 #include "hpcperf_golden.h"
 #include "rp_common.hpp"
+#include <cstring>
+#include "impl/impl.h"
 
-// upstream DAXPY.hpp
+// upstream DAXPY.hpp (the CPU reference below; the GPU kernel is in impl/default.cu)
 #define DAXPY_BODY  \
   y[i] += a * x[i] ;
-
-constexpr size_t block_size = 256;  // upstream default_gpu_block_size
-
-// upstream DAXPY-Cuda.cpp (Base_CUDA kernel)
-__launch_bounds__(block_size)
-__global__ void daxpy(Real_ptr y, Real_ptr x,
-                      Real_type a,
-                      Index_type iend)
-{
-   Index_type i = blockIdx.x * block_size + threadIdx.x;
-   if (i < iend) {
-     DAXPY_BODY;
-   }
-}
 
 int main(int argc, char** argv)
 {
@@ -43,24 +35,23 @@ int main(int argc, char** argv)
   allocAndInitData(x, size);
   initData(a);
 
-  Real_ptr dx, dy;
-  GPU_CHECK(cudaMalloc(&dy, size * sizeof(Real_type)));
-  GPU_CHECK(cudaMalloc(&dx, size * sizeof(Real_type)));
-  GPU_CHECK(cudaMemcpy(dy, y, size * sizeof(Real_type), cudaMemcpyHostToDevice));
-  GPU_CHECK(cudaMemcpy(dx, x, size * sizeof(Real_type), cudaMemcpyHostToDevice));
+  // the result buffer, separate from the input y (upstream updated y in place): poisoned (all-ones bytes, NaN) before
+  // the ROI (tools/golden), so an implementation that does not write it fails the check instead of passing
+  Real_ptr y_out;
+  allocData(y_out, size);
+  memset(y_out, 0xFF, size * sizeof(Real_type));
+  Input in = {y, x, a, size, run_reps};
+  Output out = {y_out};
 
-  HPCPERF_ROI_BEGIN();  // tools/timing ROI: the timed repetition loop
-  for (Index_type irep = 0; irep < run_reps; ++irep) {
-    const size_t grid_size = RP_DIVIDE_CEILING_INT(iend, block_size);
-    daxpy<<<grid_size, block_size>>>(dy, dx, a, iend);
-  }
-  GPU_CHECK(cudaGetLastError());
+  GPU_CHECK(cudaFree(0));  // tools/timing: CUDA context (+ EAGER module load) before the ROI, input-independent
+  HPCPERF_ROI_BEGIN_SYNC();  // tools/timing ROI (Level 1 rule): one entry, the whole task of the implementation
+  impl_run(in, out);
+  HPCPERF_ROI_END_SYNC();  // tools/timing ROI: the checked result is in host memory
+  // [HPC-Performance-AI fix] a failed run must not exit 0: an error the implementation left pending fails it here
   GPU_CHECK(cudaDeviceSynchronize());
-  HPCPERF_ROI_END();
-  GPU_CHECK(cudaMemcpy(y, dy, size * sizeof(Real_type), cudaMemcpyDeviceToHost));
-  hpcperf_golden_output("y", y, size, "f64");   // tools/golden: the checked output
-  GPU_CHECK(cudaFree(dx));
-  GPU_CHECK(cudaFree(dy));
+  GPU_CHECK(cudaGetLastError());
+  impl_release();
+  hpcperf_golden_output("y", y_out, size, "f64");   // tools/golden: the checked output
 
   bool ok = true;
   if (hpcperf_skip_verify()) {
@@ -86,12 +77,12 @@ int main(int argc, char** argv)
   hpcperf_golden_output("y.cpu", y_ref, size, "f64");   // the CPU reference (golden make only)
 
   // ------------------------------ validate ---------------------------------
-  ok = compareArrays("y", y_ref, y, size, 1.0e-10);
+  ok = compareArrays("y", y_ref, y_out, size, 1.0e-10);
   printf("%s\n", ok ? "PASS" : "FAIL");
 
   deallocData(y_ref); deallocData(x_ref);
   }
 
-  deallocData(y); deallocData(x);
+  deallocData(y); deallocData(x); deallocData(y_out);
   return ok ? 0 : 1;
 }

@@ -96,6 +96,8 @@ COLUMNS = [
     "roi_source", "roi_steps", "roi_setup_s", "ops_scope",
     "whole_compute_s", "whole_copy_h2d_s", "whole_copy_d2h_s", "whole_copy_d2d_s", "whole_fill_s",
     "whole_runtime_api_calls",
+    "roi_rule", "build_flags_sha256", "git_dirty_hash", "foreign_process_check",
+    "version",
 ]
 OPS_COLUMNS = ["level", "app", "case", "platform", "run_id", "op", "category", "count",
                "total_s", "avg_s", "min_s", "max_s", "share"]
@@ -218,6 +220,46 @@ def placement_block(meta, runs, prof_dir):
                         "gpus": gpus, "consistent": bool(measured) and len(cpus) <= 1 and len(mems) <= 1 and len(gpus) <= 1}}
 
 
+def isolation_block(raw, meta):
+    """Level 1 device isolation (lib/engine.sh, isolate_begin): what the device lock and the foreign
+    compute-process check found before each run (<run>/isolation.txt). None when the engine did not isolate
+    (Level 2/3, records before 2026-11-24). foreign_process_check: "ok" when every run's check passed, "busy"
+    when one found a foreign process (the run was refused), None (not observable) when nvidia-smi could not
+    be asked before at least one run -- never "ok" then."""
+    kind = dash(meta.get("isolation"))
+    if not kind or kind == "none":
+        return None
+    order = (sorted(glob.glob(os.path.join(raw, "warmup.*")), key=lambda p: int(p.rsplit(".", 1)[1]))
+             + sorted(glob.glob(os.path.join(raw, "clean.*")), key=lambda p: int(p.rsplit(".", 1)[1]))
+             + [os.path.join(raw, "prof")])
+    runs = {}
+    for d in order:
+        p = os.path.join(d, "isolation.txt")
+        if os.path.isfile(p):
+            m = read_meta(p)
+            runs[os.path.basename(d)] = {"lock": m.get("lock"), "lock_wait_s": int(m.get("lock_wait_s") or 0),
+                                         "lock_note": dash(m.get("lock_note")) or None,
+                                         "foreign_check": m.get("foreign_check"),
+                                         "foreign": dash(m.get("foreign")) or None,
+                                         "foreign_note": dash(m.get("foreign_note")) or None,
+                                         "devices": dash(m.get("devices")).split(),
+                                         "devices_note": dash(m.get("devices_note")) or None}
+    checks = [r["foreign_check"] for r in runs.values()]
+    if not checks:
+        fc = None
+    elif "busy" in checks:
+        fc = "busy"
+    elif all(c == "ok" for c in checks):
+        fc = "ok"
+    else:
+        fc = None
+    unavailable = [n for n, r in runs.items() if r["foreign_check"] == "unavailable"]
+    return {"kind": kind, "lock_dir": dash(meta.get("lock_dir")) or None,
+            "devices": next((r["devices"] for r in runs.values() if r["devices"]), []),
+            "foreign_process_check": fc, "unavailable_runs": unavailable,
+            "unavailable_reason": next((runs[n]["foreign_note"] for n in unavailable), None), "runs": runs}
+
+
 def platform_conformance(platform_id):
     p = os.path.join(PLATFORMS, f"{platform_id}.json")
     if not os.path.isfile(p):
@@ -334,11 +376,17 @@ def build_record(raw):
         logs = [analysis.parse_roi_log(p) for p in sorted(glob.glob(os.path.join(d, "roi.*")))]
         roi = analysis.clean_roi(logs)
         runs.append({"dir": d, "run": rt, "logs": logs, "roi": roi})
+    unterminated = []
     if level == 3:
         good = [r for r in runs if r["run"] and r["run"].get("rc") == 0 and r["timer"]]
         walls = [finite("app timer", r["timer"]["wall_s"]) for r in good]
     else:
-        good = [r for r in runs if r["run"] and r["run"].get("rc") == 0 and r["roi"] and r["roi"]["entries"] > 0]
+        # a clean run whose ROI began and never ended (a `U` line, or a B without its E) exited inside the ROI:
+        # its ROI time is not a sample (its unended entry would count 0 s) -- excluded, and the record fails
+        unterminated = [os.path.basename(r["dir"]) for r in runs
+                        if r["run"] and r["run"].get("rc") == 0 and r["roi"] and r["roi"]["unterminated"]]
+        good = [r for r in runs if r["run"] and r["run"].get("rc") == 0 and r["roi"] and r["roi"]["entries"] > 0
+                and not r["roi"]["unterminated"]]
         walls = [sec(r["roi"]["wall_ns"]) for r in good]
 
     # warm-up runs: discarded from every statistic, recorded (when the engine logged their ROI)
@@ -348,7 +396,8 @@ def build_record(raw):
         wl = [analysis.parse_roi_log(p) for p in sorted(glob.glob(os.path.join(d, "roi.*")))]
         wr = analysis.clean_roi(wl) if wl else None
         rt = read_run_txt(d)
-        warm.append(sec(wr["wall_ns"]) if wr and wr["entries"] > 0 and (rt is None or rt.get("rc") == 0) else None)
+        warm.append(sec(wr["wall_ns"]) if wr and wr["entries"] > 0 and not wr["unterminated"]
+                    and (rt is None or rt.get("rc") == 0) else None)
 
     roi = {"wall_s": None, "runs_s": walls, "warmup_runs_s": warm, "wall_s_min": None, "wall_s_max": None,
            "wall_s_stddev": None, "entries": None, "excluded_s": None, "processes": None, "imbalance_s": None,
@@ -402,9 +451,6 @@ def build_record(raw):
         context.update({"process_wall_s": finite("wall", statistics.median(pw)),
                         "pre_roi_s": finite("pre", statistics.median(pre)) if pre else None,
                         "post_roi_s": finite("post", statistics.median(post)) if post else None})
-        if any(r["roi"]["unterminated"] for r in good):
-            caveats.append("An ROI was begun but never ended in at least one clean run (the program "
-                           "exited inside it); its time is not counted.")
         if any(r["roi"]["overflow"] for r in good):
             caveats.append("The ROI event buffer overflowed: the markers are inside a loop that runs "
                            "more than 8192 times. Move them outward.")
@@ -415,8 +461,14 @@ def build_record(raw):
         if r0["processes"] > 1:
             caveats.append("Multi-process ROI: the job's ROI is the slowest process's. This path is "
                            "UNVERIFIED on the node the tool was built on (one GPU).")
-    elif status == "ok":
+    elif status == "ok" and not unterminated:
         status = "roi_missing"
+    if unterminated:
+        if status == "ok":
+            status = "roi_unterminated"
+        caveats.append(f"An ROI was begun but never ended in clean run(s) {', '.join(unterminated)} (the program left "
+                       f"the ROI without its END): status roi_unterminated -- those runs are not samples and the "
+                       f"record is not a result.")
 
     # ---- inputs: what was declared, and what the processes actually ran with
     declared_env = {}
@@ -451,6 +503,8 @@ def build_record(raw):
                                            "threads", "steps")}
     placement = placement_block(meta, runs, os.path.join(raw, "prof"))
 
+    # ---- the implementation measured (a Level 1 benchmark with versions; null otherwise and in raw data before it)
+    version = dash(meta.get("version")) or None
     # ---- registry input (a --registry case): the workload identity stored by the engine
     registry = None
     if dash(meta.get("input_id")):
@@ -460,11 +514,13 @@ def build_record(raw):
                 ident = json.load(f)
         except (OSError, ValueError):
             pass
-        registry = {"input_id": meta["input_id"], "identity": ident,
+        registry = {"input_id": meta["input_id"], "version": version, "identity": ident,
                     "identity_sha256": dash(meta.get("workload_identity_sha256")) or None,
                     "identity_complete": bool(ident and ident.get("complete")
                                               and ident.get("input_id") == meta["input_id"]
-                                              and ident.get("benchmark") == meta["app"])}
+                                              and ident.get("benchmark") == meta["app"]
+                                              # a version's identity names that version (and only a versioned case's does)
+                                              and ident.get("version") == version)}
         if not registry["identity_complete"]:
             caveats.append("The registry input's workload identity could not be established: this record "
                            "is not a result for that input.")
@@ -556,7 +612,7 @@ def build_record(raw):
             roi["profiled_wall_s"] = pr["wall_s"]
             plogs = [analysis.parse_roi_log(p) for p in sorted(glob.glob(os.path.join(prof_dir, "roi.*")))]
             proi = analysis.clean_roi(plogs)
-            if proi:
+            if proi and not proi["unterminated"]:
                 roi["profiled_marker_wall_s"] = sec(proi["wall_ns"])
             if roi["wall_s"]:
                 roi["profiler_inflation"] = finite("inflation", pr["wall_s"] / roi["wall_s"])
@@ -600,7 +656,15 @@ def build_record(raw):
     if level > 0 and name != "none" and not (conformance and conformance.get("status") == "pass"):
         caveats.append(f"Platform {platform_id} has no passing conformance record for collector "
                        f"{name} (tools/timing/probes/conformance/run_conformance.sh).")
-    if meta.get("verify_vs_roi") == "none":
+    if meta.get("verify_vs_roi") == "none" and level == 1:
+        # Level 1 `none` (cases/level1_apps.tsv): the binary has no check of its own; its output is judged outside
+        # the binary -- the frozen golden reference (tools/golden, through ctest / hpcperf_inputs.py check) or a
+        # verify.py wrapper. There is no validate.sh at Level 1.
+        caveats.append("This benchmark binary has no correctness check of its own: its output is checked outside the "
+                       "binary (the frozen golden reference of tools/golden, compared by ctest / "
+                       "`hpcperf_inputs.py check`, or its verify.py wrapper). A timing run never runs that comparison, "
+                       "so this record does not show that this run's output was correct.")
+    elif meta.get("verify_vs_roi") == "none":
         caveats.append("No numerical acceptance for this input: nothing checks its results against a reference "
                        "(the application's validate.sh checks a smaller input). The run completed with exit 0; "
                        "the time is a completeness record of a run whose results were not verified.")
@@ -614,15 +678,31 @@ def build_record(raw):
         if bad:
             caveats.append(f"The profiler recorded variable names matching the credential deny rule: {bad}.")
 
+    isolation = isolation_block(raw, meta)
+    if isolation and isolation["unavailable_runs"]:
+        caveats.append(f"The foreign compute-process check could not run before {', '.join(isolation['unavailable_runs'])} "
+                       f"({isolation['unavailable_reason'] or 'nvidia-smi unavailable'}): that no other process used the "
+                       f"GPU during the measurement is not established (foreign_process_check null).")
+    if isolation and isolation["foreign_process_check"] == "busy":
+        caveats.append("A foreign compute process was on the GPU before a run; the run was refused (gpu_busy).")
+    if isolation and any(r.get("devices_note") for r in isolation["runs"].values()):
+        caveats.append(next(r["devices_note"] for r in isolation["runs"].values() if r.get("devices_note")) + ".")
+
     return {
-        "schema": SCHEMA, "level": level, "app": meta["app"], "case": meta["case"],
+        "schema": SCHEMA, "level": level, "app": meta["app"], "case": meta["case"], "version": version,
         "platform": platform_id, "run_id": meta["run_id"], "utc": meta.get("utc"), "status": status,
         "measurement": {
             "tool": f"tools/timing/measure_level{level}.sh" if level else "tools/timing/probes/conformance",
             "protocol": {"warmup_runs": int(meta.get("warmup_runs", 0)), "clean_runs": int(meta.get("clean_runs", 0)),
                          "profiled_runs": int(meta.get("profiled_runs", 0))},
             "collector": {"name": name, "version": dash(meta.get("collector_version")) or None,
-                          "verified": bool(mod.VERIFIED), "capabilities": sorted(caps)},
+                          "verified": bool(mod.VERIFIED), "capabilities": sorted(caps),
+                          "options": dash(meta.get("collector_options")) or None,
+                          "overrides": [x for x in dash(meta.get("collector_overrides")).split(";") if x]},
+            "roi_rule": dash(meta.get("roi_rule")) or None,
+            "engine_env": [x for x in dash(meta.get("engine_env")).split(";") if x] if "engine_env" in meta else None,
+            "isolation": isolation,
+            "build_check": dash(meta.get("build_check")) or None,
             "skip_verify": meta.get("skip_verify") == "1",
             "verify_vs_roi": dash(meta.get("verify_vs_roi")) or None,
             "roi_where": dash(meta.get("roi_where")).split(),
@@ -653,6 +733,8 @@ def build_record(raw):
         "profiler": {k: v for k, v in prof_info.items() if k != "recorded_env_names"} |
                     ({"recorded_env_name_count": len(recorded)} if recorded is not None else {}),
         "provenance": {"git_commit": meta.get("git_commit"), "git_dirty": meta.get("git_dirty") == "1",
+                       "git_dirty_hash": dash(meta.get("git_dirty_hash")) or None,
+                       "build_flags_sha256": dash(meta.get("build_flags_sha256")) or None,
                        "raw_dir": os.path.relpath(raw, REPO)},
         "caveats": caveats,
     }
@@ -737,6 +819,11 @@ def flatten(rec):
         "whole_copy_d2h_s": v(whole.get("copy_d2h_s")), "whole_copy_d2d_s": v(whole.get("copy_d2d_s")),
         "whole_fill_s": v(whole.get("fill_s")),
         "whole_runtime_api_calls": v((rt.get("whole") or {}).get("calls")),
+        "roi_rule": v(rec["measurement"].get("roi_rule")),
+        "build_flags_sha256": v(rec["provenance"].get("build_flags_sha256")),
+        "git_dirty_hash": v(rec["provenance"].get("git_dirty_hash")),
+        "foreign_process_check": v((rec["measurement"].get("isolation") or {}).get("foreign_process_check")),
+        "version": v(rec.get("version")),
     })
     for c in CATEGORIES:
         row[f"device_{c}_s"] = v(dev.get(f"{c}_s")) if dev else ""
@@ -818,7 +905,8 @@ def write_csvs(out_root, records):
 
 
 REGISTRY_CURRENT_COLS = ["level", "benchmark", "input_id", "status", "run_verification", "platform", "samples", "roi_median_s",
-                         "spread", "cv", "stable", "adaptive", "run_ids", "git_commit", "correctness", "correctness_basis"]
+                         "spread", "cv", "stable", "adaptive", "run_ids", "git_commit", "correctness", "correctness_basis",
+                         "version"]     # version: one row per input AND version of a benchmark with versions
 
 
 def write_registry_current(out_root):
@@ -837,7 +925,8 @@ def write_registry_current(out_root):
                         m.get("platform", ""), len(m.get("samples") or []), m.get("median", ""),
                         "" if m.get("spread") is None else m["spread"], "" if m.get("cv") is None else m["cv"],
                         m.get("stable", ""), m.get("adaptive", ""), " ".join(m.get("run_ids") or []),
-                        (m.get("git_commit") or "")[:10], r.get("correctness") or "", r.get("correctness_basis") or ""])
+                        (m.get("git_commit") or "")[:10], r.get("correctness") or "", r.get("correctness_basis") or "",
+                        r.get("version") or ""])
     return path
 
 

@@ -37,7 +37,6 @@ level1:                         # exact argv/exe/cwd is checked for every Level 
     output: ['^\s*[Cc]lass(_npb)?\s+=\s+{class}$']   # NPB prints 'class_npb = A' (or 'Class = A')
   ep: *npb
   ft: *npb
-  is: *npb
   mg: *npb
 level2:
   amg2023:

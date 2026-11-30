@@ -343,13 +343,13 @@ python3 -c "import json,sys; d=json.load(open(sys.argv[1])); assert d['timing_ov
 out="$(bash -c 'source "$1/tools/inputs/hpcperf_input_selector.sh"; HPCPERF_REMHOS_INPUT=cube-remap-rs1; hpcperf_apply_input "$1/level2/remhos" HPCPERF_REMHOS_INPUT || exit 9; source "$1/tools/inputs/hpcperf_input_selector.sh"; printf "%s " "${HPCPERF_INPUT_ARGS[@]}"' _ "$R" 2>/dev/null)"
 [ "$out" = "-rs 1 -dt 0.02 " ] && ok "selector helper: re-sourcing after hpcperf_apply_input keeps HPCPERF_INPUT_ARGS (remhos cube-remap-rs1: '$out')" || bad "selector helper re-source dropped the arguments: '$out'"
 # ---- 8o. identity: the registry-side identity tools/timing stores with every ROI measurement of an input
-python3 "$TOOL" identity "$R/level1/cg" class-c > "$TMP/id_c.json" 2>/dev/null; rc=$?
-python3 - "$TMP/id_c.json" <<'PY' && [ $rc -eq 0 ] && ok "identity: NPB class-c -> its own binary, build_config, class header sha256, registry sha/git blob, complete" || bad "identity class-c (rc=$rc)"
+python3 "$TOOL" identity "$R/level1/cg" class-w > "$TMP/id_c.json" 2>/dev/null; rc=$?
+python3 - "$TMP/id_c.json" <<'PY' && [ $rc -eq 0 ] && ok "identity: NPB class-w -> its own binary, build_config, class header sha256, registry sha/git blob, complete" || bad "identity class-w (rc=$rc)"
 import json, sys; d = json.load(open(sys.argv[1]))
-assert d["schema"] == "hpcperf-workload-identity-1" and d["input_id"] == "class-c" and d["benchmark"] == "cg"
-assert d["binary"] == "build/cg/cuda-classC/cg_cuda" and d["build_config"]["CLASS"] == "C"
-assert d["build_files_sha256"]["level1/cg/inputs/npbparams.C.hpp"] and d["registry"]["sha256"] and d["registry"]["git_blob"]
-assert d["workload"]["params"]["_build_config"]["CLASS"] == "C" and d["complete"] is True
+assert d["schema"] == "hpcperf-workload-identity-1" and d["input_id"] == "class-w" and d["benchmark"] == "cg"
+assert d["binary"] == "build/cg/cuda-classW/cg_cuda" and d["build_config"]["CLASS"] == "W"
+assert d["build_files_sha256"]["level1/cg/inputs/npbparams.W.hpp"] and d["registry"]["sha256"] and d["registry"]["git_blob"]
+assert d["workload"]["params"]["_build_config"]["CLASS"] == "W" and d["complete"] is True
 PY
 python3 "$TOOL" identity "$R/level2/sw4lite" pointsource-h0.02 > "$TMP/id_s.json" 2>/dev/null; rc=$?
 python3 -c "import json,sys; d=json.load(open(sys.argv[1])); assert d['selector']=='HPCPERF_SW4LITE_INPUT_ID' and d['workload']['files_sha256']['inputs/pointsource-h0p02.in'] and d['complete']" "$TMP/id_s.json" && [ $rc -eq 0 ] \
@@ -959,15 +959,15 @@ assert r["verdict_counts"] == {"PASS": 1, "INCOMPLETE": 2, "FAIL": 1}
 PY
 unset FAKE_SHARED
 # real registries: the wired checks render, the closed-form and channel_shuffle rules behave
-python3 "$TOOL" check "$R/level1/bfs" graph4096 --out "$TMP/ck_bfs" --dry-run > "$TMP/ck_bfs.json" 2>/dev/null; rc=$?
+python3 "$TOOL" check "$R/level1/bfs" graphgen196608-s1 --out "$TMP/ck_bfs" --dry-run > "$TMP/ck_bfs.json" 2>/dev/null; rc=$?
 python3 - "$TMP/ck_bfs.json" "$R" <<'PY' && ok "bfs: check renders the golden check (post_run, capture dir in run_env, {input_id} expanded, covers all) -- no verify.py CPU recomputation" || bad "bfs check render rc=$rc $(cat "$TMP/ck_bfs.json")"
 import json, sys; d = json.load(open(sys.argv[1])); R = sys.argv[2]
 assert d["kind"] == "post_run" and d["command"][:3] == ["python3", f"{R}/tools/golden/hpcperf_golden.py", "check"], d["command"]
-assert d["command"][3] == f"{R}/level1/bfs" and d["command"][4] == "graph4096", d["command"]
+assert d["command"][3] == f"{R}/level1/bfs" and d["command"][4] == "graphgen196608-s1", d["command"]
 assert d["run_env"]["HPCPERF_GOLDEN_DUMP"].endswith("/golden-capture") and not any("verify.py" in c for c in d["command"]), d
 PY
-python3 "$TOOL" check "$R/level1/hotspot" g512-p2-t200 --out "$TMP/ck_hs" --dry-run > "$TMP/ck_hs.json" 2>/dev/null
-python3 -c "import json,sys; d=json.load(open(sys.argv[1])); assert d['kind']=='post_run' and d['command'][2]=='check' and d['command'][4]=='g512-p2-t200', d['command']" "$TMP/ck_hs.json" && ok "hotspot: check renders the golden check of the input" || bad "hotspot check render: $(cat "$TMP/ck_hs.json")"
+python3 "$TOOL" check "$R/level1/hotspot" g1024-p2-t2-ex2 --out "$TMP/ck_hs" --dry-run > "$TMP/ck_hs.json" 2>/dev/null
+python3 -c "import json,sys; d=json.load(open(sys.argv[1])); assert d['kind']=='post_run' and d['command'][2]=='check' and d['command'][4]=='g1024-p2-t2-ex2', d['command']" "$TMP/ck_hs.json" && ok "hotspot: check renders the golden check of the input" || bad "hotspot check render: $(cat "$TMP/ck_hs.json")"
 python3 "$TOOL" check "$R/level2/examinimd" snap-ta06a --out "$TMP/x" --dry-run > "$TMP/snap.json" 2>"$TMP/e"; rc=$?
 [ $rc -eq 0 ] && python3 -c "import json,sys; d=json.load(open(sys.argv[1])); assert d['command'][1].endswith('validate_snap.py') and d['command'][-1]=='100', d['command']" "$TMP/snap.json" \
     && ok "examinimd: the SNAP input's per-input check overrides the LJ check with validate_snap.py (initial state, completeness)" || bad "examinimd snap rc=$rc $(head -c 300 "$TMP/e")"
@@ -995,7 +995,7 @@ printf '(N=1 C=32 W=224 H=224)\n' > "$TMP/cs_skip.log"
 # outputs and fails; the one-time CPU validation of make recognises the aborted sweep by its own line
 python3 - "$R" <<'PY' && ok "channel_shuffle: golden check of all 24 outputs (hash mode, exact); make's CPU validation fails on a mismatch or an aborted sweep" || bad "channel_shuffle golden rules"
 import re, sys; sys.path.insert(0, sys.argv[1] + "/tools/inputs"); import hpcperf_inputs as hi
-doc = hi.load(sys.argv[1] + "/level1/channel_shuffle"); inp = hi.get_input(doc, "g2-w255-h255")
+doc = hi.load(sys.argv[1] + "/level1/channel_shuffle"); inp = hi.get_input(doc, "nhwc-n1-c32-g2-w224-h224-rep1")
 ck = hi.check_of(doc, inp); g = doc["golden"]
 assert ck["kind"] == "post_run" and "hpcperf_golden.py" in ck["command"][1] and ck["run_env"]["HPCPERF_GOLDEN_MODE"] == "hash", ck
 assert g["mode"] == "hash" and g["outputs"][0]["count"] == 24 and g["outputs"][0]["rule"]["metric"] == "exact", g
@@ -1149,7 +1149,7 @@ python3 "$R/level1/ao_bench/check_ppm.py" "$P2/ao.ppm" --reference "$P2/ref_miss
     && [ $rc3 -eq 1 ] && grep -q "no reference image hash" "$P2/ao3.out" \
     && ok "aobench check_ppm.py: byte-identical PASS; a different image FAIL; no captured reference FAIL (never PASS by default)" \
     || bad "check_ppm.py rc=$rc1/$rc2/$rc3"
-python3 "$TOOL" check "$R/level1/ao_bench" iter100 --out "$P2/ao_dry" --dry-run 2>/dev/null | python3 -c "
+python3 "$TOOL" check "$R/level1/ao_bench" w1664-h1664-iter1 --out "$P2/ao_dry" --dry-run 2>/dev/null | python3 -c "
 import json, sys; d = json.load(sys.stdin)
 assert d['outputs'][0]['glob'].endswith('/ao_dry/run/ao.ppm') and d['command'][-1].endswith('level1/ao_bench/reference/iter100.sha256'), d
 " && ok "aobench check: ao.ppm of the run directory is captured and compared with the repository reference (dry run)" || bad "aobench check dry-run"
@@ -1559,6 +1559,294 @@ out="$(python3 "$TOOL" validate "$TMP/probe2" 2>&1 | noise)"; rc=$?
 # ---- Level 1 checker: lud's post-run residual check (CPU-only unit tests of lud_residual_check.py) ----------
 out="$(python3 "$R/level1/lud/test_lud_residual_check.py" 2>&1)"; rc=$?
 [ $rc -eq 0 ] && grep -q 'ALL PASSED' <<<"$out" && ok "lud residual checker: $(grep -c '^ok' <<<"$out") unit checks (PASS/FAIL/refusal, NaN, manifest)" || bad "lud residual checker: $(grep -v '^ok' <<<"$out" | head -3)"
+
+# ---- 21. Level 1 `measure` runs CUDA with CUDA_MODULE_LOADING=EAGER; the NPB class materializer writes a manifest (2026-11-24) ----
+# 21a. a fake Level 1 binary reports the module-loading mode it got: EAGER whatever the caller's shell says (the Level 1
+#      ROI rule: no in-process warm-up any more, so a lazy module load would land in the benchmark's own timer); a Level 2
+#      run.sh entry is left as the caller set it
+FE="$TMP/eager"; mkdir -p "$FE/level1/eager" "$FE/build/fake"; : > "$FE/hpcperf_env.sh"
+printf '#!/bin/sh\necho "loading=${CUDA_MODULE_LOADING:-unset}"\necho "skip_output=${HPCPERF_SKIP_OUTPUT:-unset}"\necho "time 1.0 s"\necho PASS\n' > "$FE/build/fake/eager_bin"; chmod +x "$FE/build/fake/eager_bin"
+sed -e 's/benchmark: relarg/benchmark: eager/' -e 's#build/fake/fake_bin#build/fake/eager_bin#' -e 's/args: \[.*\], files: \[data\/in.txt\], /args: [], /' \
+    "$TMP/relarg/level1/relarg/inputs.yaml" > "$FE/level1/eager/inputs.yaml"
+CUDA_MODULE_LOADING=LAZY python3 "$TOOL" measure "$FE/level1/eager" a --out "$TMP/eager_out" --warmup 0 --reps 1 --timeout 30 >/dev/null 2>&1
+printf '#!/bin/bash\necho "loading=${CUDA_MODULE_LOADING:-unset}"\necho "time 1.0 s"\necho PASS\n' > "$TMP/sel/level2/selapp/run.sh"
+CUDA_MODULE_LOADING=LAZY python3 "$TOOL" measure "$TMP/sel/level2/selapp" big --out "$TMP/eager_l2" --warmup 0 --reps 1 --timeout 30 >/dev/null 2>&1
+if /usr/bin/grep -q '^loading=EAGER$' "$TMP/eager_out/rep1/stdout.log" 2>/dev/null \
+   && /usr/bin/grep -q '^skip_output=1$' "$TMP/eager_out/rep1/stdout.log" 2>/dev/null \
+   && python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); sys.exit(d.get("engine_env") != {"CUDA_MODULE_LOADING": "EAGER", "HPCPERF_SKIP_OUTPUT": "1"})' "$TMP/eager_out/measurement.json" 2>/dev/null \
+   && /usr/bin/grep -q '^loading=LAZY$' "$TMP/eager_l2/rep1/stdout.log" 2>/dev/null; then
+    ok "measure: Level 1 runs with CUDA_MODULE_LOADING=EAGER (caller LAZY) and HPCPERF_SKIP_OUTPUT=1, recorded as engine_env; a Level 2 run.sh keeps the caller's value"
+else
+    bad "measure EAGER: L1 $(head -1 "$TMP/eager_out/rep1/stdout.log" 2>/dev/null) / L2 $(head -1 "$TMP/eager_l2/rep1/stdout.log" 2>/dev/null)"
+fi
+# 21b. npb_materialize_class.sh (cmake shim, no compiler): the manifest names every copied file with its sha256 and source, and the
+#      class header; hidden files are not sources; the vendored tree is untouched; a re-materialization after a source change rewrites it
+NP="$TMP/npbm"; mkdir -p "$NP/tools/inputs" "$NP/level1/cg/cuda" "$NP/level1/cg/common" "$NP/level1/cg/inputs" "$NP/shim"
+cp "$R/tools/inputs/npb_materialize_class.sh" "$NP/tools/inputs/"
+echo 'project(cg)' > "$NP/level1/cg/CMakeLists.txt"; echo 'int main(){}' > "$NP/level1/cg/cuda/cg.cu"; echo 'x' > "$NP/level1/cg/cuda/.hidden"
+echo '#define CLASS B' > "$NP/level1/cg/cuda/npbparams.hpp"; echo 'c' > "$NP/level1/cg/common/c.cpp"; echo '#define CLASS C' > "$NP/level1/cg/inputs/npbparams.C.hpp"
+cat > "$NP/shim/cmake" <<'EOF'
+#!/bin/sh
+# cmake shim: configure does nothing, --build writes a fake executable named by --target
+if [ "$1" = --build ]; then t="$(echo "$*" | sed 's/.*--target //')"; printf '#!/bin/sh\n' > "$2/$t"; chmod +x "$2/$t"; fi
+exit 0
+EOF
+chmod +x "$NP/shim/cmake"
+PATH="$NP/shim:$PATH" bash "$NP/tools/inputs/npb_materialize_class.sh" cg C >/dev/null 2>&1; rc1=$?
+cp "$NP/build/cg/cuda-classC/materialize_manifest.json" "$TMP/npbm1.json" 2>/dev/null
+echo '// changed' >> "$NP/level1/cg/cuda/cg.cu"
+PATH="$NP/shim:$PATH" bash "$NP/tools/inputs/npb_materialize_class.sh" cg C >/dev/null 2>&1; rc2=$?
+python3 - "$NP" "$TMP/npbm1.json" "$rc1" "$rc2" <<'PY' && ok "npb_materialize_class: materialize_manifest.json lists every copied file (sha256 + source) and the class header; hidden files left out; vendored tree untouched; rewritten after a source change" || bad "npb_materialize_class manifest"
+import hashlib, json, os, sys
+root, first, rc1, rc2 = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
+sha = lambda p: hashlib.sha256(open(p, "rb").read()).hexdigest()
+cx = os.path.join(root, "build/cg/cuda-classC")
+m = json.load(open(os.path.join(cx, "materialize_manifest.json"))); m1 = json.load(open(first))
+assert rc1 == "0" and rc2 == "0", (rc1, rc2)
+assert m["schema"] == "hpcperf-npb-class-manifest-1" and m["benchmark"] == "cg" and m["class"] == "C", m
+assert m["header"] == {"path": "level1/cg/inputs/npbparams.C.hpp", "sha256": sha(os.path.join(root, "level1/cg/inputs/npbparams.C.hpp"))}, m["header"]
+files = {f["copy"]: f for f in m["files"]}
+assert sorted(files) == ["src/CMakeLists.txt", "src/common/c.cpp", "src/cuda/cg.cu", "src/cuda/npbparams.hpp"], sorted(files)
+for c, f in files.items():
+    assert f["sha256"] == sha(os.path.join(cx, c)), c
+    assert f["sha256"] == sha(os.path.join(root, f["source"])), c
+assert files["src/cuda/npbparams.hpp"]["source"] == "level1/cg/inputs/npbparams.C.hpp"
+assert open(os.path.join(root, "level1/cg/cuda/npbparams.hpp")).read() == "#define CLASS B\n"       # vendored tree untouched
+assert {f["copy"]: f["sha256"] for f in m1["files"]}["src/cuda/cg.cu"] != files["src/cuda/cg.cu"]["sha256"]
+PY
+
+# ---- 22. versions (several implementations of one task, one executable per version) and timing.kind roi (2026-11-24) ----
+# A fake Level 1 benchmark `vb` with versions k1 / k2: each executable prints its name and writes an ROI log as the
+# markers do (B/E pairs, an excluded interval) when HPCPERF_ROI_LOG is set; timing.kind roi reads that log.
+VR="$TMP/ver"; mkdir -p "$VR/level1/vb/cuda/impl" "$VR/build/vb/cuda"; : > "$VR/hpcperf_env.sh"
+echo '// k1' > "$VR/level1/vb/cuda/impl/k1.cu"; echo '// k2' > "$VR/level1/vb/cuda/impl/k2.cu"
+for v in k1 k2; do
+cat > "$VR/build/vb/cuda/vb_${v}_cuda" <<EOF
+#!/bin/sh
+echo "impl=$v args=\$*"
+if [ -n "\${HPCPERF_ROI_LOG:-}" ]; then
+  printf '# hpcperf-roi-log 2\npid %s\nrank -\nexe %s\ncwd %s\nargv ["x"]\nB 1000 5000\nE 2001000 2005000\nx 500000 1\nB 3000000 3005000\nE 3250000 3255000\n' "\$\$" "\$0" "\$(pwd)" > "\$HPCPERF_ROI_LOG.\$\$"
+fi
+echo PASS
+EOF
+chmod +x "$VR/build/vb/cuda/vb_${v}_cuda"
+done
+cat > "$VR/level1/vb/inputs.yaml" <<'EOF'
+schema: hpcperf-inputs-1
+benchmark: vb
+level: 1
+selector: null
+default_input: a
+entry:
+  kind: binary
+  path: build/vb/cuda/vb_{version}_cuda
+versions:
+  - {id: k1, impl: cuda/impl/k1.cu, outputs: [r.k1], summary: first kernel}
+  - {id: k2, impl: cuda/impl/k2.cu, summary: second kernel}
+timing: {scope: 'the ROI markers (Level 1 rule)', kind: roi}
+baseline:
+  quantities:
+    - {name: pass_marker, regex: '^PASS$', compare: {rule: present}}
+inputs:
+  - {id: a, case: c, variant: default, source: {kind: custom, derivation: test}, params: {n: 1}, args: ['7'], backends_validated: []}
+  - {id: b, case: c, variant: size, source: {kind: custom, derivation: test}, params: {n: 2}, args: ['9'], backends_validated: []}
+EOF
+out="$(python3 "$TOOL" validate "$VR/level1/vb" 2>&1 | noise)"; rc=$?
+vl="$(python3 "$TOOL" versions "$VR/level1/vb" 2>/dev/null)"
+if [ $rc -eq 0 ] && grep -q ': OK' <<<"$out" && [ "$(wc -l <<<"$vl")" = 2 ] && grep -q $'^k1\tbuild/vb/cuda/vb_k1_cuda\tcuda/impl/k1.cu\tfirst kernel$' <<<"$vl"; then
+    ok "versions: a valid versions block validates; \`versions\` lists id, executable (placeholder resolved), implementation, summary"
+else bad "versions valid: rc=$rc $out / $vl"; fi
+# 22b. schema refusals of the versions block and of the placeholder rule
+vbad() {   # vbad <label> <expected message> ; sed program on stdin applied to the valid inputs.yaml
+    local d="$TMP/vbad_$1"; mkdir -p "$d/level1/vb"; cp -r "$VR/level1/vb/cuda" "$d/level1/vb/"; : > "$d/hpcperf_env.sh"
+    sed -f /dev/stdin "$VR/level1/vb/inputs.yaml" > "$d/level1/vb/inputs.yaml"
+    local o; o="$(python3 "$TOOL" validate "$d/level1/vb" 2>&1 | noise)"
+    { [ "${PIPESTATUS[0]}" != 0 ] || ! grep -q ': OK' <<<"$o"; } && grep -qF -- "$2" <<<"$o" && return 0
+    echo "$1: $o"; return 1
+}
+vb_fail=""
+vbad badid  "id must match [a-z0-9_]+"       <<<'s/{id: k2,/{id: K-2,/' || vb_fail="$vb_fail badid"
+vbad dupid  "duplicate version id 'k1'"       <<<'s/{id: k2,/{id: k1,/' || vb_fail="$vb_fail dupid"
+vbad noimpl "does not exist under the benchmark directory" <<<'s#cuda/impl/k2.cu#cuda/impl/missing.cu#' || vb_fail="$vb_fail noimpl"
+vbad absimpl "relative to the benchmark directory" <<<'s#impl: cuda/impl/k2.cu#impl: /etc/passwd#' || vb_fail="$vb_fail absimpl"
+vbad upimpl "relative to the benchmark directory" <<<'s#impl: cuda/impl/k2.cu#impl: ../vb/cuda/impl/k2.cu#' || vb_fail="$vb_fail upimpl"
+vbad outs   "outputs must be a list of output names" <<<'s/outputs: \[r.k1\]/outputs: r.k1/' || vb_fail="$vb_fail outs"
+vbad nosum  "summary must be one line"        <<<'s/, summary: second kernel//' || vb_fail="$vb_fail nosum"
+vbad extra  "unknown key 'kernel'"            <<<'s/summary: second kernel}/summary: second kernel, kernel: x}/' || vb_fail="$vb_fail extra"
+vbad nohold "must contain the literal placeholder {version} exactly once" <<<'s#vb_{version}_cuda#vb_cuda#' || vb_fail="$vb_fail noplaceholder"
+vbad twice  "must contain the literal placeholder {version} exactly once" <<<'s#build/vb/cuda/vb_{version}_cuda#build/{version}/vb_{version}_cuda#' || vb_fail="$vb_fail twice"
+vbad empty  "versions must be a non-empty list" <<<'/^  - {id: k[12],/d' || vb_fail="$vb_fail empty"
+vbad noblk  "contains {version} but the benchmark has no versions block" <<<'/^versions:/,/^  - {id: k2/d' || vb_fail="$vb_fail placeholder-without-block"
+vbad runsh  "versions apply to a binary entry" <<<'s#^  kind: binary#  kind: run.sh#; s#^selector: null#selector: HPCPERF_VB_INPUT#' || vb_fail="$vb_fail runsh"
+[ -z "$vb_fail" ] && ok "versions: refused -- bad / duplicate id, missing / absolute / escaping impl, outputs not a list, no summary, unknown key, entry without (or with a doubled) {version}, empty block, {version} without a block, a run.sh entry" \
+                  || bad "versions schema:$vb_fail"
+# outputs is informational: a name that no golden reference holds is accepted (not validated against references)
+out="$(vbad ghost "OK" <<<'s/outputs: \[r.k1\]/outputs: [no.such.output]/' 2>&1)"
+python3 "$TOOL" validate "$TMP/vbad_ghost/level1/vb" >/dev/null 2>&1 && ok "versions: outputs is an optional informational list (never checked against references)" || bad "versions outputs rejected: $out"
+# 22c. measure: --version required for a versioned benchmark (ids listed), refused for an unversioned one, unknown refused; nothing run
+python3 "$TOOL" measure "$VR/level1/vb" a --out "$TMP/vm_none" --warmup 0 --reps 1 >/dev/null 2>"$TMP/e"; rc1=$?; e1="$(cat "$TMP/e")"
+python3 "$TOOL" measure "$VR/level1/vb" a --out "$TMP/vm_bad" --version k9 --warmup 0 --reps 1 >/dev/null 2>"$TMP/e"; rc2=$?; e2="$(cat "$TMP/e")"
+python3 "$TOOL" measure "$FR/level1/fake" a --out "$TMP/vm_unv" --version k1 --warmup 0 --reps 1 >/dev/null 2>"$TMP/e"; rc3=$?; e3="$(cat "$TMP/e")"
+if [ $rc1 = 2 ] && grep -q 'has versions (k1, k2)' <<<"$e1" && [ $rc2 = 2 ] && grep -q "unknown version 'k9'" <<<"$e2" \
+   && [ $rc3 = 2 ] && grep -q 'has no versions block' <<<"$e3" && [ ! -e "$TMP/vm_none" ] && [ ! -e "$TMP/vm_bad" ] && [ ! -e "$TMP/vm_unv" ]; then
+    ok "measure: no --version for a versioned benchmark -> exit 2 naming the ids; unknown version -> 2; --version for an unversioned one -> 2; nothing run or written"
+else bad "measure --version refusals: $rc1/$rc2/$rc3 $e1 | $e2 | $e3"; fi
+# 22d. measure --version k2 runs k2's executable; the record names the version; the ROI log is the timer
+HPCPERF_ROI_LOG="$TMP/leak/roi" python3 "$TOOL" measure "$VR/level1/vb" a --out "$TMP/vm_k2" --version k2 --warmup 1 --reps 2 --timeout 30 >"$TMP/vm_k2.out" 2>&1; rc=$?
+python3 - "$TMP/vm_k2" "$rc" "$TMP/leak" <<'PY2' && ok "measure --version k2: k2's executable with the input's args, version in measurement.json / baseline.json, workload without it; ROI-log timer = sum(E-B) - excluded (1.75 ms), timing_status ROI; the caller's HPCPERF_ROI_LOG never reached a run" || bad "measure --version k2: $(tail -3 "$TMP/vm_k2.out")"
+import json, os, sys
+out, rc, leak = sys.argv[1], int(sys.argv[2]), sys.argv[3]
+m = json.load(open(os.path.join(out, "measurement.json"))); b = json.load(open(os.path.join(out, "baseline.json")))
+assert rc == 0, rc
+assert m["version"] == "k2" and b["version"] == "k2", (m.get("version"), b.get("version"))
+assert m["command"][0].endswith("/build/vb/cuda/vb_k2_cuda") and m["command"][1:] == ["7"], m["command"]
+assert "version" not in b["workload"] and b["workload"]["input_id"] == "a", b["workload"]
+assert open(os.path.join(out, "rep1", "stdout.log")).read().startswith("impl=k2 args=7"), "not k2's executable"
+runs = [r for r in m["runs"] if r["measured"]]
+assert len(runs) == 2 and all(abs(r["main_compute_s"] - 0.00175) < 1e-12 for r in runs), [r.get("main_compute_s") for r in runs]
+assert runs[0]["timing"]["kind"] == "roi" and runs[0]["timing"]["roi"]["entries"] == 2 and abs(runs[0]["timing"]["roi"]["excluded_s"] - 0.0005) < 1e-12
+s = m["summary"]
+assert s["timing_status"] == "ROI" and s["timing_ok"] and s["run_completed"], s
+assert not os.path.exists(leak), "the caller's HPCPERF_ROI_LOG was passed to a run"
+PY2
+# 22e. the ROI-log reader: the same value as tools/timing/analysis.py; refusals; several processes -> the slowest
+RL="$TMP/roilogs"; mkdir -p "$RL/ok" "$RL/two" "$RL/unt" "$RL/v1" "$RL/ovf" "$RL/none" "$RL/noentry" "$RL/unm"
+printf '# hpcperf-roi-log 2\npid 1\nB 0 0\nE 1000000 1000000\nx 250000 2\nB 2000000 2000000\nE 2500000 2500000\n' > "$RL/ok/roi.1"
+cp "$RL/ok/roi.1" "$RL/two/roi.1"; printf '# hpcperf-roi-log 2\npid 2\nB 0 0\nE 3000000 3000000\n' > "$RL/two/roi.2"
+printf '# hpcperf-roi-log 2\npid 3\nB 0 0\nU 1000 1000\n' > "$RL/unt/roi.3"
+printf '# hpcperf-roi-log 1\npid 4\nB 0 0\nE 10 10\n' > "$RL/v1/roi.4"
+printf '# hpcperf-roi-log 2\npid 5\nB 0 0\nE 10 10\noverflow 3\n' > "$RL/ovf/roi.5"
+printf '# hpcperf-roi-log 2\npid 6\nargv ["x"]\n' > "$RL/noentry/roi.6"
+printf '# hpcperf-roi-log 2\npid 7\nB 0 0\nE 10 10\nunmatched_end 1\n' > "$RL/unm/roi.7"
+echo "stdout" > "$RL/ok/stdout.log"; echo "stdout" > "$RL/none/stdout.log"
+python3 - "$R" "$RL" <<'PY2' && ok "roi timer: run dir / ROI log / stdout log next to it read alike, value equal to tools/timing/analysis.clean_roi (excludes subtracted, slowest process); refused: no log, no entry, unended ROI, log version 1, overflow, END without BEGIN" || bad "roi timer reader"
+import os, sys
+R, RL = sys.argv[1], sys.argv[2]
+sys.path.insert(0, os.path.join(R, "tools", "inputs")); sys.path.insert(0, os.path.join(R, "tools", "timing"))
+import hpcperf_inputs as hi, analysis
+def ana(d):
+    logs = [analysis.parse_roi_log(os.path.join(d, f)) for f in sorted(os.listdir(d)) if f.startswith("roi.")]
+    return analysis.clean_roi(logs)["wall_ns"] * 1e-9
+for p in (os.path.join(RL, "ok"), os.path.join(RL, "ok", "roi.1"), os.path.join(RL, "ok", "stdout.log")):
+    t = hi.read_roi_timer(p)
+    assert abs(t["seconds"] - 0.00125) < 1e-15 and abs(t["seconds"] - ana(os.path.join(RL, "ok"))) < 1e-15, (p, t["seconds"])
+t = hi.read_roi_timer(os.path.join(RL, "two"))
+assert t["roi"]["processes"] == 2 and abs(t["seconds"] - 0.003) < 1e-15 and abs(t["seconds"] - ana(os.path.join(RL, "two"))) < 1e-15, t
+for d, msg in (("none", "ROI_MISSING"), ("noentry", "ROI_MISSING"), ("unt", "ROI_UNTERMINATED"), ("v1", "version 1"),
+               ("ovf", "overflow"), ("unm", "END without BEGIN")):
+    try:
+        hi.read_roi_timer(os.path.join(RL, d, "stdout.log") if d == "none" else os.path.join(RL, d)); raise SystemExit(f"{d}: accepted")
+    except hi.InputError as ex:
+        assert msg in str(ex), (d, str(ex))
+PY2
+t="$(python3 "$TOOL" parse-timing "$VR/level1/vb" "$RL/ok/stdout.log" 2>&1 | noise)"; rc=$?
+python3 "$TOOL" parse-timing "$VR/level1/vb" "$RL/unt/roi.3" >/dev/null 2>"$TMP/e"; rc2=$?
+python3 - "$t" <<'PY2' && [ $rc = 0 ] && [ $rc2 = 1 ] && grep -q ROI_UNTERMINATED "$TMP/e" && ok "parse-timing: a roi timer reads the ROI logs next to the given log (main_compute_s 1.25 ms); an unended ROI -> exit 1" || bad "parse-timing roi: rc=$rc/$rc2 $t"
+import json, sys; d = json.loads(sys.argv[1]); assert abs(d["main_compute_s"] - 0.00125) < 1e-15 and d["kind"] == "roi", d
+PY2
+# 22f. timing.kind roi is the Level 1 ROI log of a binary entry and the main timer only; no stdout fields
+rbad=""
+vbad roiregex "a roi timer is the ROI log" <<<"s/kind: roi}/kind: roi, regex: 'x (?P<value>.*)', select: only}/" || rbad="$rbad regex"
+vbad roiunit  "a roi timer is in seconds" <<<'s/kind: roi}/kind: roi, unit: ms}/' || rbad="$rbad unit"
+vbad roisec   "a secondary timer is a stdout line" <<<"s/kind: roi}/kind: roi, secondary: [{name: s, scope: x, kind: roi}]}/" || rbad="$rbad secondary"
+vbad roil2    "kind roi is the Level 1 ROI log of a binary entry" <<<'s/^level: 1/level: 2/' || rbad="$rbad level2"
+vbad roikind  "kind must be total | per_iteration | per_step | none | app_timer | roi" <<<"s/kind: roi}/kind: roix, regex: 'x (?P<value>.*)', unit: s, select: only}/" || rbad="$rbad kind"
+[ -z "$rbad" ] && ok "timing.kind roi: refused with a regex / select, another unit, as a secondary timer, outside Level 1; the kind list names roi" || bad "timing.kind roi schema:$rbad"
+# 22g. identity --version: version, executable and implementation next to an unchanged workload identity; refusals
+python3 "$TOOL" identity "$VR/level1/vb" a --version k1 > "$TMP/idk1.json" 2>/dev/null; r1=$?
+python3 "$TOOL" identity "$VR/level1/vb" a > "$TMP/id0.json" 2>/dev/null; r0=$?
+python3 "$TOOL" identity "$VR/level1/vb" a --version k7 >/dev/null 2>"$TMP/e"; r7=$?
+python3 "$TOOL" identity "$FR/level1/fake" a --version k1 >/dev/null 2>"$TMP/e2"; ru=$?
+python3 - "$TMP/idk1.json" "$TMP/id0.json" "$R" <<'PY2' && [ $r1 = 0 ] && [ $r0 = 0 ] && [ $r7 = 2 ] && [ $ru = 2 ] && grep -q 'has no versions block' "$TMP/e2" \
+    && ok "identity --version: names the version, its executable and implementation sha256 next to the SAME workload identity; unknown version / a version of an unversioned benchmark -> exit 2" || bad "identity --version: $r1/$r0/$r7/$ru"
+import hashlib, json, sys, os
+k1, v0 = json.load(open(sys.argv[1])), json.load(open(sys.argv[2]))
+assert k1["version"] == "k1" and k1["executable"] == "build/vb/cuda/vb_k1_cuda" and k1["complete"], k1
+assert k1["version_impl"]["path"].endswith("level1/vb/cuda/impl/k1.cu"), k1["version_impl"]
+assert "version" not in v0 and "executable" not in v0 and k1["workload"] == v0["workload"], "version leaked into the workload identity"
+PY2
+# 22h. check: no version selection -> refused for a benchmark with versions (exit 2), even as a dry run
+cat >> "$VR/level1/vb/inputs.yaml" <<'EOF'
+check: {kind: post_run, pass_regex: '^PASS$', basis: test, covers: all}
+EOF
+python3 "$TOOL" validate "$VR/level1/vb" >/dev/null 2>&1; rv=$?
+python3 "$TOOL" check "$VR/level1/vb" a --out "$TMP/vchk" --dry-run >/dev/null 2>"$TMP/e"; rc=$?
+[ $rv = 0 ] && [ $rc = 2 ] && grep -q 'has versions (k1, k2): `check` runs no version-specific executable' "$TMP/e" && [ ! -e "$TMP/vchk" ] \
+    && ok "check: refused (exit 2) for a benchmark with versions -- its check block still validates; nothing run" || bad "check versioned: validate=$rv rc=$rc $(cat "$TMP/e")"
+
+# ---- 23. Level 1 size tiers (`tiers:` block, tier s|m|l / tier_group / footprint_bytes; 2026-11-24) ----
+# A fake Level 1 benchmark `tb` with two tier groups (f32, f64) of three tiers each, one correctness probe and one
+# further performance input that is not a tier.
+TB="$TMP/tiers"; mkdir -p "$TB/level1/tb" "$TB/build/tb/cuda"; : > "$TB/hpcperf_env.sh"
+printf '#!/bin/sh\necho PASS\n' > "$TB/build/tb/cuda/tb_cuda"; chmod +x "$TB/build/tb/cuda/tb_cuda"
+python3 - "$TB/level1/tb/inputs.yaml" <<'PY2'
+import sys
+L = ["schema: hpcperf-inputs-1", "benchmark: tb", "level: 1", "selector: null", "default_input: f32-m",
+     "entry: {kind: binary, path: build/tb/cuda/tb_cuda}", "timing: {scope: 'the ROI markers', kind: roi}",
+     "baseline:", "  quantities:", "    - {name: pass_marker, regex: '^PASS$', compare: {rule: present}}",
+     "tiers:", "  basis: footprint", "  scaled: [n]", "  fixed: 'reps 1 (pure repetition)'", "  groups: [f32, f64]",
+     "  note: 'footprint = 2 x n x sizeof(type)'", "inputs:"]
+for g, w in (("f32", 4), ("f64", 8)):
+    for k, t in enumerate(("s", "m", "l")):
+        n = 1 << (20 + 3 * k)
+        L.append(f"  - {{id: {g}-{t}, case: c, variant: size, tier: {t}, tier_group: {g}, footprint_bytes: {2 * n * w}, "
+                 f"source: {{kind: custom, derivation: test}}, params: {{n: {n}, type: {g}, reps: 1}}, args: ['{n}', '{g}'], backends_validated: []}}")
+L.append("  - {id: extra, case: c, variant: size, source: {kind: custom, derivation: test}, params: {n: 5, type: f32, reps: 9}, "
+         "args: ['5', 'f32'], backends_validated: []}")
+L.append("  - {id: probe, case: c, variant: parameter, purpose: correctness-probe, probe_basis: 'detects a constant output', "
+         "source: {kind: custom, derivation: test}, params: {n: 7, type: f32, reps: 1}, args: ['7', 'f32'], backends_validated: []}")
+open(sys.argv[1], "w").write("\n".join(L) + "\n")
+PY2
+out="$(python3 "$TOOL" validate "$TB/level1/tb" 2>&1 | noise)"; rc=$?
+[ $rc -eq 0 ] && grep -q ': OK (8 inputs)' <<<"$out" && ok "tiers: two groups x s/m/l, a further non-tier performance input and a probe validate" || bad "tiers valid: rc=$rc $out"
+tbad() {   # tbad <label> <expected message> ; sed program on stdin applied to the valid tiered inputs.yaml
+    local d="$TMP/tbad_$1"; mkdir -p "$d/level1/tb"; : > "$d/hpcperf_env.sh"
+    sed -f /dev/stdin "$TB/level1/tb/inputs.yaml" > "$d/level1/tb/inputs.yaml"
+    local o; o="$(python3 "$TOOL" validate "$d/level1/tb" 2>&1 | noise)"
+    { [ "${PIPESTATUS[0]}" != 0 ] || ! grep -q ': OK' <<<"$o"; } && grep -qF -- "$2" <<<"$o" && return 0
+    echo "$1: $o"; return 1
+}
+tb_fail=""
+tbad basis   "tiers.basis must be one of"                   <<<'s/^  basis: footprint/  basis: size/' || tb_fail="$tb_fail basis"
+tbad scaled  "tiers.scaled must be a non-empty list"        <<<'s/^  scaled: \[n\]/  scaled: []/' || tb_fail="$tb_fail scaled"
+tbad fixed   "tiers.fixed must state what is held constant" <<<'/^  fixed:/d' || tb_fail="$tb_fail fixed"
+tbad tkey    "tiers: unknown key 'sizes'"                   <<<'s/^  note:/  sizes: x\n  note:/' || tb_fail="$tb_fail key"
+tbad groups  "tiers.groups must be a non-empty list of distinct ids" <<<'s/^  groups: \[f32, f64\]/  groups: [f32, f32]/' || tb_fail="$tb_fail groups"
+tbad tierxl  "tier must be one of s, m, l (got 'xl')"       <<<'s/id: f32-l, case: c, variant: size, tier: l,/id: f32-l, case: c, variant: size, tier: xl,/' || tb_fail="$tb_fail tierxl"
+tbad tierint "tier must be one of s, m, l (got 3)"          <<<'s/id: f32-l, case: c, variant: size, tier: l,/id: f32-l, case: c, variant: size, tier: 3,/' || tb_fail="$tb_fail tierint"
+tbad twice   "tier group 'f32': tiers ['s', 'm', 'm'], expected exactly one input per tier s, m, l" <<<'s/id: f32-l, case: c, variant: size, tier: l,/id: f32-l, case: c, variant: size, tier: m,/' || tb_fail="$tb_fail twice"
+tbad missing "tier group 'f64': tiers ['s', 'l'], expected exactly one input per tier s, m, l" <<<'/id: f64-m,/d' || tb_fail="$tb_fail missing"
+tbad nofp    "footprint_bytes must be a positive integer"   <<<'s/\(id: f64-m, .*\)footprint_bytes: [0-9]*/\1footprint_bytes: 0/' || tb_fail="$tb_fail nofp"
+tbad order   "footprint_bytes must grow with the tier"      <<<'s/\(id: f64-l, .*\)footprint_bytes: [0-9]*/\1footprint_bytes: 1/' || tb_fail="$tb_fail order"
+tbad group   "tier_group 'f16' is not one of tiers.groups"  <<<'s/tier: s, tier_group: f64,/tier: s, tier_group: f16,/' || tb_fail="$tb_fail group"
+tbad nogroups "tier_group without tiers.groups"             <<<'/^  groups:/d' || tb_fail="$tb_fail nogroups"
+tbad scaledp "scaled parameter 'n' missing from params"     <<<'s/\(id: f32-m, .*\)params: {n: [0-9]*, /\1params: {/' || tb_fail="$tb_fail scaledp"
+tbad fixedp  "parameter 'reps' is not scaled but differs between tiers" <<<'s/\(id: f32-l, .*\)reps: 1}/\1reps: 100}/' || tb_fail="$tb_fail fixedp"
+tbad probe   "a correctness-probe input is not a size tier" <<<'s/purpose: correctness-probe,/purpose: correctness-probe, tier: s,/' || tb_fail="$tb_fail probe"
+tbad noblock "carries tier fields but the benchmark has no \`tiers:\` block" <<<'/^tiers:/,/^  note:/d' || tb_fail="$tb_fail noblock"
+tbad dflt    "default_input 'extra' is not a tier"          <<<'s/^default_input: f32-m/default_input: extra/' || tb_fail="$tb_fail default"
+[ -z "$tb_fail" ] && ok "tiers: basis, scaled, fixed, unknown keys, groups, a tier outside s/m/l (name or number), one input per tier and group, a missing tier, footprint value and order, unknown group, group without groups, scaled param, a fixed param that differs, a tiered probe, tier fields without a block and an untiered default are refused" || bad "tiers schema:$tb_fail"
+python3 "$TOOL" identity "$TB/level1/tb" f64-m > "$TMP/idt.json" 2>/dev/null; rc=$?
+python3 - "$TMP/idt.json" <<'PY2' && [ $rc = 0 ] && ok "identity: a tier carries {tier, tier_group, footprint_bytes} next to, not inside, the workload identity" || bad "identity tier: rc=$rc"
+import json, sys; d = json.load(open(sys.argv[1]))
+assert d["tier"] == {"tier": "m", "tier_group": "f64", "footprint_bytes": 2 * (1 << 23) * 8}, d.get("tier")
+assert "tier" not in d["workload"] and "tier" not in d["workload"]["params"], d["workload"]
+PY2
+# 23b. every committed Level 1 benchmark registers the three size tiers (a tiers block; validate OK)
+python3 - "$R" <<'PY2' && ok "every committed Level 1 benchmark registers size tiers s / m / l (a tiers block; validate OK)" || bad "Level 1 tiers coverage"
+import glob, os, subprocess, sys, yaml
+R = sys.argv[1]; bad = []
+for f in sorted(glob.glob(os.path.join(R, "level1/*/inputs.yaml"))):
+    d = yaml.safe_load(open(f)); b = os.path.basename(os.path.dirname(f))
+    if not isinstance(d.get("tiers"), dict):
+        bad.append(f"{b}: no tiers block"); continue
+    r = subprocess.run([sys.executable, os.path.join(R, "tools/inputs/hpcperf_inputs.py"), "validate", os.path.dirname(f)],
+                       capture_output=True, text=True)
+    if r.returncode != 0:
+        bad.append(f"{b}: validate rc {r.returncode}: {(r.stdout + r.stderr).strip()[-300:]}")
+if bad:
+    print("\n".join(bad)); sys.exit(1)
+PY2
 
 echo; echo "inputs tests: $pass passed, $failn failed, $skip skipped"
 [ $failn -eq 0 ]

@@ -42,6 +42,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <iomanip>
 #include <iostream>
 
@@ -98,12 +99,17 @@ void BsBenchmark::Initialize() {
 
   // setup the put price array
   put_price_ = new float[num_tiles_ * tile_size_];
+
+  // HPC-Performance-AI (driver / implementation split): the result buffers, allocated before the ROI (upstream: right
+  // after it opened) and poisoned (all-ones bytes, NaN; tools/golden) so that an implementation that does not write
+  // them fails the golden check instead of passing on stale memory
+  memset(call_price_, 0xFF, num_tiles_ * tile_size_ * sizeof(float));
+  memset(put_price_, 0xFF, num_tiles_ * tile_size_ * sizeof(float));
 }
 
 void BsBenchmark::BlackScholesCPU(float *rand_array, float *call_price,
                                   float *put_price, uint32_t index,
                                   uint32_t extent) {
-  cpu_gpu_logger_->CPUOn();
   for (uint32_t local_index = 0; local_index < extent; ++local_index) {
     // set the y to be the golobal index
     uint32_t y = index + local_index;
@@ -133,11 +139,10 @@ void BsBenchmark::BlackScholesCPU(float *rand_array, float *call_price,
     call_price[y] = s * Phi(d1) - k_exp_minus_rt_ * Phi(d2);
     put_price[y] = k_exp_minus_rt_ * Phi(-d2) - s * Phi(-d1);
   }
-  cpu_gpu_logger_->CPUOff();
 }
 
 // tools/golden: the call/put prices Verify() compares with the CPU implementation
-// (written back by the last timed Run(); a no-op unless HPCPERF_GOLDEN_DUMP is set)
+// (the result of the implementation, captured by the driver after the ROI; a no-op unless HPCPERF_GOLDEN_DUMP is set)
 void BsBenchmark::CaptureGoldenOutputs() {
   hpcperf_golden_output("call_price", call_price_, num_tiles_ * tile_size_, "f32");
   hpcperf_golden_output("put_price", put_price_, num_tiles_ * tile_size_, "f32");
@@ -185,31 +190,6 @@ void BsBenchmark::Verify() {
   // Delete the verification structures
   delete[] verify_call_price_;
   delete[] verify_put_price_;
-}
-
-void BsBenchmark::Summarize() {
-  // Print the input size
-  std::cout << "The number of elements are extended from " << num_elements_
-            << " to " << num_tiles_ * tile_size_ << " so it fits in blocks of "
-            << GetWorkGroupSize() << std::endl;
-
-  // Print the input random elements
-  std::cout << "Random Array:" << std::endl;
-  for (uint32_t i = 0; i < num_tiles_ * tile_size_; ++i)
-    std::cout << rand_array_[i] << " ";
-  std::cout << std::endl;
-
-  // Print the output results for Call Price
-  std::cout << "Call Price:" << std::endl;
-  for (uint32_t i = 0; i < num_tiles_ * tile_size_; ++i)
-    std::cout << call_price_[i] << " ";
-  std::cout << std::endl;
-
-  // Print the output results for Put Price
-  std::cout << "Put Price:" << std::endl;
-  for (uint32_t i = 0; i < num_tiles_ * tile_size_; ++i)
-    std::cout << put_price_[i] << " ";
-  std::cout << std::endl;
 }
 
 void BsBenchmark::Cleanup() {

@@ -5,12 +5,18 @@
 // default problem size, reps, and data initialization.
 // Validation: element-wise comparison of GPU vs CPU e_new and q_new.
 //
+// energy: the frozen DRIVER. It generates RAJAPerf's input (or the correctness-probe data) in host memory, creates
+// the device context and times one call of the implementation (hip/impl/default.cpp, interface hip/impl/impl.h) as
+// the region of interest; then the device-error check, the golden capture, the optional CPU reference check and the
+// prints.
+//
 #include "hpcperf_roi.h"
 #include "hpcperf_golden.h"
 #include "rp_common.hpp"
 #include <cstring>
+#include "impl/impl.h"
 
-// upstream ENERGY.hpp
+// upstream ENERGY.hpp (the CPU reference below; the GPU kernels are in impl/default.cpp)
 #define ENERGY_BODY1 \
   e_new[i] = e_old[i] - 0.5 * delvc[i] * \
              (p_old[i] + q_old[i]) + 0.5 * work[i];
@@ -78,76 +84,6 @@
      q_new[i] = (ssc*ql_old[i] + qq_old[i]) ; \
      if (fabs(q_new[i]) < q_cut) q_new[i] = 0.0 ; \
   }
-
-constexpr size_t block_size = 256;  // upstream default_gpu_block_size
-
-// upstream ENERGY-Cuda.cpp (Base_CUDA kernels)
-__launch_bounds__(block_size)
-__global__ void energycalc1(Real_ptr e_new, Real_ptr e_old, Real_ptr delvc,
-                            Real_ptr p_old, Real_ptr q_old, Real_ptr work,
-                            Index_type iend)
-{
-   Index_type i = blockIdx.x * block_size + threadIdx.x;
-   if (i < iend) { ENERGY_BODY1; }
-}
-
-__launch_bounds__(block_size)
-__global__ void energycalc2(Real_ptr delvc, Real_ptr q_new,
-                            Real_ptr compHalfStep, Real_ptr pHalfStep,
-                            Real_ptr e_new, Real_ptr bvc, Real_ptr pbvc,
-                            Real_ptr ql_old, Real_ptr qq_old,
-                            Real_type rho0,
-                            Index_type iend)
-{
-   Index_type i = blockIdx.x * block_size + threadIdx.x;
-   if (i < iend) { ENERGY_BODY2; }
-}
-
-__launch_bounds__(block_size)
-__global__ void energycalc3(Real_ptr e_new, Real_ptr delvc,
-                            Real_ptr p_old, Real_ptr q_old,
-                            Real_ptr pHalfStep, Real_ptr q_new,
-                            Index_type iend)
-{
-   Index_type i = blockIdx.x * block_size + threadIdx.x;
-   if (i < iend) { ENERGY_BODY3; }
-}
-
-__launch_bounds__(block_size)
-__global__ void energycalc4(Real_ptr e_new, Real_ptr work,
-                            Real_type e_cut, Real_type emin,
-                            Index_type iend)
-{
-   Index_type i = blockIdx.x * block_size + threadIdx.x;
-   if (i < iend) { ENERGY_BODY4; }
-}
-
-__launch_bounds__(block_size)
-__global__ void energycalc5(Real_ptr delvc,
-                            Real_ptr pbvc, Real_ptr e_new, Real_ptr vnewc,
-                            Real_ptr bvc, Real_ptr p_new,
-                            Real_ptr ql_old, Real_ptr qq_old,
-                            Real_ptr p_old, Real_ptr q_old,
-                            Real_ptr pHalfStep, Real_ptr q_new,
-                            Real_type rho0, Real_type e_cut, Real_type emin,
-                            Index_type iend)
-{
-   Index_type i = blockIdx.x * block_size + threadIdx.x;
-   if (i < iend) { ENERGY_BODY5; }
-}
-
-__launch_bounds__(block_size)
-__global__ void energycalc6(Real_ptr delvc,
-                            Real_ptr pbvc, Real_ptr e_new, Real_ptr vnewc,
-                            Real_ptr bvc, Real_ptr p_new,
-                            Real_ptr q_new,
-                            Real_ptr ql_old, Real_ptr qq_old,
-                            Real_type rho0, Real_type q_cut,
-                            Index_type iend)
-{
-   Index_type i = blockIdx.x * block_size + threadIdx.x;
-   if (i < iend) { ENERGY_BODY6; }
-}
 
 #define ENERGY_ARRAYS(OP) \
   OP(e_new) OP(e_old) OP(delvc) OP(p_new) OP(p_old) OP(q_new) OP(q_old) \
@@ -218,48 +154,35 @@ int main(int argc, char** argv)
   }
   const Index_type ibegin = 0;
   const Index_type iend = size;
-  const size_t bytes = size * sizeof(Real_type);
 
   // ------------------------- GPU (upstream Base_CUDA) ----------------------
   Data g; setUp(g, size, probe);
-#define DDECL(n) Real_ptr d_##n;
-  ENERGY_ARRAYS(DDECL)
-#undef DDECL
-#define DALLOC(n) GPU_CHECK(cudaMalloc(&d_##n, bytes)); \
-  GPU_CHECK(cudaMemcpy(d_##n, g.n, bytes, cudaMemcpyHostToDevice));
-  ENERGY_ARRAYS(DALLOC)
-#undef DALLOC
+  // the result buffers, separate from the inputs e_new and q_new (upstream updated them in place): poisoned (all-ones
+  // bytes, NaN) before the ROI (tools/golden), so an implementation that does not write them fails the check instead
+  // of passing
+  Real_ptr e_new_out, q_new_out;
+  allocData(e_new_out, size);
+  allocData(q_new_out, size);
+  memset(e_new_out, 0xFF, size * sizeof(Real_type));
+  memset(q_new_out, 0xFF, size * sizeof(Real_type));
+  Input in;
+#define IN_SET(n) in.n = g.n;
+  ENERGY_ARRAYS(IN_SET)
+#undef IN_SET
+  in.rho0 = g.rho0; in.e_cut = g.e_cut; in.emin = g.emin; in.q_cut = g.q_cut;
+  in.size = size; in.reps = run_reps;
+  Output out = {e_new_out, q_new_out};
 
-  HPCPERF_ROI_BEGIN();  // tools/timing ROI: the timed repetition loop
-  for (Index_type irep = 0; irep < run_reps; ++irep) {
-    const size_t grid_size = RP_DIVIDE_CEILING_INT(iend, block_size);
-    energycalc1<<<grid_size, block_size>>>(d_e_new, d_e_old, d_delvc,
-                                           d_p_old, d_q_old, d_work, iend);
-    energycalc2<<<grid_size, block_size>>>(d_delvc, d_q_new,
-                                           d_compHalfStep, d_pHalfStep,
-                                           d_e_new, d_bvc, d_pbvc,
-                                           d_ql_old, d_qq_old, g.rho0, iend);
-    energycalc3<<<grid_size, block_size>>>(d_e_new, d_delvc, d_p_old, d_q_old,
-                                           d_pHalfStep, d_q_new, iend);
-    energycalc4<<<grid_size, block_size>>>(d_e_new, d_work, g.e_cut, g.emin, iend);
-    energycalc5<<<grid_size, block_size>>>(d_delvc, d_pbvc, d_e_new, d_vnewc,
-                                           d_bvc, d_p_new, d_ql_old, d_qq_old,
-                                           d_p_old, d_q_old, d_pHalfStep, d_q_new,
-                                           g.rho0, g.e_cut, g.emin, iend);
-    energycalc6<<<grid_size, block_size>>>(d_delvc, d_pbvc, d_e_new, d_vnewc,
-                                           d_bvc, d_p_new, d_q_new,
-                                           d_ql_old, d_qq_old, g.rho0, g.q_cut, iend);
-  }
-  GPU_CHECK(cudaGetLastError());
+  GPU_CHECK(cudaFree(0));  // tools/timing: CUDA context (+ EAGER module load) before the ROI, input-independent
+  HPCPERF_ROI_BEGIN_SYNC();  // tools/timing ROI (Level 1 rule): one entry, the whole task of the implementation
+  impl_run(in, out);
+  HPCPERF_ROI_END_SYNC();  // tools/timing ROI: the checked result is in host memory
+  // [HPC-Performance-AI fix] a failed run must not exit 0: an error the implementation left pending fails it here
   GPU_CHECK(cudaDeviceSynchronize());
-  HPCPERF_ROI_END();
-  GPU_CHECK(cudaMemcpy(g.e_new, d_e_new, bytes, cudaMemcpyDeviceToHost));
-  GPU_CHECK(cudaMemcpy(g.q_new, d_q_new, bytes, cudaMemcpyDeviceToHost));
-  hpcperf_golden_output("e_new", g.e_new, size, "f64");   // tools/golden: the checked outputs
-  hpcperf_golden_output("q_new", g.q_new, size, "f64");
-#define DFREE(n) cudaFree(d_##n);
-  ENERGY_ARRAYS(DFREE)
-#undef DFREE
+  GPU_CHECK(cudaGetLastError());
+  impl_release();
+  hpcperf_golden_output("e_new", e_new_out, size, "f64");   // tools/golden: the checked outputs
+  hpcperf_golden_output("q_new", q_new_out, size, "f64");
 
   bool ok = true;
   if (hpcperf_skip_verify()) {
@@ -292,9 +215,10 @@ int main(int argc, char** argv)
     hpcperf_golden_output("q_new.cpu", cd.q_new, size, "f64");
 
     // ------------------------------ validate ---------------------------------
-    ok = compareArrays("e_new", cd.e_new, g.e_new, size, 1.0e-10)
-            & compareArrays("q_new", cd.q_new, g.q_new, size, 1.0e-10);
+    ok = compareArrays("e_new", cd.e_new, e_new_out, size, 1.0e-10)
+            & compareArrays("q_new", cd.q_new, q_new_out, size, 1.0e-10);
     printf("%s\n", ok ? "PASS" : "FAIL");
   }
+  deallocData(e_new_out); deallocData(q_new_out);
   return ok ? 0 : 1;
 }

@@ -6,23 +6,24 @@
 // size, reps, and data initialization.
 // Validation: element-wise comparison of C.
 //
+// mat_mat_shared: the frozen DRIVER. It generates RAJAPerf's input (or the correctness-probe data) in host memory,
+// creates the device context and times one call of the implementation (hip/impl/default.cpp, interface
+// hip/impl/impl.h) as the region of interest; then the device-error check, the golden capture, the optional CPU
+// reference check and the prints.
+//
 #include "hpcperf_roi.h"
 #include "hpcperf_golden.h"
 #include "rp_common.hpp"
 #include <cstring>
+#include "impl/impl.h"
 
 constexpr Index_type TL_SZ = 16;  // upstream tile size
 
-// upstream MAT_MAT_SHARED.hpp
+// upstream MAT_MAT_SHARED.hpp (the CPU reference below; the GPU kernel is in impl/default.cpp)
 #define MAT_MAT_SHARED_BODY_0_CPU(tile_size)                                   \
   Real_type As[tile_size][tile_size];                                          \
   Real_type Bs[tile_size][tile_size];                                          \
   Real_type Cs[tile_size][tile_size];
-
-#define MAT_MAT_SHARED_BODY_0(tile_size)                                       \
-  __shared__ Real_type As[tile_size][tile_size];                               \
-  __shared__ Real_type Bs[tile_size][tile_size];                               \
-  __shared__ Real_type Cs[tile_size][tile_size];
 
 #define MAT_MAT_SHARED_BODY_1(tile_size)                                       \
   Cs[ty][tx] = 0;
@@ -49,26 +50,6 @@ constexpr Index_type TL_SZ = 16;  // upstream tile size
   if (Row < N && Col < N)                                                      \
     C[Col + N * Row] = Cs[ty][tx];
 
-// upstream MAT_MAT_SHARED-Cuda.cpp (Base_CUDA kernel)
-__launch_bounds__(TL_SZ*TL_SZ)
-__global__ void mat_mat_shared(Index_type N, Real_ptr C, Real_ptr A,
-                               Real_ptr B) {
-  Index_type tx = threadIdx.x;
-  Index_type ty = threadIdx.y;
-  Index_type bx = blockIdx.x;
-  Index_type by = blockIdx.y;
-
-  MAT_MAT_SHARED_BODY_0(TL_SZ)
-  MAT_MAT_SHARED_BODY_1(TL_SZ)
-  for (Index_type k = 0; k < (TL_SZ + N - 1) / TL_SZ; k++) {
-    MAT_MAT_SHARED_BODY_2(TL_SZ)
-    __syncthreads();
-    MAT_MAT_SHARED_BODY_3(TL_SZ)
-    __syncthreads();
-  }
-  MAT_MAT_SHARED_BODY_4(TL_SZ)
-}
-
 int main(int argc, char** argv)
 {
   Index_type N = 1000;      // upstream m_N_default
@@ -89,7 +70,6 @@ int main(int argc, char** argv)
     probe = true;
   }
   const Index_type len = N * N;
-  const size_t bytes = len * sizeof(Real_type);
 
   // ------------------------- GPU (upstream Base_CUDA) ----------------------
   resetDataInitCount();
@@ -103,29 +83,23 @@ int main(int argc, char** argv)
   }
   allocAndInitDataConst(C, len, 0.0);
 
-  Real_ptr dA, dB, dC;
-  GPU_CHECK(cudaMalloc(&dA, bytes));
-  GPU_CHECK(cudaMalloc(&dB, bytes));
-  GPU_CHECK(cudaMalloc(&dC, bytes));
-  GPU_CHECK(cudaMemcpy(dA, A, bytes, cudaMemcpyHostToDevice));
-  GPU_CHECK(cudaMemcpy(dB, B, bytes, cudaMemcpyHostToDevice));
-  GPU_CHECK(cudaMemcpy(dC, C, bytes, cudaMemcpyHostToDevice));
+  // the result buffer, separate from the input C (upstream updated C in place): poisoned (all-ones bytes, NaN) before
+  // the ROI (tools/golden), so an implementation that does not write it fails the check instead of passing
+  Real_ptr C_out;
+  allocData(C_out, len);
+  memset(C_out, 0xFF, len * sizeof(Real_type));
+  Input in = {A, B, C, N, run_reps};
+  Output out = {C_out};
 
-  {
-    dim3 blockDim(TL_SZ, TL_SZ, 1);
-    dim3 gridDim((size_t)RP_DIVIDE_CEILING_INT(N, TL_SZ),
-                 (size_t)RP_DIVIDE_CEILING_INT(N, TL_SZ), 1);
-    HPCPERF_ROI_BEGIN();  // tools/timing ROI: the timed repetition loop
-    for (Index_type irep = 0; irep < run_reps; ++irep) {
-      mat_mat_shared<<<gridDim, blockDim>>>(N, dC, dA, dB);
-    }
-  }
-  GPU_CHECK(cudaGetLastError());
+  GPU_CHECK(cudaFree(0));  // tools/timing: CUDA context (+ EAGER module load) before the ROI, input-independent
+  HPCPERF_ROI_BEGIN_SYNC();  // tools/timing ROI (Level 1 rule): one entry, the whole task of the implementation
+  impl_run(in, out);
+  HPCPERF_ROI_END_SYNC();  // tools/timing ROI: the checked result is in host memory
+  // [HPC-Performance-AI fix] a failed run must not exit 0: an error the implementation left pending fails it here
   GPU_CHECK(cudaDeviceSynchronize());
-  HPCPERF_ROI_END();
-  GPU_CHECK(cudaMemcpy(C, dC, bytes, cudaMemcpyDeviceToHost));
-  hpcperf_golden_output("C", C, len, "f64");   // tools/golden: the checked output
-  cudaFree(dA); cudaFree(dB); cudaFree(dC);
+  GPU_CHECK(cudaGetLastError());
+  impl_release();
+  hpcperf_golden_output("C", C_out, len, "f64");   // tools/golden: the checked output
 
   bool ok = true;
   if (hpcperf_skip_verify()) {
@@ -182,8 +156,9 @@ int main(int argc, char** argv)
     hpcperf_golden_output("C.cpu", C_r, len, "f64");   // the CPU reference (golden make only)
 
     // ------------------------------ validate ---------------------------------
-    ok = compareArrays("C", C_r, C, len, 1.0e-10);
+    ok = compareArrays("C", C_r, C_out, len, 1.0e-10);
     printf("%s\n", ok ? "PASS" : "FAIL");
   }
+  deallocData(C_out);
   return ok ? 0 : 1;
 }

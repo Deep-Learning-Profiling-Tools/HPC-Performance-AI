@@ -40,11 +40,19 @@
 #ifndef SRC_BS_BS_BENCHMARK_H_
 #define SRC_BS_BS_BENCHMARK_H_
 
-#include "benchmark.h"
-#include "time_measurement.h"
+#include <cstdint>
 
-class BsBenchmark : public Benchmark {
+// HPC-Performance-AI (driver / implementation split, 2026-11-24): the DRIVER's part of upstream's BsBenchmark --
+// the input (Initialize: the random option array), the CPU reference (Verify, BlackScholesCPU), the golden capture
+// and the clean-up. The GPU part (upstream BsCudaBenchmark / BsHipBenchmark, with the GPU chunk and the CPU-assist
+// switch) is the implementation, <backend>/impl/; the upstream Benchmark / BenchmarkRunner framework with its timers
+// and CPU/GPU activity logger is gone, and so is the data dump Summarize() (never called: the driver always ran in
+// quiet mode).
+class BsBenchmark {
  protected:
+  // upstream Benchmark::work_group_size: the tile size the input is padded to
+  uint32_t work_group_size = 256;
+
   // fixed constants, used in the calculations
   const float kSLowerLimit = 10.0;
   const float kSUpperLimit = 100.0;
@@ -59,12 +67,6 @@ class BsBenchmark : public Benchmark {
 
   // Number of elements passed as input by user
   uint32_t num_elements_;
-
-  // The argument for activating CPU for compute
-  bool active_cpu_;
-
-  // GPU chunk size
-  uint32_t gpu_chunk_;
 
   // number of tiles of the final array, and size of tiles
   uint32_t num_tiles_;
@@ -90,24 +92,24 @@ class BsBenchmark : public Benchmark {
                        uint32_t index, uint32_t extent);
 
  public:
-  BsBenchmark() : Benchmark() {}
-  void Initialize() override;
-  void Run() override{};
-  void Verify() override;
-  void Summarize() override;
-  void Cleanup() override;
-  void CaptureGoldenOutputs() override;  // tools/golden
+  BsBenchmark() {}
+  void Initialize();  // the input in host memory and the poisoned result buffers (before the ROI)
+  void Verify();
+  void Cleanup();
+  void CaptureGoldenOutputs();  // tools/golden
 
   // Setters
   void SetNumElements(uint32_t num_elements) { num_elements_ = num_elements; }
 
-  // Setter for has CPU
-  void SetActiveCPU(bool active_cpu) { active_cpu_ = active_cpu; }
+  // Getter for the Work Group Size (upstream Benchmark)
+  uint32_t GetWorkGroupSize() const { return work_group_size; }
 
-  // Setter for the GPU chunk size
-  void SetGpuChunk(uint32_t gpu_chunk) {
-    gpu_chunk_ = (gpu_chunk != 0) ? gpu_chunk : GetNumComputeUnits();
-  }
+  // HPC-Performance-AI: what the driver hands to the implementation (impl/impl.h Input / Output)
+  const float *rand_array() const { return rand_array_; }
+  uint32_t num_tiles() const { return num_tiles_; }
+  uint32_t tile_size() const { return tile_size_; }
+  float *call_price() { return call_price_; }
+  float *put_price() { return put_price_; }
 };
 
 #endif  // SRC_BS_BS_BENCHMARK_H_

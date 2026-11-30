@@ -1,0 +1,99 @@
+{
+  "schema": "hpcperf-golden-1",
+  "benchmark": "pathfinder",
+  "level": 1,
+  "input_id": "c2000000-r250-p20",
+  "frozen": true,
+  "workload": {
+    "input_id": "c2000000-r250-p20",
+    "params": {
+      "cols": 2000000,
+      "rows": 250,
+      "pyramid_height": 20
+    },
+    "args": [
+      "2000000",
+      "250",
+      "20"
+    ],
+    "env": {},
+    "files_sha256": {}
+  },
+  "inputs_yaml_sha256": "b3c24deb59ea5939ba7ba2fc85ede2a05b42cd4ad14f574d12d4316aa590f3be",
+  "spec": {
+    "mode": "data",
+    "outputs": [
+      {
+        "name": "result",
+        "match": null,
+        "count": null,
+        "dtype": "i32",
+        "rule": {
+          "metric": "exact"
+        },
+        "cpu": null,
+        "basis": "verify.py compares the printed final DP row exactly with its CPU DP (level1/pathfinder/verify.py:56); the same cols values (cuda/pathfinder.cu result after the final copy-back), integers -> byte-identical",
+        "log": null
+      }
+    ]
+  },
+  "outputs": [
+    {
+      "name": "result",
+      "dtype": "i32",
+      "count": 2000000,
+      "bytes": 8000000,
+      "sha256": "4c6258d9e2e9143d5f9abec62d11b869b5330b21da7034981a403fb0e47a5a35",
+      "rule": {
+        "metric": "exact"
+      },
+      "basis": "verify.py compares the printed final DP row exactly with its CPU DP (level1/pathfinder/verify.py:56); the same cols values (cuda/pathfinder.cu result after the final copy-back), integers -> byte-identical",
+      "stats": {
+        "min": 279.0,
+        "max": 396.0,
+        "sum": 690096373.0,
+        "nonfinite": 0
+      }
+    }
+  ],
+  "provenance": {
+    "made_utc": "2026-11-03T07:34:04Z",
+    "gpu": {
+      "name": "NVIDIA B200",
+      "driver": "595.58.03",
+      "compute_capability": "10.0"
+    },
+    "cuda_toolkit": "13.2.1",
+    "git_head": "f0fdc2d231a32cdc92bc220bc326066dd3347a9a",
+    "source_clean": true,
+    "binary": "build/pathfinder/cuda/pathfinder_cuda",
+    "binary_sha256": "45715dece69c1569103c3c5f8eeba76b181e90083dc7cc0823ac0d0252fcc0cb",
+    "command": [
+      "python3",
+      "level1/pathfinder/verify.py",
+      "build/pathfinder/cuda/pathfinder_cuda",
+      "2000000",
+      "250",
+      "20"
+    ],
+    "gpu_run": null,
+    "env": {
+      "HPCPERF_CPU_REFERENCE": "1",
+      "HPCPERF_GOLDEN_MODE": "data"
+    },
+    "cpu_validation": {
+      "exit_code": 0,
+      "wall_s": 314.378,
+      "pass_line": "PASS: pathfinder result row matches CPU DP over 250x2000000 wall",
+      "pass_regex": "^PASS: pathfinder result row matches CPU DP",
+      "fail_regex": "^FAIL",
+      "log": "build/golden-make/pathfinder/c2000000-r250-p20/run/stdout.log",
+      "log_sha256": "b66931b5940b6a78aa92ee488f30fc129b20874d169066a33a1334f37b5cdfe5"
+    },
+    "tool_sha256": {
+      "hpcperf_golden.py": "f3ec0e762baad31d41c5e82ec8e224c978b8999376be4dbe4982c75a9beff48d",
+      "hpcperf_golden.h": "045931e42902827f6e54fa731378edef93480e457f4752b22a9890283bd131c3"
+    },
+    "store": "blobs of tolerance outputs: $HPCPERF_GOLDEN_STORE (default <repo>/.golden-store), content-addressed"
+  }
+}

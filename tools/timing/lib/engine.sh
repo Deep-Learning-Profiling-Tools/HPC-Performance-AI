@@ -28,8 +28,14 @@
 # bind.<pid> is the placement record of the measured process (probes/bindprobe.c, injected
 # through LD_PRELOAD and written at process exit): the CPU set, NUMA memory set and GPU
 # device it actually ran with. Diagnostic context, outside the ROI, never a metric.
+# Level 1 only: <run>/isolation.txt -- the device lock and the foreign compute-process check
+# taken before that run (see "Level 1: one measured run per GPU" below).
 # After the cases, the engine runs tools/timing/summarize.py on this run (JSON per case,
 # the per-level CSVs and the web page results/timing/report/) unless SUMMARIZE=0.
+#
+# Every front-end (measure_level1/2/3.sh) initialises every protocol variable below itself; the
+# `:=` defaults here only serve callers that source the engine directly (the conformance runner,
+# the tests), so nothing is taken from the caller's environment by accident.
 
 ENGINE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 TOOLS="$(cd "$ENGINE_DIR/.." && pwd)"
@@ -42,6 +48,13 @@ REPO="$(cd "$TOOLS/../.." && pwd)"
 : "${BACKEND:=CUDA}" "${SKIP_VERIFY:=0}" "${DRY_RUN:=0}" "${PROFILE_TIMEOUT_FACTOR:=3}"
 : "${SUMMARIZE:=1}" "${RESULTS_ROOT:=$REPO/results/timing}" "${REGISTRY:=0}" "${BIND_PROBE:=1}" "${FORCE_PROFILE:=0}"
 : "${BIND_POLICY:=explicit}"     # Level 2 CPU binding: explicit (cases/level2_binding.tsv) | runtime (the MPI runtime's default)
+# Level 1 device isolation: lock directory (per host, one lock per GPU), how long to wait for a lock another
+# measurement holds, and the nvidia-smi command (tests point it at a shim)
+: "${LOCK_DIR:=$REPO/build/timing/.locks}" "${LOCK_WAIT_S:=3600}" "${NVIDIA_SMI:=nvidia-smi}"
+# The ROI rule a record was measured under (tools/timing/roi/README.md): part of the "vs previous" comparison
+# key, so records under different rules are never chained. Level 1: the Level 1 rule of 2026-11-09 (input in
+# host memory -> checked result in host memory); Level 2: the placement rule; Level 3: the application's timer.
+ROI_RULE_L1="level1-2026-11-09" ROI_RULE_L2="placement-rule" ROI_RULE_L3="app-timer"
 # HPCPERF_ROI_LOG is derived from RAW_ROOT and read by processes that run in another cwd
 # (run.sh changes into its run directory): a relative root would silently lose every log.
 case "$RAW_ROOT" in /*) ;; *) RAW_ROOT="$PWD/$RAW_ROOT" ;; esac
@@ -118,9 +131,22 @@ bindprobe_setup() {
     BINDPROBE_ID="bindprobe.c@$sha"
 }
 
-# ROI seconds of one run directory: slowest process, sum(E-B) - excluded (x lines). "-" if none.
+# roi_unterminated <run dir>: true when one of its ROI logs has an ROI that began and never ended (a `U` line
+# written at exit, or a B without its E): the program exited inside the ROI, so the run is no sample.
+roi_unterminated() {
+    local f
+    for f in "$1"/roi.*; do
+        [ -f "$f" ] || continue
+        awk '/^B /{open=1} /^E /{open=0} /^U /{u=1} END{exit !(u || open)}' "$f" && return 0
+    done
+    return 1
+}
+
+# ROI seconds of one run directory: slowest process, sum(E-B) - excluded (x lines). "-" if none,
+# "unterminated" when an ROI began and never ended.
 roi_seconds() {
     local f best=""
+    roi_unterminated "$1" && { echo unterminated; return; }
     for f in "$1"/roi.*; do
         [ -f "$f" ] || continue
         local s
@@ -138,6 +164,174 @@ roi_where() {           # source locations of the ROI markers for this app (rela
         --include='*.c' --include='*.cc' --include='*.cpp' --include='*.cu' --include='*.hip' \
         --include='*.h' --include='*.hpp' --include='*.cuh' --include='*.f90' --include='*.F90' \
         --include='*.f' --include='*.F' "$dir" 2>/dev/null | cut -d: -f1,2 | tr '\n' ' ' )
+}
+
+# ---------------------------------------------------------------- Level 1: one measured run per GPU
+# A Level 1 binary runs directly (no launcher, no audit), so the engine itself makes sure nothing else runs on
+# its GPU. Before every Level 1 run (warm-up, clean, profiled):
+#   1. an atomic mkdir lock per visible device, $LOCK_DIR/<host>/gpu-<id> (<id>: the GPU's UUID when
+#      nvidia-smi resolves CUDA_VISIBLE_DEVICES, else the raw entry; all GPUs when it is unset), taken in sorted
+#      order, all or none -- another measurement's live lock is waited for up to LOCK_WAIT_S, then the run is
+#      refused (gpu_busy); the lock of a dead owner (no such pid, or the pid reused: other start time) is
+#      reclaimed under a short guard; released after the run and on exit (trap);
+#   2. `nvidia-smi --query-compute-apps=pid,gpu_uuid`: any compute process on a visible device is foreign (none
+#      of ours runs between two runs) and refuses the run (gpu_busy).
+# Without nvidia-smi neither the devices nor their processes are known: the check is recorded as unavailable
+# (null in the record, with a caveat), never as a pass. <run>/isolation.txt records what was found. The locks
+# live under the repository's build/timing/.locks, whatever --raw-root says; another checkout's runs are not
+# locked against, but they are foreign processes for the check.
+GPU_IDS=() GPU_ALL=0 GPU_NOTE="" GPU_RESOLVED=0 HELD_LOCKS=() GPU_TRAP=0 ISO_RC=0
+LOCK_NOTE="" LOCK_WAITED=0 GPU_CHECK=not_run GPU_FOREIGN="" GPU_CHECK_NOTE=""
+BUILD_FRESH=0 BUILD_STALE="" BUILD_MISSING=""      # Level 1 build check counts of this invocation (engine_main prints them)
+
+gpu_resolve() {          # the visible devices -> GPU_IDS; GPU_ALL=1 when a process on ANY GPU counts
+    local list tok idx uuid hit
+    GPU_IDS=(); GPU_ALL=0; GPU_NOTE=""; GPU_RESOLVED=1
+    if ! command -v "$NVIDIA_SMI" >/dev/null 2>&1 \
+       || ! list="$("$NVIDIA_SMI" --query-gpu=index,uuid --format=csv,noheader 2>/dev/null)" || [ -z "$list" ]; then
+        GPU_NOTE="nvidia-smi unavailable: the visible devices are not resolved"
+        if [ -n "${CUDA_VISIBLE_DEVICES+x}" ]; then
+            for tok in ${CUDA_VISIBLE_DEVICES//,/ }; do GPU_IDS+=("$tok"); done
+        else
+            GPU_IDS=(all); GPU_ALL=1
+        fi
+        return 0
+    fi
+    if [ -z "${CUDA_VISIBLE_DEVICES+x}" ]; then
+        while IFS=', ' read -r idx uuid; do [ -n "$uuid" ] && GPU_IDS+=("$uuid"); done <<< "$list"
+        GPU_ALL=1
+        return 0
+    fi
+    for tok in ${CUDA_VISIBLE_DEVICES//,/ }; do
+        hit=""
+        while IFS=', ' read -r idx uuid; do
+            if [ "$tok" = "$idx" ]; then hit="$uuid"; break; fi
+            case "$tok" in GPU-*) [ "${uuid#"$tok"}" != "$uuid" ] && { hit="$uuid"; break; } ;; esac
+        done <<< "$list"
+        if [ -n "$hit" ]; then
+            GPU_IDS+=("$hit")
+        else
+            GPU_IDS+=("$tok"); GPU_ALL=1
+            GPU_NOTE="CUDA_VISIBLE_DEVICES entry '$tok' not resolved by nvidia-smi: a process on any GPU counts"
+        fi
+    done
+}
+
+_proc_start() { [ -r "/proc/$1/stat" ] && sed 's/.*) //' "/proc/$1/stat" 2>/dev/null | awk '{print $20}'; }
+
+_lock_owner() {          # <lock dir> <label>: write the owner record (pid + its start time identify the owner)
+    printf 'pid=%s\nstart=%s\nrun_id=%s\ncase=%s\nutc=%s\n' "$BASHPID" "$(_proc_start "$BASHPID")" \
+        "${RUN_ID:--}" "$2" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$1/owner"
+}
+
+_lock_stale() {          # <lock dir>: true when its owner is gone (dead pid, or a reused pid) or it has had no owner for 30 s
+    local l="$1" pid start age
+    if [ ! -f "$l/owner" ]; then
+        age=$(( $(date +%s) - $(stat -c %Y "$l" 2>/dev/null || date +%s) ))
+        [ "$age" -gt 30 ]
+        return
+    fi
+    pid="$(sed -n 's/^pid=//p' "$l/owner")"; start="$(sed -n 's/^start=//p' "$l/owner")"
+    [ -n "$pid" ] && [ -d "/proc/$pid" ] || return 0
+    [ -n "$start" ] && [ "$(_proc_start "$pid")" != "$start" ]
+}
+
+_lock_reclaim() {        # <lock dir>: remove a stale lock under a guard (two reclaimers must not remove a fresh lock)
+    local l="$1" g
+    g="$(dirname "$l")/.reclaim"
+    if ! mkdir "$g" 2>/dev/null; then
+        [ $(( $(date +%s) - $(stat -c %Y "$g" 2>/dev/null || date +%s) )) -gt 30 ] && rm -rf "$g"   # a dead reclaimer's guard
+        return 1
+    fi
+    if [ -d "$l" ] && _lock_stale "$l"; then rm -rf "$l"; fi
+    rmdir "$g" 2>/dev/null
+    return 0
+}
+
+gpu_lock_release() {
+    local l
+    for l in "${HELD_LOCKS[@]}"; do
+        [ "$(sed -n 's/^pid=//p' "$l/owner" 2>/dev/null)" = "$BASHPID" ] && rm -rf "$l"
+    done
+    HELD_LOCKS=()
+}
+
+gpu_lock_acquire() {     # <label>: every visible device or none; 0 locked, 1 held by another owner too long, 2 no lock dir
+    local label="$1" dir id l t0 blocked holder
+    dir="$LOCK_DIR/$(hostname -s 2>/dev/null || echo localhost)"
+    mkdir -p "$dir" 2>/dev/null || { LOCK_NOTE="cannot create the lock directory $dir"; return 2; }
+    if [ "$GPU_TRAP" = 0 ]; then
+        trap 'gpu_lock_release' EXIT
+        trap 'gpu_lock_release; exit 130' INT
+        trap 'gpu_lock_release; exit 143' TERM
+        GPU_TRAP=1
+    fi
+    t0=$(date +%s)
+    while :; do
+        HELD_LOCKS=(); blocked=0; holder=""
+        for id in $(printf '%s\n' "${GPU_IDS[@]}" | sort -u); do
+            l="$dir/gpu-${id//[^A-Za-z0-9._-]/_}"
+            if mkdir "$l" 2>/dev/null || { _lock_stale "$l" && _lock_reclaim "$l" && mkdir "$l" 2>/dev/null; }; then
+                _lock_owner "$l" "$label"
+                HELD_LOCKS+=("$l")
+                continue
+            fi
+            blocked=1; holder="$(basename "$l") held by $(tr '\n' ' ' 2>/dev/null < "$l/owner" || echo 'an owner being written')"
+            break
+        done
+        if [ "$blocked" = 0 ]; then LOCK_WAITED=$(( $(date +%s) - t0 )); return 0; fi
+        gpu_lock_release                       # never hold some devices while waiting for the others
+        if [ $(( $(date +%s) - t0 )) -ge "$LOCK_WAIT_S" ]; then
+            LOCK_WAITED=$(( $(date +%s) - t0 ))
+            LOCK_NOTE="device lock $holder for more than ${LOCK_WAIT_S}s"
+            return 1
+        fi
+        sleep 2
+    done
+}
+
+gpu_foreign_check() {    # GPU_CHECK = ok | busy | unavailable; GPU_FOREIGN = "<pid>@<gpu uuid> ..."
+    local out
+    GPU_FOREIGN=""; GPU_CHECK_NOTE=""
+    if ! command -v "$NVIDIA_SMI" >/dev/null 2>&1; then
+        GPU_CHECK=unavailable; GPU_CHECK_NOTE="nvidia-smi ($NVIDIA_SMI) not found"; return 0
+    fi
+    if ! out="$("$NVIDIA_SMI" --query-compute-apps=pid,gpu_uuid --format=csv,noheader 2>&1)"; then
+        GPU_CHECK=unavailable; GPU_CHECK_NOTE="nvidia-smi failed: $(printf '%s' "$out" | head -1 | cut -c1-160)"; return 0
+    fi
+    GPU_FOREIGN="$(printf '%s\n' "$out" | awk -F', *' -v ids=" ${GPU_IDS[*]} " -v all="$GPU_ALL" \
+        'NF >= 2 && $1 != "" { if (all == 1 || index(ids, " " $2 " ")) printf "%s@%s ", $1, $2 }')"
+    GPU_FOREIGN="${GPU_FOREIGN% }"
+    if [ -n "$GPU_FOREIGN" ]; then GPU_CHECK=busy; else GPU_CHECK=ok; fi
+}
+
+# isolate_begin <run dir> <label>: device locks + foreign-process check before one Level 1 run, recorded in
+# <run dir>/isolation.txt. 0: run it (locks held until gpu_lock_release); 1: refused, gpu_busy; 2: refused, no lock.
+isolate_begin() {
+    local d="$1" label="$2" rc
+    [ "$GPU_RESOLVED" = 1 ] || gpu_resolve
+    LOCK_NOTE=""; LOCK_WAITED=0; GPU_CHECK=not_run; GPU_FOREIGN=""; GPU_CHECK_NOTE=""
+    gpu_lock_acquire "$label"; rc=$?
+    if [ "$rc" = 0 ]; then
+        gpu_foreign_check
+        [ "$GPU_CHECK" = busy ] && { gpu_lock_release; rc=1; }
+    fi
+    ISO_RC="$rc"
+    {
+        echo "devices=${GPU_IDS[*]:--}"
+        echo "devices_note=${GPU_NOTE:--}"
+        echo "lock=$([ "$rc" = 0 ] && echo held || echo refused)"
+        echo "lock_wait_s=$LOCK_WAITED"
+        echo "lock_note=${LOCK_NOTE:--}"
+        echo "foreign_check=$GPU_CHECK"
+        echo "foreign=${GPU_FOREIGN:--}"
+        echo "foreign_note=${GPU_CHECK_NOTE:--}"
+    } > "$d/isolation.txt"
+    return "$rc"
+}
+isolation_status() { [ "${ISO_RC:-1}" = 2 ] && echo lock_failed || echo gpu_busy; }
+isolation_why() {
+    if [ "$GPU_CHECK" = busy ]; then echo "foreign compute process(es) on the GPU: $GPU_FOREIGN"; else echo "$LOCK_NOTE"; fi
 }
 
 # ---------------------------------------------------------------- Level 3: the app's own timer
@@ -163,21 +357,26 @@ l3_collect() {
 
 # ---------------------------------------------------------------- one case
 # fields: level app case backend gpus cwd timeout_s env argv fom_name fom_unit fom_better
-#         fom_source fom_regex roi_excludes verify_vs_roi notes input_id [nvtx_roi] [profile]
+#         fom_source fom_regex roi_excludes verify_vs_roi notes input_id [nvtx_roi] [profile] [version]
 # input_id: the registry input a --registry case measures ("-" for hand-written cases).
+# version: Level 1, a benchmark with versions (inputs.yaml `versions:`): the implementation whose executable the
+# case runs ("-" otherwise); its own stale check, identity and run_meta line -- never pooled with another version.
 # profile: "yes", or "no (<reason>)" -- the case table's default says not to profile this
 # application (Level 3: QMCPACK); FORCE_PROFILE=1 (--profile-all) profiles it anyway.
 measure_case() {
     local level="$1" app="$2" case="$3" backend="$4" gpus="$5" cwd="$6" tmo="$7" env="$8" argv="$9"
     local fom_name="${10}" fom_unit="${11}" fom_better="${12}" fom_source="${13}" fom_regex="${14}"
     local roi_excl="${15}" verify="${16}" notes="${17}" input_id="${18:--}" nvtx_roi="${19:--}" profile="${20:-yes}"
+    local version="${21:--}"
+    local -a ver_opt=()
+    [ "$version" != "-" ] && ver_opt=(--version "$version")
     local prof_runs="$PROFILED_RUNS" coll="$COLLECTOR" coll_ver="$COLLECTOR_VERSION" prof_skip=""
     case "$profile" in
         no*) if [ "$FORCE_PROFILE" != 1 ] && [ "$prof_runs" -gt 0 ]; then
                  prof_runs=0; coll=none; coll_ver="-"; prof_skip="$profile"
              fi ;;
     esac
-    local -a cmd case_env=() run_env=()
+    local -a cmd case_env=() run_env=() eng_env=()
     local kv
     eval "cmd=( $argv )"                       # argv was shlex-quoted by cases.py
     if [ "$env" != "-" ]; then
@@ -186,9 +385,16 @@ measure_case() {
     for kv in "${case_env[@]}"; do
         printf '%s' "${kv%%=*}" | /usr/bin/grep -qE "$ENV_DENY" && { echo "  $app/$case: refusing variable ${kv%%=*}" >&2; return 1; }
     done
-    run_env=("${case_env[@]}")
-    case "$level" in 2|3) run_env+=("HPCPERF_GPUS=$gpus") ;; esac
-    [ "$SKIP_VERIFY" = 1 ] && run_env+=("HPCPERF_SKIP_VERIFY=1")
+    # eng_env: what the engine itself adds to every run of the case (recorded as engine_env; the case's own
+    # input variables are case_env, the per-run paths HPCPERF_ROI_LOG / LD_PRELOAD are not settings)
+    case "$level" in 2|3) eng_env+=("HPCPERF_GPUS=$gpus") ;; esac
+    [ "$SKIP_VERIFY" = 1 ] && eng_env+=("HPCPERF_SKIP_VERIFY=1")
+    # Level 1 ROI rule (tools/timing/roi/README.md): every module is loaded with the context, which each benchmark
+    # creates before its ROI (cudaFree(0)), so no lazy module load falls inside the ROI on a kernel's first launch
+    [ "$level" = 1 ] && [ "$BACKEND" = CUDA ] && eng_env+=("CUDA_MODULE_LOADING=EAGER")
+    # Level 1 (2026-11-24): every run of a measurement skips the benchmark's bulk output after its ROI (result dumps,
+    # field files, images; hpcperf_roi.h hpcperf_skip_output) -- outside the ROI, it only lengthened the runs
+    [ "$level" = 1 ] && eng_env+=("HPCPERF_SKIP_OUTPUT=1")
     # Level 2 CPU binding: the per-application policy of cases/level2_binding.tsv reaches the launcher
     # through its HPCPERF_CPUS_PER_RANK interface (mpirun --map-by ppr:N:node:PE=<c> --bind-to core),
     # with the OpenMP threads pinned one per core where the application has several; --bind-policy
@@ -206,12 +412,28 @@ measure_case() {
         bind_meta="$bind_out"
         if [ "$BIND_POLICY" = explicit ]; then
             local bkv
-            while IFS= read -r bkv; do [ -n "$bkv" ] && run_env+=("$bkv"); done < <(python3 "$TOOLS/cases.py" binding-env "$app")
+            while IFS= read -r bkv; do [ -n "$bkv" ] && eng_env+=("$bkv"); done < <(python3 "$TOOLS/cases.py" binding-env "$app")
         fi
     fi
+    run_env=("${case_env[@]}" "${eng_env[@]}")
 
     local out="$RAW_ROOT/level$level/$app/$case/$RUN_ID"
     local label; label=$(printf 'level%s %-34s' "$level" "$app/$case")
+
+    # Level 1: is the executable built from the current sources? (tools/timing/buildcheck.py: every build input
+    # of level1/<b>, the marker / golden headers and the build-flag file must be older than it; an NPB class
+    # build's copy must equal the sources). A stale or missing executable is never measured.
+    local build_line="" build_rc=0
+    if [ "$level" = 1 ]; then
+        build_line="$(python3 "$TOOLS/buildcheck.py" stale --repo "$REPO" --backend "$BACKEND" "${ver_opt[@]}" "$app" "${cmd[0]}" 2>&1)"
+        build_rc=$?
+        case "$build_rc" in
+            0) BUILD_FRESH=$((BUILD_FRESH + 1)) ;;
+            1|4) BUILD_STALE="$BUILD_STALE $app/$case" ;;     # 4: not the named version's executable (mismatch)
+            3) BUILD_MISSING="$BUILD_MISSING $app/$case" ;;
+            *) BUILD_STALE="$BUILD_STALE $app/$case"; build_line="check failed: ${build_line:0:300}" ;;
+        esac
+    fi
 
     # A registry case measures one registered input: its workload identity (tools/inputs) is stored
     # with the raw runs, and a case whose identity cannot be established -- or whose executable
@@ -219,7 +441,7 @@ measure_case() {
     local ident_tmp="" ident_status="-"
     if [ "$input_id" != "-" ]; then
         ident_tmp="$(mktemp)"
-        python3 "$REPO/tools/inputs/hpcperf_inputs.py" identity "$REPO/level$level/$app" "$input_id" > "$ident_tmp" 2> "$ident_tmp.err"
+        python3 "$REPO/tools/inputs/hpcperf_inputs.py" identity "$REPO/level$level/$app" "$input_id" "${ver_opt[@]}" > "$ident_tmp" 2> "$ident_tmp.err"
         case $? in
             0) ident_status=ok ;;
             3) ident_status=incomplete ;;
@@ -230,6 +452,7 @@ measure_case() {
     if [ "$DRY_RUN" = 1 ]; then
         echo "  $label"
         [ "$input_id" != "-" ] && echo "    input    $input_id (registry level$level/$app/inputs.yaml; workload identity: $ident_status)"
+        [ "$version" != "-" ] && echo "    version  $version (one executable per version; never pooled with another version)"
         echo "    cwd      $cwd"
         if [ "$level" = 3 ]; then
             echo "    env      env -i $(_allowed_pairs | cut -d= -f1 | tr '\n' ' ')${run_env[*]:+${run_env[*]} }HPCPERF_L3_RUN_SUBDIR=$(l3_subdir c0)"
@@ -239,8 +462,18 @@ measure_case() {
             echo "    env      env -i $(_allowed_pairs | cut -d= -f1 | tr '\n' ' ')${run_env[*]:+${run_env[*]} }HPCPERF_ROI_LOG=<run dir>/roi"
         fi
         [ -n "$ENV_SCRIPT_ABS" ] && echo "    source   ${ENV_SCRIPT_ABS#$REPO/} (inside the clean environment)"
-        echo "    runs     warmup=$WARMUP_RUNS clean=$CLEAN_RUNS profiled=$prof_runs collector=$coll"
+        echo "    runs     warmup=$WARMUP_RUNS clean=$CLEAN_RUNS profiled=$prof_runs collector=$(collector_shown "$coll")"
         [ -n "$prof_skip" ] && echo "    profile  skipped by default (cases table): ${prof_skip:0:120}... (--profile-all overrides)"
+        if [ "$level" = 1 ]; then
+            case "$build_rc" in
+                0) echo "    build    $build_line" ;;
+                3) echo "    build    BUILD_NOT_MATERIALIZED (would be refused): $build_line" ;;
+                4) echo "    build    WRONG_EXECUTABLE (would be refused as stale_binary): ${build_line#mismatch: }" ;;
+                *) echo "    build    STALE_BINARY (would be refused): ${build_line#stale: }" ;;
+            esac
+            echo "    isolate  device lock per visible GPU (${LOCK_DIR#$REPO/}) + nvidia-smi foreign compute-process check" \
+                 "before every run (CUDA_VISIBLE_DEVICES=${CUDA_VISIBLE_DEVICES-unset})"
+        fi
         echo "    command  timeout $tmo ${cmd[*]}"
         [ -n "$ident_tmp" ] && rm -f "$ident_tmp" "$ident_tmp.err"
         return 0
@@ -255,10 +488,17 @@ measure_case() {
             incomplete) pre_status="identity_incomplete" ;;
             failed)     pre_status="identity_failed" ;;
         esac
-        if [ -z "$pre_status" ] && [ "$level" = 1 ] && [ ! -x "${cmd[0]}" ]; then
-            pre_status="build_not_materialized"
-        fi
     fi
+    if [ -z "$pre_status" ] && [ "$level" = 1 ]; then
+        case "$build_rc" in
+            0) [ -x "${cmd[0]}" ] || pre_status="build_not_materialized" ;;
+            3) pre_status="build_not_materialized" ;;
+            *) pre_status="stale_binary" ;;
+        esac
+    fi
+    # provenance of the build and of the uncommitted changes (tools/timing/buildcheck.py provenance)
+    local prov=""
+    case "$level" in 1|2|3) prov="$(python3 "$TOOLS/buildcheck.py" provenance --repo "$REPO" --level "$level" "$app" 2>/dev/null)" ;; esac
     {
         echo "schema=hpcperf-timing-raw-2"
         echo "run_id=$RUN_ID"
@@ -281,6 +521,7 @@ measure_case() {
         echo "verify_vs_roi=$verify"
         echo "notes=$notes"
         echo "input_id=$input_id"
+        echo "version=$version"
         [ -f "$out/workload_identity.json" ] && echo "workload_identity_sha256=$(sha256sum "$out/workload_identity.json" | cut -d' ' -f1)"
         echo "nvtx_roi=$nvtx_roi"
         echo "region=$([ "$level" = 3 ] && echo app_timer || echo markers)"
@@ -291,6 +532,14 @@ measure_case() {
         echo "skip_verify=$SKIP_VERIFY"
         echo "collector=$coll"
         echo "collector_version=$coll_ver"
+        echo "collector_options=$(collector_options "$coll")"
+        echo "collector_overrides=$(collector_overrides "$coll")"
+        echo "engine_env=$(IFS=';'; echo "${eng_env[*]:--}")"
+        echo "roi_rule=$(case "$level" in 1) echo "$ROI_RULE_L1" ;; 2) echo "$ROI_RULE_L2" ;; 3) echo "$ROI_RULE_L3" ;; *) echo "-" ;; esac)"
+        echo "isolation=$([ "$level" = 1 ] && echo "device-lock+foreign-process-check" || echo none)"
+        [ "$level" = 1 ] && echo "lock_dir=${LOCK_DIR#$REPO/}"
+        [ "$level" = 1 ] && echo "build_check=$build_line"
+        [ -n "$prov" ] && printf '%s\n' "$prov"
         echo "profile_default=$profile"
         echo "profile_skipped=${prof_skip:--}"
         echo "env_script=${ENV_SCRIPT:--}"
@@ -308,31 +557,45 @@ measure_case() {
     local i t0 t1 rc d status=ok roi_s="-"
     if [ -n "$pre_status" ]; then
         echo "status=$pre_status" >> "$out/run_meta.txt"
-        echo "  $label FAIL ($pre_status: input $input_id not run; see ${out#$REPO/}/workload_identity.*)"
+        case "$pre_status" in
+            stale_binary)           echo "  $label FAIL (stale_binary, not run: $(case "$build_line" in mismatch:*) echo "$build_line" ;; *) echo "${build_line#stale: }" ;; esac))" ;;
+            build_not_materialized) echo "  $label FAIL (build_not_materialized, not run: ${cmd[0]} does not exist or is not executable)" ;;
+            *)                      echo "  $label FAIL ($pre_status: input $input_id not run; see ${out#$REPO/}/workload_identity.*)" ;;
+        esac
         return 1
     fi
     # Warm-up runs are discarded from every statistic, but their ROI time is recorded: it shows
     # what the first contact with the input cost (file and JIT caches, device state) next to the
-    # clean runs that follow it.
+    # clean runs that follow it. Level 1: every run (warm-up, clean, profiled) holds the device lock
+    # and starts only when no foreign compute process is on its GPU (isolate_begin); otherwise the
+    # case stops as gpu_busy (lock_failed when no lock directory could be made).
     i=0
     local -a sub_env=()
-    while [ "$i" -lt "$WARMUP_RUNS" ]; do
+    while [ "$i" -lt "$WARMUP_RUNS" ] && [ "$status" = ok ]; do
         d="$out/warmup.$i"; mkdir -p "$d"
         if [ "$level" = 3 ]; then sub_env=("HPCPERF_L3_RUN_SUBDIR=$(l3_subdir "w$i")"); else sub_env=("HPCPERF_ROI_LOG=$d/roi"); fi
+        if [ "$level" = 1 ] && ! isolate_begin "$d" "$app/$case warmup.$i"; then
+            status="$(isolation_status)"; echo "  $label FAIL ($status before warm-up run $i: $(isolation_why))"; break
+        fi
         t0=$(now_ns)
         run_clean "$d/run.log" "$cwd" "${run_env[@]}" "${sub_env[@]}" $(bind_env "$d") -- timeout "$tmo" "${cmd[@]}"
         rc=$?; t1=$(now_ns)
+        [ "$level" = 1 ] && gpu_lock_release
         echo "start_ns=$t0 end_ns=$t1 rc=$rc" > "$d/run.txt"
         i=$((i + 1))
     done
 
     i=0
-    while [ "$i" -lt "$CLEAN_RUNS" ]; do
+    while [ "$i" -lt "$CLEAN_RUNS" ] && [ "$status" = ok ]; do
         d="$out/clean.$i"; mkdir -p "$d"
         if [ "$level" = 3 ]; then sub_env=("HPCPERF_L3_RUN_SUBDIR=$(l3_subdir "c$i")"); else sub_env=("HPCPERF_ROI_LOG=$d/roi"); fi
+        if [ "$level" = 1 ] && ! isolate_begin "$d" "$app/$case clean.$i"; then
+            status="$(isolation_status)"; echo "  $label FAIL ($status before clean run $i: $(isolation_why))"; break
+        fi
         t0=$(now_ns)
         run_clean "$d/run.log" "$cwd" "${run_env[@]}" "${sub_env[@]}" $(bind_env "$d") -- timeout "$tmo" "${cmd[@]}"
         rc=$?; t1=$(now_ns)
+        [ "$level" = 1 ] && gpu_lock_release
         echo "start_ns=$t0 end_ns=$t1 rc=$rc" > "$d/run.txt"
         if [ "$rc" -ne 0 ]; then
             status="clean_failed"
@@ -357,6 +620,11 @@ measure_case() {
             echo "  $label FAIL (clean run $i wrote no ROI record: markers missing or not reached)"
             break
         fi
+        if roi_unterminated "$d"; then
+            status="roi_unterminated"
+            echo "  $label FAIL (clean run $i: an ROI began and never ended -- the program left it without END; not a sample)"
+            break
+        fi
         [ "$i" -eq 0 ] && roi_s=$(roi_seconds "$d")
         i=$((i + 1))
     done
@@ -376,12 +644,21 @@ measure_case() {
         d="$out/prof"; mkdir -p "$d"
         collector_wrap "$coll" "$d/trace" || return 2
         if [ "$level" = 3 ]; then sub_env=("HPCPERF_L3_RUN_SUBDIR=$(l3_subdir prof)"); else sub_env=("HPCPERF_ROI_LOG=$d/roi"); fi
-        t0=$(now_ns)
-        run_clean "$d/run.log" "$cwd" "${run_env[@]}" "${sub_env[@]}" $(bind_env "$d") -- \
-            timeout "$((tmo * PROFILE_TIMEOUT_FACTOR))" "${COLLECTOR_ARGV[@]}" "${cmd[@]}"
-        rc=$?; t1=$(now_ns)
-        echo "start_ns=$t0 end_ns=$t1 rc=$rc" > "$d/run.txt"
-        if [ "$rc" -ne 0 ]; then
+        rc=0
+        if [ "$level" = 1 ] && ! isolate_begin "$d" "$app/$case prof"; then
+            status="$(isolation_status)"; echo "  $label FAIL ($status before the profiled run: $(isolation_why))"; rc=-1
+        fi
+        if [ "$rc" = 0 ]; then
+            t0=$(now_ns)
+            run_clean "$d/run.log" "$cwd" "${run_env[@]}" "${sub_env[@]}" $(bind_env "$d") -- \
+                timeout "$((tmo * PROFILE_TIMEOUT_FACTOR))" "${COLLECTOR_ARGV[@]}" "${cmd[@]}"
+            rc=$?; t1=$(now_ns)
+            [ "$level" = 1 ] && gpu_lock_release
+            echo "start_ns=$t0 end_ns=$t1 rc=$rc" > "$d/run.txt"
+        fi
+        if [ "$rc" = -1 ]; then
+            :
+        elif [ "$rc" -ne 0 ]; then
             status="prof_failed"
             echo "  $label FAIL (profiled run: exit $rc, see ${d#$REPO/}/run.log)"
         elif ! collector_export "$coll" "$d/trace" "$d"; then
@@ -421,7 +698,9 @@ engine_setup() {
         PLATFORM_ID="$(printf '%s' "$DEVICE_JSON" | python3 -c 'import json,sys; print(json.load(sys.stdin)["device"]["platform_id"])' 2>/dev/null)"
         [ -n "$PLATFORM_ID" ] || engine_die "device probe failed: $DEVICE_JSON"
     fi
-    if [ "$COLLECTOR" = auto ]; then
+    # `auto` is resolved from the probed platform; a dry run probes nothing, so it keeps `auto` and says so
+    # ("auto (resolved at run time)") instead of claiming there is no profiler
+    if [ "$COLLECTOR" = auto ] && [ "$DRY_RUN" != 1 ]; then
         case "$PLATFORM_ID" in
             nvidia-*) if collector_available nvidia_nsys; then COLLECTOR=nvidia_nsys; else COLLECTOR=none; fi ;;
             *)        COLLECTOR=none ;;
@@ -447,7 +726,7 @@ engine_main() {
     engine_setup
 
     local n; n=$(printf '%s\n' "$rows" | wc -l)
-    echo "measure_level${LEVEL}: run_id=$RUN_ID platform=$PLATFORM_ID collector=$COLLECTOR cases=$n" \
+    echo "measure_level${LEVEL}: run_id=$RUN_ID platform=$PLATFORM_ID collector=$(collector_shown "$COLLECTOR") cases=$n" \
          "protocol=warmup:$WARMUP_RUNS,clean:$CLEAN_RUNS,profiled:$PROFILED_RUNS skip_verify=$SKIP_VERIFY" \
          "bind_probe=$BINDPROBE_ID$([ "$LEVEL" = 2 ] && echo " bind_policy=$BIND_POLICY")"
     if [ "$COLLECTOR" = none ] && [ "$PROFILED_RUNS" -gt 0 ]; then
@@ -456,10 +735,19 @@ engine_main() {
 
     local rc_all=0
     local -a f
+    BUILD_FRESH=0 BUILD_STALE="" BUILD_MISSING=""
     while IFS=$'\t' read -r -a f; do
-        [ "${#f[@]}" -eq 20 ] || engine_die "malformed case row (${#f[@]} fields)"
+        [ "${#f[@]}" -eq 21 ] || engine_die "malformed case row (${#f[@]} fields)"
         measure_case "${f[@]}" < /dev/null || rc_all=1
     done <<< "$rows"
+    if [ "$LEVEL" = 1 ]; then
+        local ns nm
+        ns=$(printf '%s' "$BUILD_STALE" | wc -w); nm=$(printf '%s' "$BUILD_MISSING" | wc -w)
+        echo "measure_level1: build check of $n cases: $BUILD_FRESH fresh, $ns stale_binary, $nm build_not_materialized" \
+             "$([ "$DRY_RUN" = 1 ] && echo "(a real run refuses the stale and missing ones)" || echo "(the stale and missing ones were not run)")"
+        [ "$ns" -gt 0 ] && echo "  stale_binary:$BUILD_STALE"
+        [ "$nm" -gt 0 ] && echo "  build_not_materialized:$BUILD_MISSING"
+    fi
     if [ "$DRY_RUN" != 1 ] && [ "$SUMMARIZE" = 1 ]; then
         echo "measure_level${LEVEL}: summarizing run $RUN_ID -> ${RESULTS_ROOT#$REPO/} (JSON, CSV, report/index.html)"
         python3 "$TOOLS/summarize.py" --raw-root "$RAW_ROOT" --out-root "$RESULTS_ROOT" --run-id "$RUN_ID" \

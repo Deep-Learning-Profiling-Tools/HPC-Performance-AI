@@ -26,11 +26,17 @@ name "default"; one with several gets one case per test, named after the test (a
 benchmark that gains a second input is measured, not silently dropped). Extra inputs
 that ctest does not know about go in cases/level1_extra.tsv (hand-written).
 
+A benchmark with versions (inputs.yaml `versions:`: several implementations of the same task, one executable per
+version, named by the entry path's {version} placeholder) gets one case per test AND version: the version of a test
+is the one whose executable the test runs (its file name), the case is <name>@<version> -- "default@<version>" when
+the version has a single test, else the test's name with the version token removed. A test whose executable is no
+version's, or a version that no test runs, is an error (nothing is guessed, no version silently dropped).
+
 Paths are stored with {REPO} / {BUILD} placeholders so the table is diffable in
 review and portable across build trees.
 
-    ./gen_cases.py --build-root build/all                # write cases/level1.tsv
-    ./gen_cases.py --build-root build/all --check        # fail on drift
+    ./gen_cases.py --build-root <tree>                   # write cases/level1.tsv (<tree>: a Level 1 ctest build tree)
+    ./gen_cases.py --build-root <tree> --check           # fail on drift
 """
 
 import argparse
@@ -235,6 +241,49 @@ def placeholderize(text, build_root):
     return text.replace(REPO, "{REPO}")
 
 
+def bench_versions(bm, repo=REPO):
+    """{version id: executable file name} of level1/<bm> when its inputs.yaml has a versions block, else {}."""
+    sys.path.insert(0, os.path.join(REPO, "tools", "timing"))
+    import cases
+    try:
+        return {v: os.path.basename(p) for v, p in cases.level1_versions(bm, repo).items()}
+    except cases.CaseError as exc:
+        raise RuntimeError(str(exc)) from exc
+
+
+def _strip_version(name, version):
+    """A test-derived case name without the version token (bs1_run -> run); "default" when nothing is left."""
+    out = re.sub(rf"(^|[-_.]){re.escape(version)}(?=$|[-_.])", "", name).strip("-_.")
+    return out or "default"
+
+
+def version_rows(bm, tests, rows, versions):
+    """Name the rows of a versioned benchmark <name>@<version> (see the module docstring)."""
+    by = {}
+    for t, r in zip(tests, rows):
+        exe = os.path.basename(r["_exe"])
+        hit = [v for v, name in versions.items() if name == exe]
+        if not hit:
+            raise RuntimeError(f"level1/{bm}: ctest test {t.get('name')!r} runs {exe}, the executable of no version "
+                               f"({', '.join(f'{v}: {n}' for v, n in versions.items())})")
+        by.setdefault(hit[0], []).append((t, r))
+    missing = [v for v in versions if v not in by]
+    if missing:
+        raise RuntimeError(f"level1/{bm}: no ctest test runs version(s) {', '.join(missing)} -- they would not be measured")
+    out = []
+    for v in versions:                       # registry order
+        group = by[v]
+        names = set()
+        for t, r in group:
+            base = "default" if len(group) == 1 else _strip_version(_case_name(bm, t.get("name", "")), v)
+            r["case"] = f"{base}@{v}"
+            if r["case"] in names:
+                raise RuntimeError(f"level1/{bm}: two ctest tests of version {v} give the case {r['case']}")
+            names.add(r["case"])
+            out.append(r)
+    return out
+
+
 def build_rows(build_root):
     rows = []
     ctest, ctest_version = resolve_ctest(build_root)
@@ -245,8 +294,9 @@ def build_rows(build_root):
     for bm, test_dir in dirs.items():
         payload = ctest_show(ctest, test_dir)
         tests = [t for t in payload.get("tests", []) if not is_probe_test(t)]   # correctness probes: never timed
-        for test in tests:
-            rows.append(_row(bm, test, test_dir, build_root, single=len(tests) == 1))
+        brows = [_row(bm, test, test_dir, build_root, single=len(tests) == 1) for test in tests]
+        versions = bench_versions(bm)
+        rows += version_rows(bm, tests, brows, versions) if versions else brows
     return rows
 
 
@@ -272,6 +322,7 @@ def _row(bm, test, test_dir, build_root, single):
         command = inner_argv_of_golden(command[1:], os.path.abspath(test_dir))
 
     return {
+        "_exe": command[0],             # the executable the test runs (not a column: versions are named by it)
         "app": bm,
         "case": "default" if single else _case_name(bm, test.get("name", "")),
         "exe": placeholderize(command[0], build_root),

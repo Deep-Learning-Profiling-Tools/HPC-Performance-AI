@@ -7,7 +7,7 @@ on one node (dgx003: 4x NVIDIA B200 / sm_100, CUDA 13.2.78, RHEL 10, 64 CPUs,
 
 | Level | Content | Where the truth lives |
 |---|---|---|
-| `level1/` | 50 standalone GPU kernels (CMake, `-DBACKEND=CUDA\|HIP`, ctest validation) | `level1/README.md`, per-benchmark README |
+| `level1/` | 45 standalone GPU kernels (CMake, `-DBACKEND=CUDA\|HIP`, one uniform flag set `level1/hpcperf_level1_flags.cmake`, ctest validation) | `level1/README.md`, per-benchmark README |
 | `level2/` | 26 mini-apps with upstream build systems + `build.sh/run.sh/validate.sh` | `level2/README.md`, `level2/SCALEOUT_AUDIT.md`, `level2/tools/README.md` |
 | `level3/` | full production applications, multi-GPU by design | `level3/README.md`, `level3/APPLICATION_AUDIT.md`, `level3/BUILD_STRATEGY.md`, `level3/CORRECTNESS_FIXES.md`, `level3/SECOND_BATCH_STATUS.md`, per-app README |
 
@@ -143,9 +143,11 @@ level3/<app>/
   for system-GCC builds), `l3_binary_backend_check` (cuobjdump archs, works for
   static cudart), `l3_rundir`, `l3_run_id`, `l3_manifest`, `l3_fingerprint_*`,
   `l3_scale_mode`, `hpcperf_ranks`, `hpcperf_topology`, `hpcperf_forbid_args`.
-- Registered inputs (since 2026-09-21; every active benchmark since 2026-09-22 -- 50 Level 1,
+- Registered inputs (since 2026-09-21; every active benchmark since 2026-09-22 -- 45 Level 1 (50 until the Kokkos Kernels ports and NPB is were removed 2026-11-24),
   26 Level 2 (PENNANT since 2026-10-20, Nekbone since 2026-10-21), 13 Level 3 (VPIC, PIConGPU and Cholla since 2026-10-21); the LAMMPS ReaxFF inputs run on the separate `reaxff.cuda` profile
-  via `HPCPERF_LAMMPS_VARIANT=reaxff`): each benchmark carries `inputs.yaml` (schema
+  via `HPCPERF_LAMMPS_VARIANT=reaxff`; Level 1 performance inputs since 2026-11-24 = three size tiers s / m / l per
+  benchmark -- device footprint ~8 / 64 / 192 MiB, `tiers:` block, 150 inputs x versions = 195 cases, platform-independent,
+  tools/inputs/README.md "Size tiers"): each benchmark carries `inputs.yaml` (schema
   `hpcperf-inputs-1`, read by `tools/inputs/hpcperf_inputs.py`; ids defined by workload
   content, source kind upstream-file / upstream-parameterized / derived / custom, the
   benchmark's OWN timer scope -- or `timing.kind: none` + NEEDS_TIMING_SUPPORT when stdout has
@@ -227,9 +229,15 @@ Design, changed files and extension interfaces: `tools/timing/DESIGN.md`.
 - The measured time is the **ROI** (region of interest) the sources mark with
   `tools/timing/roi/hpcperf_roi.h` (C/C++; Fortran module + C shim; Python twin):
   after set-up and warm-up, before verification and final output; bulk output and
-  in-loop checks are carved out with `HPCPERF_ROI_EXCLUDE_*`. All 50 Level 1
-  benchmarks (CUDA + HIP sources) and all 26 Level 2 apps carry markers as PURE
-  INSERTIONS (Level 1 CMake include path; Level 2 `build.sh` exports `CPATH`). A
+  in-loop checks are carved out with `HPCPERF_ROI_EXCLUDE_*`. **Level 1 since
+  2026-11-09** ("Level 1 rule" in `tools/timing/roi/README.md`): from the input in host
+  memory to the checked result in host memory (device set-up, uploads and the result
+  copy-back inside; `cudaFree(0)` before BEGIN + `CUDA_MODULE_LOADING=EAGER`; no in-process
+  warm-up -- upstream warm-ups removed; since 2026-11-24 every Level 1 benchmark is a frozen driver plus
+  `cuda/impl/<version>.cu` implementations, one ROI entry around `impl_run`, no excludes, no upstream timers;
+  several implementations of one task = one executable per version, inputs.yaml `versions`). All 45 Level 1
+  benchmarks (CUDA + HIP sources) and all 26 Level 2 apps carry markers (Level 2 as PURE
+  INSERTIONS; Level 1 CMake include path; Level 2 `build.sh` exports `CPATH`). A
   no-op unless `HPCPERF_ROI_LOG` is set or a profiler is injected, so ctest and
   validate.sh are unchanged. Placement rule: `tools/timing/roi/README.md`. A new
   app without markers fails `tools/timing/tests/run_all.sh` and measures `roi_missing` (FAIL).
@@ -251,6 +259,14 @@ Design, changed files and extension interfaces: `tools/timing/DESIGN.md`.
   The headline `roi_wall_s` comes from the CLEAN runs (the markers' own log, no
   profiler); the profiled run only gives device activity clipped to the same
   markers. FOMs (16 of 26 Level 2 apps; the other 10 BLANK) are read from the clean run.
+- Level 1 refusals (since 2026-11-24, tools/timing/README.md "Level 1: what is refused before a run"):
+  a binary older than any of its build inputs (sources, `level1/hpcperf_level1_flags.cmake`, the ROI /
+  golden headers; NPB class copies also against their `materialize_manifest.json`) is `stale_binary`,
+  never measured (`tools/timing/buildcheck.py`); the case-table mode needs `--build-root` (the old
+  default `build/all` held pre-rule binaries); `--registry` + `--build-root` and `--backend HIP` are
+  refused; every run takes a per-GPU lock (`build/timing/.locks`) and refuses a foreign compute process
+  (`gpu_busy`); an ROI that never ends is `roi_unterminated`, not a 0 s sample. Records carry `roi_rule`,
+  `build_flags_sha256` and `git_dirty_hash`, and "vs previous" never chains runs of different rules or flags.
 - Cases: `tools/timing/cases/*.tsv` via `cases.py`; identity (level, app, case,
   platform); sweeps `NAME=a|b`; an input variable set in your shell but not declared
   by the case is REFUSED. Hardware neutrality: collector adapters
@@ -273,7 +289,7 @@ Design, changed files and extension interfaces: `tools/timing/DESIGN.md`.
 ## Correctness oracle: frozen golden references (since 2026-10-26)
 
 Details: `tools/golden/README.md` (workflow, tolerance budget, Known limitations), `tools/golden/DISTRIBUTION.md`.
-- **What it is.** Each registered input of 41 Level 1 benchmarks, Kripke and ExaCMech has a frozen B200 reference
+- **What it is.** Each registered input of 38 Level 1 benchmarks, Kripke and ExaCMech has a frozen B200 reference
   `level<N>/<b>/reference/<input>.json` (schema `hpcperf-golden-1`, committed: workload identity, frozen rule, sha256,
   `d0`, `tol_effective`, provenance); tolerance-compared bytes live in the content-addressed store
   `$HPCPERF_GOLDEN_STORE` (default `.golden-store/`, git-ignored). Nyx [3] uses `level3/nyx/nyx_reference.py` the same
@@ -407,8 +423,12 @@ Build systems
 
 ## Current state (2026-09-15)
 
-- Level 1: 50/50 CUDA validated (ctest per benchmark directory; the aggregate
-  `cmake -S level1` configure has no top-level `enable_testing()`).
+- Level 1: 45 benchmarks (the 4 Kokkos Kernels ports and NPB is removed 2026-11-24); 45/45 CUDA validated
+  before the 2026-11-24 switch to the uniform Level 1 build flags (`level1/hpcperf_level1_flags.cmake`:
+  one flag set for every benchmark incl. CUDA `-use_fast_math`, no OpenMP, no per-benchmark flags --
+  a speed-up must come from the application, never from flags); re-validation under those flags
+  pending (ctest per benchmark directory; the aggregate `cmake -S level1` configure has no top-level
+  `enable_testing()`).
 - Level 2: 25/25 CUDA single-GPU working/validated on dgx003 (PENNANT added 2026-10-20; clean-clone
   protocol, 2026-09-15). 11 applications (amg2023, branson, cloverleaf,
   examinimd, exampm, haccabanapm, kripke, laghos, remhos, tealeaf, miniem) are

@@ -9,9 +9,14 @@ entry:
   kind: binary
   path: build/backprop/cuda/backprop_cuda
 timing:
-  kind: none
-  status: NEEDS_TIMING_SUPPORT
-  reason: the CUDA port prints no timer (only the error lines and PASS)
+  kind: roi
+  scope: 'the ROI log (tools/timing/roi): the one entry cuda/backprop_cuda.cu (bpnn_train_cuda) opens around impl_run
+    (cuda/impl/default.cu), from the network built and loaded in host memory to the trained weights in host memory --
+    the input weights flattened, device allocation, the uploads, the forward kernel and the partial sums copied back,
+    the host hidden units, output layer, errors and hidden-weight update, the weight-adjust kernel, the copy-back of
+    the input units and the adjusted input weights (Level 1 rule)'
+  reason: 'the CUDA port prints no timer (only progress lines and SKIP_VERIFY); the measured time is the ROI of the
+    driver / implementation split (2026-11-24)'
 baseline:
   method: 'the trained weights (input and hidden layer) against the frozen B200 golden reference (`check:` / `golden:`
     below); the added check''s CPU training step (upstream bpnn_train on a cloned network, cuda/facetrain.c) runs only
@@ -28,7 +33,7 @@ golden:
   # when the added check printed PASS; every later run is compared with those frozen outputs instead.
   # The check also compares the output/hidden error scalars. Upstream's bpnn_train_cuda (cuda/backprop_cuda.cu:60) never
   # wrote *eo / *eh, so they were uninitialized in backprop_face (cuda/facetrain.c:70); since 2026-10-27 it returns
-  # them (after the ROI). They are NOT captured: the frozen spec is unchanged.
+  # them (two host stores inside the ROI). They are NOT captured: the frozen spec is unchanged.
   mode: data
   cpu_check: {pass_regex: '^PASS$', fail_regex: '^FAIL$'}
   outputs:
@@ -59,11 +64,21 @@ check:
   covers: all
 coverage:
   status: MULTI_INPUT
-  reason: upstream run line plus two larger input layers
+  reason: three size tiers s / m / l (Level 1, 2026-11-24; tools/inputs/README.md "Size tiers")
+tiers:
+  basis: footprint
+  scaled:
+  - input_layer_size
+  fixed: 'none (16 hidden units and 1 output: upstream''s compile-time network shape)'
+  note: 'footprint ~ 144 B x input_layer_size (input, weights, partial sums); l is bound by the launch: bpnn_layerforward_CUDA
+    runs on grid(1, n / 16) and gridDim.y <= 65535 (cuda/impl/default.cu:57-58), so n <= 1048560 (~144 MiB, below the l
+    range)'
 inputs:
 - id: n65536
   case: backprop-train
   variant: default
+  tier: s
+  footprint_bytes: 9437460
   source:
     kind: upstream-parameterized
     upstream:
@@ -79,30 +94,16 @@ inputs:
   build_config: null
   backends_validated:
   - cuda
-- id: n262144
-  case: backprop-train
-  variant: size
-  source:
-    kind: derived
-    derivation: input layer x4 (positional parameter)
-  params:
-    input_layer_size: 262144
-  args:
-  - '262144'
-  runtime_config:
-    gpus: 1
-  build_config: null
-  backends_validated:
-  - cuda
 - id: n524288
   case: backprop-train
   variant: size
+  tier: m
+  footprint_bytes: 75497748
   source:
     kind: derived
-    derivation: >-
-      input layer x8 (the port's hidden-layer kernel launches dim3 grid(1, in/16), so the input layer is
-      limited to 16 x 65535 = 1,048,560 units: 1,048,576 fails with 'bpnn kernel error: invalid argument',
-      recorded in the rollout measurements as an attempted size that is NOT registered)
+    derivation: 'input layer x8 (the port''s hidden-layer kernel launches dim3 grid(1, in/16), so the input layer is limited
+      to 16 x 65535 = 1,048,560 units: 1,048,576 fails with ''bpnn kernel error: invalid argument'', recorded in the rollout
+      measurements as an attempted size that is NOT registered)'
   params:
     input_layer_size: 524288
   args:
@@ -112,6 +113,25 @@ inputs:
   build_config: null
   backends_validated:
   - cuda
+- id: n1048560
+  case: backprop-train
+  variant: size
+  tier: l
+  footprint_bytes: 150992916
+  source:
+    kind: upstream-parameterized
+    upstream:
+      repo: HPC-FAIR/rodinia_3.1
+      version: 366b283456506ef2fe2c2b7dc5e83e941ffc5524
+      path: 'upstream input-layer size argument: 1048560'
+  params:
+    input_layer_size: 1048560
+  args:
+  - '1048560'
+  runtime_config:
+    gpus: 1
+  build_config: null
+  backends_validated: []
 - id: probe-dpn1-n32
   purpose: correctness-probe
   probe_basis: >-

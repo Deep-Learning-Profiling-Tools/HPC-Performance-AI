@@ -4,17 +4,20 @@ schema: hpcperf-inputs-1
 benchmark: mat_mat_shared
 level: 1
 selector: null
-default_input: size1000
+default_input: size1680-r1
 entry:
   kind: binary
   path: build/mat_mat_shared/cuda/mat_mat_shared_cuda
 timing:
-  kind: none
-  status: NEEDS_TIMING_SUPPORT
-  reason: the standalone port prints only PASS/FAIL; upstream RAJAPerf's kernel timer is not ported
+  kind: roi
+  scope: 'the ROI log (tools/timing/roi): the one entry cuda/main.cu opens around impl_run (cuda/impl/default.cu),
+    from the generated A, B and C in host memory to C in host memory -- device allocation, the uploads, the `reps`
+    launches, the copy-back (Level 1 rule)'
+  reason: 'the standalone port prints no timer (upstream RAJAPerf''s kernel timer is not ported); the measured time is
+    the ROI of the driver / implementation split (2026-11-24)'
 baseline:
   method: 'the output C against the frozen B200 golden reference (`check:` / `golden:` below); the added
-    driver''s upstream Base_Seq CPU reference (element-wise, rel tol 1e-10) runs only once, offline, to validate that
+    driver''s upstream Base_Seq CPU reference (element-wise, |gpu - cpu| / (1 + |cpu|) <= 1e-10) runs only once, offline, to validate that
     reference (tools/golden make)'
   reference: reference/<input_id>.json (frozen golden reference; tools/golden)
   quantities:
@@ -48,66 +51,80 @@ check:
   covers: all
 coverage:
   status: MULTI_INPUT
-  reason: upstream default size plus larger sizes through the port's size argument (upstream --size)
+  reason: three size tiers s / m / l (Level 1, 2026-11-24; tools/inputs/README.md "Size tiers")
+tiers:
+  basis: footprint
+  scaled:
+  - size
+  fixed: 'reps 1 (pure repetition: each repetition recomputes C = A B from the same A, B -- cuda/impl/default.cu:84)'
+  note: footprint = 3 x 8 B x size^2 (A, B, C); size a multiple of the 16-wide tile
 inputs:
-- id: size1000
-  case: mat-mat-shared
-  variant: default
-  source:
-    kind: upstream-parameterized
-    upstream:
-      repo: LLNL/RAJAPerf
-      version: b0f1cd36afd7c2ac57fcb1dc676012be28fb1327
-      path: upstream default problem size 1000 (matrix edge N), 5 reps (= ctest, no arguments)
-  params:
-    size: 1000
-    reps: 5
-  args: []
-  runtime_config:
-    gpus: 1
-  build_config: null
-  backends_validated:
-  - cuda
-- id: size2000
+- id: size592-r1
   case: mat-mat-shared
   variant: size
+  tier: s
+  footprint_bytes: 8411136
   source:
-    kind: upstream-parameterized
+    kind: derived
+    derivation: 'Level 1 size tier s: upstream --size mechanism (setSize): problem size 592; reps 1 (one pass)'
     upstream:
       repo: LLNL/RAJAPerf
       version: b0f1cd36afd7c2ac57fcb1dc676012be28fb1327
-      path: 'upstream --size mechanism: problem size 2000 (matrix edge N); reps unchanged'
+      path: 'upstream --size mechanism (setSize): problem size 592; reps 1 (one pass)'
   params:
-    size: 2000
-    reps: 5
+    size: 592
+    reps: 1
   args:
-  - '2000'
-  - '5'
+  - '592'
+  - '1'
   runtime_config:
     gpus: 1
   build_config: null
-  backends_validated:
-  - cuda
-- id: size4000
+  backends_validated: []
+- id: size1680-r1
   case: mat-mat-shared
   variant: size
+  tier: m
+  footprint_bytes: 67737600
   source:
-    kind: upstream-parameterized
+    kind: derived
+    derivation: 'Level 1 size tier m: upstream --size mechanism (setSize): problem size 1680; reps 1 (one pass)'
     upstream:
       repo: LLNL/RAJAPerf
       version: b0f1cd36afd7c2ac57fcb1dc676012be28fb1327
-      path: 'upstream --size mechanism: problem size 4000 (matrix edge N); reps unchanged'
+      path: 'upstream --size mechanism (setSize): problem size 1680; reps 1 (one pass)'
   params:
-    size: 4000
-    reps: 5
+    size: 1680
+    reps: 1
   args:
-  - '4000'
-  - '5'
+  - '1680'
+  - '1'
   runtime_config:
     gpus: 1
   build_config: null
-  backends_validated:
-  - cuda
+  backends_validated: []
+- id: size2896-r1
+  case: mat-mat-shared
+  variant: size
+  tier: l
+  footprint_bytes: 201283584
+  source:
+    kind: derived
+    derivation: 'Level 1 size tier l: upstream --size mechanism (setSize): problem size 2896; reps 1 (one pass)'
+    upstream:
+      repo: LLNL/RAJAPerf
+      version: b0f1cd36afd7c2ac57fcb1dc676012be28fb1327
+      path: 'upstream --size mechanism (setSize): problem size 2896; reps 1 (one pass)'
+  params:
+    size: 2896
+    reps: 1
+  args:
+  - '2896'
+  - '1'
+  runtime_config:
+    gpus: 1
+  build_config: null
+  backends_validated: []
 - id: probe-rand
   purpose: correctness-probe
   probe_basis: >-

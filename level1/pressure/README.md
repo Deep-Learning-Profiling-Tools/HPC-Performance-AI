@@ -22,6 +22,17 @@ Reproduce the toolchain from the repository root: `./setup_env.sh` then
 CUDA: working (configure + build + run + validation verified on B200)
 HIP: extracted, untested (no AMD GPU / ROCm on the development machine)
 
+## Structure: frozen driver + implementation (2026-11-24)
+
+| file | role |
+|---|---|
+| `cuda/main.cu` | the **driver** (frozen): the optional arguments, RAJAPerf's input (the five arrays and four scalars of upstream setUp from `common/rp_common.hpp`'s ported DataUtils, or the probe data with `--probe` / `--probe-cutoffs`) in host memory, the two poisoned result buffers, `cudaFree(0)`, the ROI around one `impl_run(in, out)`, the device-error check, `impl_release()`, the golden capture of `bvc` and `p_new`, the CPU reference (upstream Base_Seq, `HPCPERF_CPU_REFERENCE=1` only) and the prints |
+| `cuda/impl/impl.h` | the **interface**: `Input {compression, bvc, p_new, e_old, vnewc, cls, p_cut, pmin, eosvmax, size, reps}`, `Output {p_new, bvc}`, `impl_run`, `impl_release` |
+| `cuda/impl/default.cu` | the **implementation** (the only one; executable `pressure_cuda`): the two upstream Base_CUDA kernels, device allocation, the uploads of the five arrays, the `reps` repetitions of the two launches (blocks of 256 threads, upstream's default_gpu_block_size), the copy-back of `p_new` and `bvc` |
+| `hip/main.cpp`, `hip/impl/` | byte-identical copies built as HIP (`common/rp_common.hpp` maps the CUDA runtime calls), comments aside (untested: no ROCm) |
+
+The driver now keeps the inputs `bvc`, `p_new` and the results in separate host buffers (upstream updated them in place); the result buffers are poisoned (all-ones bytes, NaN) before the ROI, so an implementation that writes nothing fails the comparison. The port had no timer, so nothing timing-related was removed. Kernel code, launch configuration and the order of the device calls are upstream's; the SASS of both kernels is identical to the pre-split build's (cuobjdump of both sm_100 builds, 2026-11-24), so the outputs are bit-identical by construction (not re-run: no GPU was used for the split).
+
 ## Build
 
 ```bash
@@ -40,12 +51,14 @@ cmake --build build/pressure/hip
 ## Run
 
 ```bash
-./build/pressure/cuda/pressure_cuda
+./build/pressure/cuda/pressure_cuda   # optional: <size> <reps> [--probe|--probe-cutoffs]
 ```
+
+Arguments (optional, positional): `size` = number of elements (default 1000000), `reps` = repetitions of the two-kernel sequence (default 700; each recomputes the same outputs from unchanged inputs); a third argument `--probe` or `--probe-cutoffs` selects the correctness-probe set-up data described below (never a performance input).
 
 ## Validation
 
-Frozen golden reference ([tools/golden](../../tools/golden/hpcperf_golden.py)): every run captures the checked outputs `bvc`, `p_new` (f64[size] each) and `hpcperf_golden.py check` compares them with the frozen B200 golden reference `reference/<input_id>.json` by the driver's own rule, max |g - r| / (1 + |r|) <= 1e-10 minus the B200 output's own deviation from the CPU reference (measured when the golden was frozen). The added driver's CPU reference (upstream Base_Seq variant with identical data initialization, compared element-wise, rel tol 1e-10, PASS/FAIL) runs only on the explicit offline request `HPCPERF_CPU_REFERENCE=1`, which `hpcperf_golden.py make` uses once to validate the golden.
+Frozen golden reference ([tools/golden](../../tools/golden/hpcperf_golden.py)): every run captures the checked outputs `bvc`, `p_new` (f64[size] each) and `hpcperf_golden.py check` compares them with the frozen B200 golden reference `reference/<input_id>.json` by the driver's own rule, max |g - r| / (1 + |r|) <= 1e-10 minus the B200 output's own deviation from the CPU reference (measured when the golden was frozen). The added driver's CPU reference (upstream Base_Seq variant with identical data initialization, compared element-wise by `compareArrays` in `common/rp_common.hpp`, |gpu - cpu| / (1 + |cpu|) <= 1e-10 for every element of every checked array, PASS/FAIL) runs only on the explicit offline request `HPCPERF_CPU_REFERENCE=1`, which `hpcperf_golden.py make` uses once to validate the golden.
 
 Run it via (one plain run of the registry's default input, then the golden check):
 
@@ -70,9 +83,24 @@ The `eosvmax` test is decided by `probe-randvalue` (and `probe-cutoffs`), the `p
 
 **Correctness switch.** By default the CPU reference is skipped: the benchmark prints `SKIP_VERIFY` (never PASS) and exits 0, so ctest, `tools/inputs` and `tools/timing` never run it and nothing falls back to it. `HPCPERF_CPU_REFERENCE=1` runs it (offline only; `HPCPERF_SKIP_VERIFY=1` still forces the skip); `HPCPERF_GOLDEN_DUMP=<dir>` captures the outputs ([tools/golden/hpcperf_golden.h](../../tools/golden/hpcperf_golden.h)).
 
-**Measurement markers.** The region of interest `tools/timing` measures is marked with `hpcperf_roi.h` in `cuda/main.cu` and the HIP port: the timed repetition loop. Pure insertions; a no-op unless measuring, so ctest is unaffected. Placement rule: [tools/timing/roi/README.md](../../tools/timing/roi/README.md).
+**Measurement markers.** One ROI entry (Level 1 rule), in `cuda/main.cu` (`hip/main.cpp` the same): before `HPCPERF_ROI_BEGIN_SYNC` only `compression`, `bvc`, `p_new` (zeros), `e_old`, `vnewc` and four scalars (the probe data with `--probe` / `--probe-cutoffs`), generated in host memory, the two poisoned result buffers and `cudaFree(0)` (device context); inside exactly `impl_run(in, out)` -- the device allocation and upload of the five arrays, the `reps` repetitions of the two kernels, `cudaGetLastError` and `cudaDeviceSynchronize`, and the copy-back of `p_new` and `bvc`; nothing is excluded. After `HPCPERF_ROI_END_SYNC`: a device-error check, `impl_release()` (device frees), the golden capture of `bvc` and `p_new`, then `SKIP_VERIFY` -- or, only with `HPCPERF_CPU_REFERENCE=1`, the CPU reference and PASS/FAIL. Every runtime call of `impl_run` is wrapped in `GPU_CHECK` (prints `GPU error ...` and exits 1) and the driver checks `cudaDeviceSynchronize` / `cudaGetLastError` after the ROI, so a failed allocation, copy or launch exits 1. A no-op unless measuring, so ctest is unaffected. Placement rule: [tools/timing/roi/README.md](../../tools/timing/roi/README.md).
 
 ## LOC
 
-CUDA: 216 (2 source files, cloc, cuda/ + common/)
-HIP: 216
+CUDA: 301 (4 source files, cuda/ + common/: driver `main.cu` 95, `common/rp_common.hpp` 120, `impl/impl.h` 23, `impl/default.cu` 63; non-blank non-comment lines, recounted 2026-11-24 after the driver / implementation split -- method in level1/README.md)
+HIP: 301 (4 source files, hip/ + common/; same split)
+
+## Size tiers (Level 1, 2026-11-24)
+
+The registered performance inputs are three size tiers s / m / l of the task (device footprint targets 8 / 64 / 192 MiB; rule and schema: [tools/inputs/README.md](../../tools/inputs/README.md) "Size tiers"). They replaced the earlier performance inputs on 2026-11-24; correctness-probe inputs are unchanged.
+
+- basis: footprint; scaled: size
+- fixed: reps 1 (pure repetition: p_new is recomputed from the same compression, bvc, e_old, vnewc -- cuda/impl/default.cu:68)
+- footprint: footprint = 5 arrays x 8 B x size
+- default input: `size1700000-r1`
+
+| id | tier | params | footprint (MiB) |
+|---|---|---|--:|
+| `size210000-r1` | s | size 210000, reps 1 | 8.0 |
+| `size1700000-r1` | m | size 1700000, reps 1 | 64.8 |
+| `size5000000-r1` | l | size 5000000, reps 1 | 190.7 |

@@ -9,34 +9,45 @@ entry:
   kind: binary
   path: build/srad_v1/cuda/srad_v1_cuda
 timing:
-  scope: 'upstream''s own stage timer for the COMPUTE stage (all SRAD iterations: prepare/reduce/srad/srad2 kernels;
-    cuda/main.cu time7 -> time8): host wall clock WITHOUT a device synchronize -- it is complete only because every
-    iteration blocks on the cudaMemcpy of the two sums; it starts after the asynchronous extract launch and stops before
-    the last iteration''s srad/srad2 finish (B200, 2026-10-27: 0.27-0.31 ms less than the synchronized tools/timing ROI,
-    which also covers extract and compress). A variant without the per-iteration host round-trip would be timed as
-    launch overhead only, so candidates are timed with tools/timing (synchronized ROI), not with this line; setup,
-    image I/O and transfers are separate stages'
-  kind: total
-  unit: s
-  regex: '^\s*(?P<value>[0-9.]+) s,\s+[0-9.]+ % : COMPUTE$'
-  select: only
+  kind: roi
+  scope: 'the ROI log (tools/timing/roi): the one entry cuda/main.cu opens around impl_run (cuda/impl/default.cu), from
+    the image read and resized to Nr x Nc in host memory to the filtered image in host memory -- the neighbour index
+    tables, device allocation, the uploads, extract, the niter SRAD iterations (prepare, the reduction levels, the two
+    sums copied to the host, the host statistics, srad, srad2), compress, the copy-back (Level 1 rule)'
+  reason: 'upstream''s stage-timing table (get_time, ''Time spent in different stages'', the COMPUTE line formerly read
+    here: a host wall clock without a device synchronize) was removed with the driver / implementation split
+    (2026-11-24); the measured time is the ROI'
 baseline:
   method: 'no PASS line; the output image against the frozen B200 golden reference (`check:` / `golden:` below);
     verify.py (numpy float32 re-implementation) runs only once, offline, to validate that reference (tools/golden make)'
   reference: reference/<input_id>.json (frozen golden reference; tools/golden)
   quantities:
-  - name: total_time_line
+  # the former quantity total_time_line ('Total time:' of upstream's stage-timing table) went with the table
+  # (2026-11-24). The registry needs one quantity: the program's own failure lines on stdout (the wrong-argument
+  # message, which upstream follows with exit 0, and checkCUDAError's 'Cuda error: <step>: ...'), diagnostic only.
+  - name: error_marker
     role: diagnostic
-    regex: '^Total time:'
+    regex: '^(ERROR: wrong number of arguments|Cuda error: )'
     compare:
-      rule: present
+      rule: absent
 coverage:
   status: MULTI_INPUT
-  reason: the upstream image at three iteration counts (the image size is fixed by the only upstream input file)
+  reason: three size tiers s / m / l (Level 1, 2026-11-24; tools/inputs/README.md "Size tiers")
+tiers:
+  basis: footprint
+  scaled:
+  - rows
+  - cols
+  fixed: iterations 100 (the diffusion steps, upstream default), lambda 0.5, the image data/image.pgm (resized to rows x
+    cols by upstream's resize)
+  note: footprint ~ 32 B x rows x cols (image, 4 derivatives, c, 2 reduction buffers) + index tables; upstream's 502:458
+    aspect
 inputs:
 - id: iter100
   case: srad-v1-image
   variant: default
+  tier: s
+  footprint_bytes: 7364992
   source:
     kind: upstream-file
     upstream:
@@ -54,64 +65,71 @@ inputs:
   - '502'
   - '458'
   - level1/srad_v1/data/image.pgm
+  files:
+  - data/image.pgm
   runtime_config:
     gpus: 1
   build_config: null
+  input_form: file
   backends_validated:
   - cuda
-  files:
-  - data/image.pgm
-  input_form: file
-- id: iter500
+- id: img1516x1384-iter100
   case: srad-v1-image
-  variant: steps
+  variant: size
+  tier: m
+  footprint_bytes: 67163808
   source:
     kind: derived
-    derivation: 500 SRAD iterations on the upstream image
+    derivation: 'Level 1 size tier m: upstream rows / cols arguments (the image resized to 1516 x 1384)'
+    upstream:
+      repo: HPC-FAIR/rodinia_3.1
+      version: 366b283456506ef2fe2c2b7dc5e83e941ffc5524
+      path: upstream rows / cols arguments (the image resized to 1516 x 1384)
   params:
-    iterations: 500
+    iterations: 100
     lambda: 0.5
-    rows: 502
-    cols: 458
+    rows: 1516
+    cols: 1384
   args:
-  - '500'
+  - '100'
   - '0.5'
-  - '502'
-  - '458'
+  - '1516'
+  - '1384'
   - level1/srad_v1/data/image.pgm
+  files: &id001
+  - data/image.pgm
   runtime_config:
     gpus: 1
   build_config: null
-  backends_validated:
-  - cuda
-  files:
-  - data/image.pgm
-  input_form: file
-- id: iter2000
+  backends_validated: []
+- id: img2626x2396-iter100
   case: srad-v1-image
-  variant: steps
+  variant: size
+  tier: l
+  footprint_bytes: 201380848
   source:
     kind: derived
-    derivation: 2000 iterations
+    derivation: 'Level 1 size tier l: upstream rows / cols arguments (the image resized to 2626 x 2396)'
+    upstream:
+      repo: HPC-FAIR/rodinia_3.1
+      version: 366b283456506ef2fe2c2b7dc5e83e941ffc5524
+      path: upstream rows / cols arguments (the image resized to 2626 x 2396)
   params:
-    iterations: 2000
+    iterations: 100
     lambda: 0.5
-    rows: 502
-    cols: 458
+    rows: 2626
+    cols: 2396
   args:
-  - '2000'
+  - '100'
   - '0.5'
-  - '502'
-  - '458'
+  - '2626'
+  - '2396'
   - level1/srad_v1/data/image.pgm
+  files: *id001
   runtime_config:
     gpus: 1
   build_config: null
-  backends_validated:
-  - cuda
-  files:
-  - data/image.pgm
-  input_form: file
+  backends_validated: []
 - id: probe-edges-n20
   purpose: correctness-probe
   probe_basis: >-

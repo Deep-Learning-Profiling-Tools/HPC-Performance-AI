@@ -1,12 +1,16 @@
+// adam: the frozen DRIVER (HeCBench adam-cuda). It generates upstream's vectors in host memory, creates the device
+// context and times one call of the implementation (cuda/impl/default.cu, interface cuda/impl/impl.h) as the region
+// of interest; then the device-error check, the golden capture, the optional CPU reference check and the prints.
 #include "hpcperf_roi.h"
 #include "hpcperf_golden.h"
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <math.h>
-#include <cuda.h>
-#include <chrono>
+#include <cuda_runtime.h>
 #include <random>
 #include "reference.h"
+#include "impl/impl.h"
 
 // HPC-Performance-AI correctness switch. The host-side CPU reference below runs ONLY on an
 // explicit offline request (HPCPERF_CPU_REFERENCE=1; tools/golden/hpcperf_golden.py make uses it
@@ -18,44 +22,6 @@ static bool hpcperf_skip_verify() {
   return !hpcperf_cpu_reference_enabled();
 }
 
-
-template <typename T, typename G>
-__global__
-void adam (
-        T* __restrict__ p,
-        T* __restrict__ m,
-        T* __restrict__ v,
-  const G* __restrict__ g,
-  const float b1,
-  const float b2,
-  const float eps,
-  const float grad_scale,
-  const float step_size,
-  const int time_step,
-  const size_t vector_size,
-  adamMode_t mode,
-  const float decay)
-{
-  const size_t i = blockIdx.x * blockDim.x + threadIdx.x;
-  const size_t totThreads = gridDim.x*blockDim.x;
-
-  for (size_t j = i; j < vector_size; j += totThreads) {
-    for (int t = 1; t <= time_step; t++) {
-      T scaled_grad = g[j]/grad_scale;
-      m[j] = b1*m[j] + (1.f-b1)*scaled_grad;
-      v[j] = b2*v[j] + (1.f-b2)*scaled_grad*scaled_grad;
-      float m_corrected = m[j] / (1.f-powf(b1, t));
-      float v_corrected = v[j] / (1.f-powf(b2, t));
-      float denom;
-      if (mode == ADAM_MODE_0)
-        denom = sqrtf(v_corrected + eps);
-      else // Mode 1
-        denom = sqrtf(v_corrected) + eps;
-      float update = (m_corrected/denom) + (decay*p[j]);
-      p[j] -= (step_size*update);
-    }
-  }
-}
 
 int main(int argc, char* argv[])
 {
@@ -75,6 +41,9 @@ int main(int argc, char* argv[])
   float *g = (float*) malloc (size_bytes);
   float *p = (float*) malloc (size_bytes);
   float *r = (float*) malloc (size_bytes);
+  // the result buffer, separate from the input p (upstream copied the result back into p): poisoned (all-ones bytes,
+  // NaN) before the ROI (tools/golden), so an implementation that does not write it fails the check instead of passing
+  float *p_out = (float*) malloc (size_bytes);
 
   std::mt19937 gen(19937);
   std::uniform_real_distribution<float> dist(0, 1);
@@ -85,21 +54,7 @@ int main(int argc, char* argv[])
     r[i] = p[i] = dist(gen);
   }
 
-  float *d_m, *d_v, *d_g, *d_p;
-
-  cudaMalloc((void**)&d_m, size_bytes);
-  cudaMemcpy(d_m, m, size_bytes, cudaMemcpyHostToDevice);
-
-  cudaMalloc((void**)&d_v, size_bytes);
-  cudaMemcpy(d_v, v, size_bytes, cudaMemcpyHostToDevice);
-
-  cudaMalloc((void**)&d_g, size_bytes);
-  cudaMemcpy(d_g, g, size_bytes, cudaMemcpyHostToDevice);
-
-  cudaMalloc((void**)&d_p, size_bytes);
-  cudaMemcpy(d_p, p, size_bytes, cudaMemcpyHostToDevice);
-
-  // Arbitrary constants
+  // Arbitrary constants (upstream's; the implementation gets them in Input, the CPU reference below uses them as well)
   const float step_size = 1e-3f;
   const float decay = 0.5f;
   const float beta1 = 0.9f;
@@ -107,42 +62,23 @@ int main(int argc, char* argv[])
   const float eps = 1e-8f;
   const float grad_scale = 256.f;
 
-  const int threadsPerBlock = 256;
-  const dim3 grids ((vector_size+threadsPerBlock-1) / threadsPerBlock);
-  const dim3 blocks (threadsPerBlock);
-
   adamMode_t mode = ADAM_MODE_0;
 
-  cudaDeviceSynchronize();
-  auto start = std::chrono::steady_clock::now();
-  HPCPERF_ROI_BEGIN_SYNC();  // tools/timing ROI: this timed GPU region
+  memset(p_out, 0xFF, size_bytes);
+  Input in = {m, v, g, p, vector_size, time_step, repeat, beta1, beta2, eps, grad_scale, step_size, decay, mode};
+  Output out = {p_out};
 
-  for (int i = 0; i < repeat; i++) {
-    adam<float, float><<<grids, blocks>>> (
-      d_p, d_m, d_v, d_g,
-      beta1, beta2,
-      eps,
-      grad_scale,
-      step_size,
-      time_step,
-      vector_size,
-      mode,
-      decay);
-  }
-
-  cudaDeviceSynchronize();
-  HPCPERF_ROI_END_SYNC();
-  auto end = std::chrono::steady_clock::now();
-  auto time = std::chrono::duration_cast<std::chrono::nanoseconds>(end - start).count();
-  printf("Average kernel execution time %f (ms)\n", time * 1e-6f / repeat);
-
-  cudaMemcpy(p, d_p, size_bytes, cudaMemcpyDeviceToHost); 
-  hpcperf_golden_output("p", p, vector_size, "f32");   // tools/golden: the checked output
-
-  cudaFree(d_p);
-  cudaFree(d_m);
-  cudaFree(d_v);
-  cudaFree(d_g);
+  cudaFree(0);  // tools/timing: CUDA context (+ EAGER module load) before the ROI, input-independent
+  HPCPERF_ROI_BEGIN_SYNC();  // tools/timing ROI (Level 1 rule): one entry, the whole task of the implementation
+  impl_run(in, out);
+  HPCPERF_ROI_END_SYNC();  // tools/timing ROI: the checked result (p) is in host memory
+  // [HPC-Performance-AI fix] a failed run must not exit 0: the device calls of the implementation need not be checked
+  // (upstream's are not), so an allocation, launch or copy error may still be pending here
+  { cudaError_t hpcperf_err = cudaDeviceSynchronize();
+    if (hpcperf_err == cudaSuccess) hpcperf_err = cudaGetLastError();
+    if (hpcperf_err != cudaSuccess) { fprintf(stderr, "CUDA error: %s\n", cudaGetErrorString(hpcperf_err)); exit(1); } }
+  impl_release();
+  hpcperf_golden_output("p", p_out, vector_size, "f32");   // tools/golden: the checked output
 
   if (hpcperf_skip_verify()) {
     // default: the CPU reference (reference() re-runs the whole update on the host) is skipped;
@@ -166,11 +102,11 @@ int main(int argc, char* argv[])
   bool ok = true; 
   double cr = 0, cp = 0;
   for (int i = 0; i < vector_size; i++) {
-    if (fabsf(r[i] - p[i]) > 1e-3f) {
+    if (fabsf(r[i] - p_out[i]) > 1e-3f) {
       ok = false;
       break;
     }
-    cr += r[i]; cp += p[i];
+    cr += r[i]; cp += p_out[i];
   }
 
   printf("%s\n", ok ? "PASS" : "FAIL");
@@ -182,5 +118,6 @@ int main(int argc, char* argv[])
   free(v);
   free(g);
   free(r);
+  free(p_out);
   return 0;
 }

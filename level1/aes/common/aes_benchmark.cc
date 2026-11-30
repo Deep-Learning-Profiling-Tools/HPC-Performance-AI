@@ -33,16 +33,38 @@
 
 #include "aes_benchmark.h"
 #include "hpcperf_golden.h"
+#include "hpcperf_pyrandom.h"  // HPC-Performance-AI (Level 1 size tiers): --gen
 #include <inttypes.h>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 
 void AesBenchmark::Initialize() {
-  LoadPlaintext();
+  if (gen_mib_ > 0) {
+    GeneratePlaintext();  // HPC-Performance-AI (Level 1 size tiers): --gen, in memory instead of the -i file
+  } else {
+    LoadPlaintext();
+  }
 
   LoadKey();
 
-  InitiateCiphertext(&ciphertext_);
+  // [HPC-Performance-AI fix] size guard, before the ROI: the backends launch (text_length_ / 16) / 64 blocks
+  // (truncating) of 64 threads, one 16-byte AES block per thread, with 32-bit byte offsets (tid * 16 + i). A
+  // plaintext that is empty, not a multiple of 64 * 16 = 1024 bytes, or longer than 4 GiB would be encrypted only
+  // in part (or not launch at all) without any error -- refuse it.
+  if (text_length_ == 0 || text_length_ % (16 * 64) != 0 || text_length_ > (uint64_t{1} << 32)) {
+    fprintf(stderr, "error: the plaintext has %" PRIu64 " bytes; it must be a non-zero multiple of 1024 bytes "
+                    "(64 threads x 16-byte AES blocks per thread block) of at most 4 GiB\n", text_length_);
+    exit(2);
+  }
+
+  // HPC-Performance-AI (driver / implementation split): the result buffer, allocated before the ROI and poisoned
+  // (all-ones bytes; tools/golden) so that an implementation that does not write it fails the golden check instead
+  // of passing on stale memory. Upstream filled it with a copy of the plaintext inside the timed region
+  // (InitiateCiphertext), which the GPU run overwrote completely; Verify still uses InitiateCiphertext for its CPU
+  // copy.
+  ciphertext_ = reinterpret_cast<uint8_t *>(malloc(text_length_));
+  memset(ciphertext_, 0xFF, text_length_);
 }
 
 void AesBenchmark::LoadPlaintext() {
@@ -71,6 +93,24 @@ void AesBenchmark::LoadPlaintext() {
   fclose(input_file);
 }
 
+// HPC-Performance-AI (Level 1 size tiers, 2026-11-24): the plaintext generated in host memory (before the device
+// context and the ROI) with the content model of data/gen_input.py, the configure-time generator of the plaintext
+// files: gen_mib_ MiB, each byte random.Random(gen_seed_).randrange(256) in order (common/hpcperf_pyrandom.h is
+// CPython's generator). The bytes are those of the hex file gen_input.py writes for the same size and seed
+// (input_4MB.hex = --gen 4 20260835, input_16MB.hex = --gen 16 20260847), without the hex text round trip.
+void AesBenchmark::GeneratePlaintext() {
+  text_length_ = static_cast<uint64_t>(gen_mib_) << 20;
+  plaintext_ = reinterpret_cast<uint8_t *>(malloc(text_length_));
+  if (!plaintext_) {
+    fprintf(stderr, "error: cannot allocate %" PRIu64 " bytes for the generated plaintext\n", text_length_);
+    exit(1);
+  }
+  HpcperfPyRandom rng(gen_seed_);
+  for (uint64_t i = 0; i < text_length_; i++) {
+    plaintext_[i] = static_cast<uint8_t>(rng.randbelow(256));
+  }
+}
+
 void AesBenchmark::LoadKey() {
   FILE *key_file = fopen(key_file_name_.c_str(), "r");
   if (!key_file) {
@@ -95,32 +135,8 @@ void AesBenchmark::InitiateCiphertext(uint8_t **ciphertext) {
   memcpy(*ciphertext, plaintext_, text_length_);
 }
 
-void AesBenchmark::DumpText(uint8_t *text) {
-  printf("Text: ");
-  for (uint64_t i = 0; i < text_length_; i++) {
-    printf("%02x ", text[i]);
-  }
-  printf("\n");
-}
-
-void AesBenchmark::DumpKey() {
-  printf("Key: ");
-  for (int i = 0; i < kKeyLengthInBytes; i++) {
-    printf("%02x ", key_[i]);
-  }
-  printf("\n");
-}
-
-void AesBenchmark::DumpExpandedKey() {
-  printf("Expanded key: ");
-  for (int i = 0; i < kExpandedKeyLengthInWords; i++) {
-    printf("\nword[%d]: %08x ", i, expanded_key_[i]);
-  }
-  printf("\n");
-}
-
 // tools/golden: the ciphertext Verify() compares byte-wise with the CPU AES reference
-// (written back by the last timed Run(); a no-op unless HPCPERF_GOLDEN_DUMP is set)
+// (the result of the implementation, captured by the driver after the ROI; a no-op unless HPCPERF_GOLDEN_DUMP is set)
 void AesBenchmark::CaptureGoldenOutputs() {
   hpcperf_golden_output("ciphertext", ciphertext_, text_length_, "u8");
 }
@@ -229,8 +245,6 @@ void AesBenchmark::MixColumnsOneWord(uint8_t *word) {
 }
 
 void AesBenchmark::ExpandKey() {
-  cpu_gpu_logger_->CPUOn();
-
   for (int i = 0; i < kKeyLengthInWords; i++) {
     expanded_key_[i] = BytesToWord(key_ + 4 * i);
   }
@@ -249,8 +263,6 @@ void AesBenchmark::ExpandKey() {
     }
     expanded_key_[i] = expanded_key_[i - kKeyLengthInWords] ^ temp;
   }
-
-  cpu_gpu_logger_->CPUOff();
 }
 
 void AesBenchmark::WordToBytes(uint32_t word, uint8_t *bytes) {
@@ -286,16 +298,6 @@ uint32_t AesBenchmark::SubWord(uint32_t word) {
 
   after_subword = BytesToWord(bytes);
   return after_subword;
-}
-
-void AesBenchmark::Summarize() {
-  printf("Plaintext: ");
-  DumpText(plaintext_);
-
-  DumpKey();
-
-  printf("Ciphertext: ");
-  DumpText(ciphertext_);
 }
 
 void AesBenchmark::Cleanup() {

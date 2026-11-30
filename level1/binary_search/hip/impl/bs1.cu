@@ -1,0 +1,62 @@
+// binary_search, implementation bs1 (bisection on [low, high) with high starting at n);
+// HeCBench bsearch-hip.
+// The whole task between the driver's ROI markers (hip/main.cu): device allocation, the uploads of a and z, the
+// `repeat` launches of kernel_BS over all zSize queries and the copy of the results back to the host. Upstream's
+// chrono timer, its synchronize and its "Average kernel execution time" print are gone (the driver's ROI is the
+// measured time); the kernel, its launch configuration (blocks of 256 threads) and the order of the device calls are
+// upstream's.
+#include "impl.h"
+#include <hip/hip_runtime.h>
+
+template <typename T>
+__global__ void
+kernel_BS (const T* __restrict__ acc_a,
+           const T* __restrict__ acc_z,
+            size_t* __restrict__ acc_r,
+           const size_t zSize,
+           const size_t n)
+{ 
+  size_t i = blockIdx.x*blockDim.x+threadIdx.x;
+  if (i >= zSize) return;
+  T z = acc_z[i];
+  size_t low = 0;
+  size_t high = n;
+  while (high - low > 1) {
+    size_t mid = low + (high - low)/2;
+    if (z < acc_a[mid])
+      high = mid;
+    else
+      low = mid;
+  }
+  acc_r[i] = low;
+}
+
+extern const char impl_version[] = "bs1";
+
+static Real_t* d_a;
+static Real_t* d_z;
+static size_t *d_r;
+
+void impl_run(const Input &in, Output &out)
+{
+  hipMalloc((void**)&d_a, sizeof(Real_t)*in.aSize);
+  hipMalloc((void**)&d_z, sizeof(Real_t)*in.zSize);
+  hipMalloc((void**)&d_r, sizeof(size_t)*in.zSize);
+  hipMemcpy(d_a, in.a, sizeof(Real_t)*in.aSize, hipMemcpyHostToDevice);
+  hipMemcpy(d_z, in.z, sizeof(Real_t)*in.zSize, hipMemcpyHostToDevice);
+
+  dim3 grids ((in.zSize + 255) / 256);
+  dim3 blocks (256);
+
+  for (int i = 0; i < in.repeat; i++)
+    kernel_BS<<<grids, blocks>>>(d_a, d_z, d_r, in.zSize, in.n);
+
+  hipMemcpy(out.r, d_r, sizeof(size_t)*in.zSize, hipMemcpyDeviceToHost);
+}
+
+void impl_release()
+{
+  hipFree(d_a);
+  hipFree(d_z);
+  hipFree(d_r);
+}

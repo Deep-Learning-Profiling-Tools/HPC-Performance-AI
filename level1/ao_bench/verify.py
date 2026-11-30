@@ -20,9 +20,16 @@ exe, iters = sys.argv[1], sys.argv[2]
 reference = sys.argv[sys.argv.index("--reference") + 1] if "--reference" in sys.argv else None
 
 def run_once():
+    # [HPC-Performance-AI fix] never check a stale ao.ppm (an earlier run's image): remove it before the run and
+    # fail when the run did not write a new one
+    if os.path.lexists("ao.ppm"):
+        os.remove("ao.ppm")
     r = subprocess.run([exe, iters], capture_output=True, text=True)
     if r.returncode != 0:
         print(f"FAIL: benchmark exited with {r.returncode}\n{r.stdout}{r.stderr}")
+        sys.exit(1)
+    if not os.path.isfile("ao.ppm"):
+        print("FAIL: the benchmark exited 0 but did not write ao.ppm")
         sys.exit(1)
     return open("ao.ppm", "rb").read()
 

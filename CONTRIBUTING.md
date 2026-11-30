@@ -37,7 +37,7 @@ Adding or updating a Level 1 benchmark:
 
 ```text
 level1/bfs
-level1/spmv
+level1/lud
 level1/murmurhash3
 level1/hotspot-hip
 ```
@@ -74,7 +74,7 @@ Bug fixes:
 
 ```text
 fix/bfs-validation
-fix/spgemm-input
+fix/pathfinder-input
 ```
 
 Documentation:
@@ -165,7 +165,7 @@ level1/bfs-hip
 ```
 
 for adding HIP support to BFS rather than combining unrelated changes to BFS,
-SpMV, the environment setup, and documentation in the same pull request.
+LUD, the environment setup, and documentation in the same pull request.
 
 A pull request should briefly describe:
 
@@ -198,6 +198,15 @@ For Level 1 CUDA benchmarks, the usual validation is:
 
 ```bash
 source hpcperf_env.sh
+
+# once per clone, for a benchmark with frozen references (level1/<benchmark>/reference/):
+# its ctest compares with them, and their raw bytes live in the golden store, not in
+# git -- without the store the check FAILs with "golden blob ... missing"
+# (tools/golden/DISTRIBUTION.md). Until the bundles are published, fetch from the
+# maintainer's staging directory (or a filled cache) instead; a plain fetch then exits 4:
+#   python3 tools/golden/golden_artifacts.py fetch --from "$HPCPERF_ARTIFACT_STAGING/golden" level1/<benchmark>
+python3 tools/golden/golden_artifacts.py fetch level1/<benchmark>
+python3 tools/golden/golden_artifacts.py verify level1/<benchmark>
 
 cmake -S level1/<benchmark> \
       -B build/<benchmark>/cuda \

@@ -4,24 +4,23 @@ schema: hpcperf-inputs-1
 benchmark: ao_bench
 level: 1
 selector: null
-default_input: iter100
+default_input: w1664-h1664-iter1
 entry:
   kind: binary
   path: build/ao_bench/cuda/ao_bench_cuda
 timing:
-  scope: the benchmark's own timer around the rendering kernel, averaged over `iterations` renders of the fixed
-    256x256 scene (main_compute = average x iterations)
-  kind: per_iteration
-  unit: us
-  regex: '^Average kernel time: (?P<value>[0-9.eE+-]+) usec\.'
-  select: only
-  work:
-    key: iterations
-    offset: 0
+  kind: roi
+  scope: 'the ROI log (tools/timing/roi): the one entry cuda/main.cu opens around impl_run (cuda/impl/default.cu),
+    from the scene in host memory to the image of the last render in host memory -- the `iterations` renders, each
+    allocating the device image and spheres, uploading the spheres, launching the render kernel, copying the image
+    back and freeing (Level 1 rule)'
+  reason: 'upstream''s chrono timer around the render kernel (''Average kernel time'') was removed when the program was
+    split into a frozen driver and an implementation (2026-11-24); the measured time is the ROI'
 baseline:
-  method: no built-in check; ctest's verify.py checks the PPM structure and run-to-run byte identity (not wired
-    into the registry)
-  reference: this build's first measured run (self baseline); see method
+  method: no check in the binary; the registry's `check:` below (check_ppm.py) compares ao.ppm byte for byte with
+    the frozen reference image hash; ctest's verify.py also checks the PPM structure, non-degeneracy and run-to-run
+    byte identity, then runs the same check_ppm.py comparison (--reference)
+  reference: reference/iter100.sha256 (frozen B200 image hash, provenance in reference/iter100.sha256.txt)
   quantities:
   - name: ppm_written
     role: diagnostic
@@ -29,34 +28,68 @@ baseline:
     compare:
       rule: present
 coverage:
-  status: SINGLE_INPUT
-  reason: the only runtime parameter is the number of renders of the same fixed scene (a repetition count); image
-    size and scene are compile-time constants upstream
+  status: MULTI_INPUT
+  reason: 'three size tiers s / m / l (Level 1, 2026-11-24)'
+tiers:
+  basis: footprint
+  scaled: [width, height]
+  fixed: 'iterations 1 (pure repetition: each render() allocates, renders the same fixed scene into the whole image with
+    the per-pixel RNG seeded by the pixel index, copies it back and frees -- cuda/impl/default.cu:323-325, :243, :298-319;
+    the result is the last render''s image); nsubsamples 2 (upstream''s NSUBSAMPLES, cuda/main.cu:15, not an
+    argument); scene: upstream''s three spheres and plane (cuda/main.cu:17-42)'
+  note: 'footprint = 3 x width x height (the RGB image, unsigned char) + 3 x 16 (the spheres) bytes
+    (cuda/impl/default.cu:303-306). Square images like upstream''s 256 x 256, each side a multiple of the 16 x 16
+    thread block (cuda/impl/default.cu:15, :309): 1664, 4736, 8192 (8192^2 x 3 = 192 MiB). The image size is a driver
+    argument since 2026-11-24 (upstream: the compile-time WIDTH x HEIGHT, still the default without it); the kernel
+    indexes the image with int, so the driver refuses 3 x width x height > INT_MAX (cuda/main.cu:83-90)'
 inputs:
-- id: iter100
+- id: w1664-h1664-iter1
   case: ambient-occlusion-render
-  variant: default
+  variant: size
+  tier: s
+  footprint_bytes: 8306736
   source:
-    kind: upstream-parameterized
-    upstream:
-      repo: ORNL/HeCBench
-      version: 23714d9980070bc5543e99c11fd93ee6f79c6947
-      path: 'src/aobench-cuda Makefile run: ./main 100 (= ctest)'
-  params:
-    iterations: 100
-    image: 256x256 (compile-time)
-  args:
-  - '100'
-  runtime_config:
-    gpus: 1
+    kind: derived
+    derivation: 'Level 1 size tier s (device footprint ~8 MiB): upstream''s scene rendered into a 1664 x 1664 image (upstream''s square aspect of 256 x 256) through the driver''s <width> <height> arguments; iterations 1 (one render, pure repetition)'
+    upstream: {repo: ORNL/HeCBench, version: 23714d9980070bc5543e99c11fd93ee6f79c6947, path: 'src/aobench-cuda: ./main <iterations> (Makefile run: ./main 100; image WIDTH x HEIGHT = 256 x 256, compile-time)'}
+  params: {width: 1664, height: 1664, iterations: 1, nsubsamples: 2}
+  args: ['1', '1664', '1664']
+  runtime_config: {gpus: 1}
   build_config: null
-  backends_validated:
-  - cuda
+  backends_validated: []
+- id: w4736-h4736-iter1
+  case: ambient-occlusion-render
+  variant: size
+  tier: m
+  footprint_bytes: 67289136
+  source:
+    kind: derived
+    derivation: 'Level 1 size tier m (device footprint ~64 MiB): upstream''s scene rendered into a 4736 x 4736 image (upstream''s square aspect of 256 x 256) through the driver''s <width> <height> arguments; iterations 1 (one render, pure repetition)'
+    upstream: {repo: ORNL/HeCBench, version: 23714d9980070bc5543e99c11fd93ee6f79c6947, path: 'src/aobench-cuda: ./main <iterations> (Makefile run: ./main 100; image WIDTH x HEIGHT = 256 x 256, compile-time)'}
+  params: {width: 4736, height: 4736, iterations: 1, nsubsamples: 2}
+  args: ['1', '4736', '4736']
+  runtime_config: {gpus: 1}
+  build_config: null
+  backends_validated: []
+- id: w8192-h8192-iter1
+  case: ambient-occlusion-render
+  variant: size
+  tier: l
+  footprint_bytes: 201326640
+  source:
+    kind: derived
+    derivation: 'Level 1 size tier l (device footprint ~192 MiB): upstream''s scene rendered into a 8192 x 8192 image (upstream''s square aspect of 256 x 256) through the driver''s <width> <height> arguments; iterations 1 (one render, pure repetition)'
+    upstream: {repo: ORNL/HeCBench, version: 23714d9980070bc5543e99c11fd93ee6f79c6947, path: 'src/aobench-cuda: ./main <iterations> (Makefile run: ./main 100; image WIDTH x HEIGHT = 256 x 256, compile-time)'}
+  params: {width: 8192, height: 8192, iterations: 1, nsubsamples: 2}
+  args: ['1', '8192', '8192']
+  runtime_config: {gpus: 1}
+  build_config: null
+  backends_validated: []
 check:
   # The rendered image (ao.ppm, written into the run directory) against the image the unoptimized reference build of
   # this repository rendered for the same input: exact bytes (deterministic per-pixel RNG, verify.py). The reference
-  # hash lives in reference/iter100.sha256 with its provenance sidecar; it is captured once from the reference build
-  # (correctness_runs2.sh) -- until then the check fails with "no reference image hash". A per-channel tolerance for a
+  # hash lives in reference/iter100.sha256 with its provenance sidecar (captured once from the reference build,
+  # 2026-09-29; without the file the check fails with "no reference image hash"). A per-channel tolerance for a
   # candidate that reorders floating-point work is not established (decision).
   kind: post_run
   outputs: ['{run_dir}/ao.ppm']

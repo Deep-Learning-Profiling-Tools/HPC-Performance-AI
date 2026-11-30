@@ -4,20 +4,17 @@ schema: hpcperf-inputs-1
 benchmark: adam
 level: 1
 selector: null
-default_input: n10000-t200
+default_input: n524288-t200
 entry:
   kind: binary
   path: build/adam/cuda/adam_cuda
 timing:
-  scope: the benchmark's own timer around the Adam update kernel, averaged over `repeat` launches (main_compute
-    = average x repeat); allocation, H2D/D2H and the CPU reference are outside
-  kind: per_iteration
-  unit: ms
-  regex: ^Average kernel execution time (?P<value>[0-9.eE+-]+) \(ms\)
-  select: only
-  work:
-    key: repeat
-    offset: 0
+  kind: roi
+  scope: 'the ROI log (tools/timing/roi): the one entry cuda/main.cu opens around impl_run (cuda/impl/default.cu),
+    from the generated m, v, g and p in host memory to p in host memory -- device allocation, the uploads, the
+    `repeat` launches of the Adam kernel (time_step steps each), the copy-back of p (Level 1 rule)'
+  reason: 'upstream''s chrono timer around the launches (''Average kernel execution time'') was removed when the
+    program was split into a frozen driver and an implementation (2026-11-24); the measured time is the ROI'
 baseline:
   method: 'the output p against the frozen B200 golden reference (`check:` / `golden:` below); the upstream
     CPU reference (reference.h) runs only once, offline, to validate that reference (tools/golden make)'
@@ -51,65 +48,81 @@ check:
   covers: all
 coverage:
   status: MULTI_INPUT
-  reason: upstream run line plus two larger vector sizes through the benchmark's own size parameter
+  reason: three size tiers s / m / l (Level 1, 2026-11-24; tools/inputs/README.md "Size tiers")
+tiers:
+  basis: footprint
+  scaled:
+  - vector_size
+  fixed: 'time_steps 200 and repeat 100 (accumulating: every one of the repeat launches updates m, v and p in place -- cuda/impl/default.cu:70;
+    owner decision 2026-11-24)'
+  note: footprint = 16 B x vector_size (m, v, g, p floats)
 inputs:
-- id: n10000-t200
+- id: n524288-t200
   case: adam-update
-  variant: default
+  variant: size
+  tier: s
+  footprint_bytes: 8388608
   source:
     kind: upstream-parameterized
     upstream:
       repo: ORNL/HeCBench
       version: 23714d9980070bc5543e99c11fd93ee6f79c6947
-      path: 'src/adam-cuda Makefile run: ./main 10000 200 100 (= ctest)'
+      path: 'upstream vector-size argument: 524288'
   params:
-    vector_size: 10000
+    vector_size: 524288
     time_steps: 200
     repeat: 100
   args:
-  - '10000'
+  - '524288'
   - '200'
   - '100'
   runtime_config:
     gpus: 1
   build_config: null
-  backends_validated:
-  - cuda
-- id: n100000-t200
+  backends_validated: []
+- id: n4194304-t200
   case: adam-update
   variant: size
+  tier: m
+  footprint_bytes: 67108864
   source:
-    kind: derived
-    derivation: vector size (positional parameter 1) x10; time steps and repeat unchanged
+    kind: upstream-parameterized
+    upstream:
+      repo: ORNL/HeCBench
+      version: 23714d9980070bc5543e99c11fd93ee6f79c6947
+      path: 'upstream vector-size argument: 4194304'
   params:
-    vector_size: 100000
+    vector_size: 4194304
     time_steps: 200
     repeat: 100
   args:
-  - '100000'
+  - '4194304'
   - '200'
   - '100'
   runtime_config:
     gpus: 1
   build_config: null
-  backends_validated:
-  - cuda
-- id: n1000000-t200
+  backends_validated: []
+- id: n12582912-t200
   case: adam-update
   variant: size
+  tier: l
+  footprint_bytes: 201326592
   source:
-    kind: derived
-    derivation: vector size x100
+    kind: upstream-parameterized
+    upstream:
+      repo: ORNL/HeCBench
+      version: 23714d9980070bc5543e99c11fd93ee6f79c6947
+      path: 'upstream vector-size argument: 12582912'
   params:
-    vector_size: 1000000
+    vector_size: 12582912
     time_steps: 200
     repeat: 100
   args:
-  - '1000000'
+  - '12582912'
   - '200'
   - '100'
   runtime_config:
     gpus: 1
   build_config: null
-  backends_validated:
-  - cuda
+  backends_validated: []

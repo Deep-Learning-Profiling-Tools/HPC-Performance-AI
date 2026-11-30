@@ -4,20 +4,18 @@ schema: hpcperf-inputs-1
 benchmark: murmurhash3
 level: 1
 selector: null
-default_input: k100000
+default_input: k40000-r1
 entry:
   kind: binary
   path: build/murmurhash3/cuda/murmurhash3_cuda
 timing:
-  scope: the benchmark's own timer around the hash kernel averaged over `repeat` launches (main_compute = average
-    x repeat)
-  kind: per_iteration
-  unit: s
-  regex: ^Average kernel execution time (?P<value>[0-9.eE+-]+) \(s\)
-  select: only
-  work:
-    key: repeat
-    offset: 0
+  kind: roi
+  scope: 'the ROI log (tools/timing/roi): the one entry cuda/main.cu opens around impl_run (cuda/impl/default.cu),
+    from the generated keys in host memory to the hashes in host memory -- the packing of the keys into one byte
+    array with an offset array, device allocation, the uploads, the `repeat` launches of the hash kernel, the
+    copy-back (Level 1 rule); nothing is excluded'
+  reason: 'upstream''s chrono timer around the launches (''Average kernel execution time'') was removed when the
+    program was split into a frozen driver and an implementation (2026-11-24); the measured time is the ROI'
 baseline:
   method: 'the 128-bit hashes against the frozen B200 golden reference (`check:` / `golden:` below); the upstream host
     MurmurHash3_x64_128 reference (cuda/murmurhash3.cu) runs only once, offline, to validate that reference (tools/golden
@@ -53,63 +51,77 @@ check:
   covers: all
 coverage:
   status: MULTI_INPUT
-  reason: upstream run line plus two larger key counts
+  reason: three size tiers s / m / l (Level 1, 2026-11-24; tools/inputs/README.md "Size tiers")
+tiers:
+  basis: footprint
+  scaled:
+  - keys
+  fixed: 'repeat 1 (pure repetition: every launch hashes the same keys -- cuda/impl/default.cu:183)'
+  note: footprint = the packed key bytes (lengths rand() % 10000 after srand(3)) + 24 B x keys
 inputs:
-- id: k100000
+- id: k1700-r1
   case: murmurhash3-128
-  variant: default
+  variant: size
+  tier: s
+  footprint_bytes: 8533389
   source:
-    kind: upstream-parameterized
+    kind: derived
+    derivation: 'Level 1 size tier s: upstream key-count argument: 1700 keys; repeat 1 (one pass)'
     upstream:
       repo: ORNL/HeCBench
       version: 23714d9980070bc5543e99c11fd93ee6f79c6947
-      path: 'src/murmurhash3-cuda Makefile run: ./main 100000 100 (= ctest)'
+      path: 'upstream key-count argument: 1700 keys; repeat 1 (one pass)'
   params:
-    keys: 100000
-    repeat: 100
+    keys: 1700
+    repeat: 1
   args:
-  - '100000'
-  - '100'
+  - '1700'
+  - '1'
   runtime_config:
     gpus: 1
   build_config: null
-  backends_validated:
-  - cuda
-- id: k200000
+  backends_validated: []
+- id: k13000-r1
   case: murmurhash3-128
   variant: size
+  tier: m
+  footprint_bytes: 65468013
   source:
     kind: derived
-    derivation: >-
-      keys x2. The port draws every key length as rand() % 10000 (mean ~5,000 bytes) and stores the key
-      offsets as uint32_t, so the concatenated key buffer must stay below 4 GiB (about 850,000 keys):
-      the x10 size (1,000,000 keys, ~5 GB) segfaults during the host copy; that attempt is kept in the
-      rollout measurements as an unregistered record (k1000000).
+    derivation: 'Level 1 size tier m: upstream key-count argument: 13000 keys; repeat 1 (one pass)'
+    upstream:
+      repo: ORNL/HeCBench
+      version: 23714d9980070bc5543e99c11fd93ee6f79c6947
+      path: 'upstream key-count argument: 13000 keys; repeat 1 (one pass)'
   params:
-    keys: 200000
-    repeat: 100
+    keys: 13000
+    repeat: 1
   args:
-  - '200000'
-  - '100'
+  - '13000'
+  - '1'
   runtime_config:
     gpus: 1
   build_config: null
-  backends_validated:
-  - cuda
-- id: k400000
+  backends_validated: []
+- id: k40000-r1
   case: murmurhash3-128
   variant: size
+  tier: l
+  footprint_bytes: 201593935
   source:
     kind: derived
-    derivation: keys x4 (~2 GB of keys, half of the port's uint32 offset limit; see k200000)
+    derivation: 'Level 1 size tier l: upstream key-count argument: 40000 keys; repeat 1 (one pass)'
+    upstream:
+      repo: ORNL/HeCBench
+      version: 23714d9980070bc5543e99c11fd93ee6f79c6947
+      path: 'upstream key-count argument: 40000 keys; repeat 1 (one pass)'
   params:
-    keys: 400000
-    repeat: 100
+    keys: 40000
+    repeat: 1
   args:
-  - '400000'
-  - '100'
+  - '40000'
+  - '1'
   runtime_config:
     gpus: 1
   build_config: null
-  backends_validated:
-  - cuda
+  backends_validated: []

@@ -4,12 +4,19 @@
 // SPDX-License-Identifier: MIT
 // =============================================================
 
+// nbody: the frozen DRIVER's simulation class (HeCBench nbody-hip; with hip/main.cu). GSimulation::Start
+// initialises the particles in host memory, creates the device context and times one call of the implementation
+// (hip/impl/default.cu, interface hip/impl/impl.h: the kernels and the time-step loop) as the region of interest;
+// then the device-error check, the summary print and the golden capture of the kinetic energy and the final state.
+// Upstream's step and total timers, its GFLOPS statistics and their prints are gone: the ROI is the measured time.
 #include "hpcperf_roi.h"
 #include "hpcperf_golden.h"
+#include <cstring>
+#include <limits>
 #include <hip/hip_runtime.h>
 #include "GSimulation.hpp"
-#include "GSimulationKernels.hpp"
 #include "GSimulationCapture.hpp"
+#include "impl/impl.h"
 
 /* Default Constructor for the GSimulation class which sets up the default
  * values for number of particles, number of integration steps, time steo and
@@ -78,11 +85,12 @@ void GSimulation::InitMass() {
   }
 }
 
-/* This function does the simulation logic for Nbody */
+/* This function does the simulation logic for Nbody: the input, the ROI around the implementation, the result */
 void GSimulation::Start() {
-  RealType dt = get_tstep();
   int n = get_npart();
-  std::vector<RealType> energy(n, 0.f);
+  // [HPC-Performance-AI fix] host buffer of the final particle state (positions, velocities: checked outputs), filled
+  // by the implementation's copy-back at the end of the ROI below
+  std::vector<Particle> state(n);
   // allocate particles
   particles_.resize(n);
 
@@ -95,86 +103,33 @@ void GSimulation::Start() {
   PrintHeader();
 #endif
 
-  total_time_ = 0.;
+  // tools/golden: the results are poisoned (all-ones bytes / NaN) before the ROI, so an implementation that does not
+  // write them fails the check instead of passing on stale memory
+  memset((void*)state.data(), 0xFF, sizeof(Particle) * n);
+  Input in = {particles_.data(), n, get_nsteps(), get_tstep()};
+  Output out = {std::numeric_limits<RealType>::quiet_NaN(), state.data()};
 
-  constexpr float kSofteningSquared = 1e-3f;
-  // prevents explosion in the case the particles are really close to each other
-  constexpr float kG = 6.67259e-11f;
-  double gflops = 1e-9 * ((11. + 10.) * n * n + n * 19.);
-  int nf = 0;
-  double av = 0.0, dev = 0.0;
-
-  Particle *p;
-  hipMalloc((void**)&p, sizeof(Particle) * n);
-  hipMemcpyAsync(p, particles_.data(), sizeof(Particle) * n, hipMemcpyHostToDevice, 0);
-
-  RealType *e;
-  hipMalloc((void**)&e, sizeof(RealType) * n);
-  hipMemcpyAsync(e, energy.data(), sizeof(RealType) * n, hipMemcpyHostToDevice, 0);
-
-  dim3 grids((n+255)/256);
-  dim3 threads(256);
-
-  TimeInterval t0;
-  int nsteps = get_nsteps();
-  // Looping across integration steps
-  HPCPERF_ROI_BEGIN_SYNC();  // tools/timing ROI: all integration steps
-  for (int s = 1; s <= nsteps; ++s) {
-    TimeInterval ts0;
-
-    accelerate_particles<<<grids, threads>>>(p, n, kSofteningSquared, kG);
-    update_particles<<<grids, threads>>>(p, e, n, dt);
-    accumulate_energy<<<1,1>>>(e, n);
-
-    hipDeviceSynchronize();
-    double elapsed_seconds = ts0.Elapsed();
-
-    hipMemcpy(energy.data(), e, sizeof(RealType), hipMemcpyDeviceToHost);
-
-    kenergy_ = 0.5 * energy[0];
-    if ((s % get_sfreq()) == 0) {
-      nf += 1;
-#ifdef DEBUG
-      std::cout << " " << std::left << std::setw(8) << s << std::left
-                << std::setprecision(5) << std::setw(8) << s * get_tstep()
-                << std::left << std::setprecision(5) << std::setw(12)
-                << kenergy_ << std::left << std::setprecision(5)
-                << std::setw(12) << elapsed_seconds << std::left
-                << std::setprecision(5) << std::setw(12)
-                << gflops * get_sfreq() / elapsed_seconds << "\n";
-#endif
-      if (nf > 2) {
-        av += gflops * get_sfreq() / elapsed_seconds;
-        dev += gflops * get_sfreq() * gflops * get_sfreq() /
-               (elapsed_seconds * elapsed_seconds);
-      }
-    }
-  }  // end of the time step loop
-  HPCPERF_ROI_END_SYNC();
-  total_time_ = t0.Elapsed();
-  total_flops_ = gflops * get_nsteps();
-  av /= (double)(nf - 2);
-  // when nf = 3, deviation is 0 (N/A)
-  dev = (nf == 3) ? 0.0 : sqrt(dev / (double)(nf - 2) - av * av);
+  hipFree(0);  // tools/timing: device context before the ROI, input-independent
+  HPCPERF_ROI_BEGIN_SYNC();  // tools/timing ROI (Level 1 rule): one entry, the whole simulation of the implementation
+  impl_run(in, out);
+  HPCPERF_ROI_END_SYNC();  // tools/timing ROI: the kinetic energy of the last step and the final state are on the host
+  // [HPC-Performance-AI fix] a failed run must not exit 0: the implementation's device calls are unchecked (as
+  // upstream's), so an allocation, launch or copy error is still pending here
+  { hipError_t hpcperf_err = hipDeviceSynchronize();
+    if (hpcperf_err == hipSuccess) hpcperf_err = hipGetLastError();
+    if (hpcperf_err != hipSuccess) { fprintf(stderr, "HIP error: %s\n", hipGetErrorString(hpcperf_err)); exit(1); } }
+  impl_release();
+  kenergy_ = out.kenergy;
 
   std::cout << "\n";
   std::cout << "# Total Energy        : " << kenergy_ << "\n";
-  std::cout << "# Total Time (s)      : " << total_time_ << "\n";
-  std::cout << "# Average Performance : " << av << " +- " << dev << "\n";
   std::cout << "===============================\n";
   // tools/golden: the checked output -- the kinetic energy of the last step (the only quantity
-  // Verify() compares), after the timed loop
+  // Verify() compares), after the ROI
   hpcperf_golden_output("kenergy", &kenergy_, 1, "f32");
-  // tools/golden: the final particle state (positions, velocities), copied back from the device only when
-  // capturing (HPCPERF_GOLDEN_DUMP), after the timed loop and its timer
-  if (hpcperf_golden_active()) {
-    std::vector<Particle> state(n);
-    hipMemcpy(state.data(), p, sizeof(Particle) * n, hipMemcpyDeviceToHost);
+  // tools/golden: the final particle state (positions, velocities), from its host copy made at the end of the ROI
+  if (hpcperf_golden_active())
     hpcperf_capture_particle_state(state.data(), n, "pos", "vel");
-  }
-
-  hipFree(p);
-  hipFree(e);
 }
 
 #ifdef DEBUG

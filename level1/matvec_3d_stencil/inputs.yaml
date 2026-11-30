@@ -4,17 +4,20 @@ schema: hpcperf-inputs-1
 benchmark: matvec_3d_stencil
 level: 1
 selector: null
-default_input: size1000000
+default_input: size1400000-r1
 entry:
   kind: binary
   path: build/matvec_3d_stencil/cuda/matvec_3d_stencil_cuda
 timing:
-  kind: none
-  status: NEEDS_TIMING_SUPPORT
-  reason: the standalone port prints only PASS/FAIL; upstream RAJAPerf's kernel timer is not ported
+  kind: roi
+  scope: 'the ROI log (tools/timing/roi): the one entry cuda/main.cu opens around impl_run (cuda/impl/default.cu),
+    from the generated b, x, 14 stored coefficient arrays and real-zone list in host memory to b in host memory --
+    device allocation, the uploads, the `reps` launches, the copy-back (Level 1 rule)'
+  reason: 'the standalone port prints no timer (upstream RAJAPerf''s kernel timer is not ported); the measured time is
+    the ROI of the driver / implementation split (2026-11-24)'
 baseline:
   method: 'the output b against the frozen B200 golden reference (`check:` / `golden:` below); the added
-    driver''s upstream Base_Seq CPU reference (element-wise, rel tol 1e-10) runs only once, offline, to validate that
+    driver''s upstream Base_Seq CPU reference (element-wise, |gpu - cpu| / (1 + |cpu|) <= 1e-10) runs only once, offline, to validate that
     reference (tools/golden make)'
   reference: reference/<input_id>.json (frozen golden reference; tools/golden)
   quantities:
@@ -48,63 +51,77 @@ check:
   covers: all
 coverage:
   status: MULTI_INPUT
-  reason: upstream default size plus larger sizes through the port's size argument (upstream --size)
+  reason: three size tiers s / m / l (Level 1, 2026-11-24; tools/inputs/README.md "Size tiers")
+tiers:
+  basis: footprint
+  scaled:
+  - size
+  fixed: 'reps 1 (pure repetition: b = A x is recomputed from the same 27 coefficient arrays and x -- cuda/impl/default.cu:129)'
+  note: footprint = 8 B x nodes x 29 (b, x, 27 coefficients) + 8 B x real zones
 inputs:
-- id: size1000000
-  case: matvec-3d-stencil
-  variant: default
-  source:
-    kind: upstream-parameterized
-    upstream:
-      repo: LLNL/RAJAPerf
-      version: b0f1cd36afd7c2ac57fcb1dc676012be28fb1327
-      path: upstream default problem size 1000000 (target zones (100^3 default)), 100 reps (= ctest, no arguments)
-  params:
-    size: 1000000
-    reps: 100
-  args: []
-  runtime_config:
-    gpus: 1
-  build_config: null
-  backends_validated:
-  - cuda
-- id: size4000000
+- id: size45000-r1
   case: matvec-3d-stencil
   variant: size
+  tier: s
+  footprint_bytes: 8355200
   source:
-    kind: upstream-parameterized
+    kind: derived
+    derivation: 'Level 1 size tier s: upstream --size mechanism (setSize): problem size 45000; reps 1 (one pass)'
     upstream:
       repo: LLNL/RAJAPerf
       version: b0f1cd36afd7c2ac57fcb1dc676012be28fb1327
-      path: 'upstream --size mechanism: problem size 4000000 (target zones (100^3 default)); reps unchanged'
+      path: 'upstream --size mechanism (setSize): problem size 45000; reps 1 (one pass)'
   params:
-    size: 4000000
-    reps: 100
+    size: 45000
+    reps: 1
   args:
-  - '4000000'
-  - '100'
+  - '45000'
+  - '1'
   runtime_config:
     gpus: 1
   build_config: null
-  backends_validated:
-  - cuda
-- id: size16000000
+  backends_validated: []
+- id: size440000-r1
   case: matvec-3d-stencil
   variant: size
+  tier: m
+  footprint_bytes: 68218240
   source:
-    kind: upstream-parameterized
+    kind: derived
+    derivation: 'Level 1 size tier m: upstream --size mechanism (setSize): problem size 440000; reps 1 (one pass)'
     upstream:
       repo: LLNL/RAJAPerf
       version: b0f1cd36afd7c2ac57fcb1dc676012be28fb1327
-      path: 'upstream --size mechanism: problem size 16000000 (target zones (100^3 default)); reps unchanged'
+      path: 'upstream --size mechanism (setSize): problem size 440000; reps 1 (one pass)'
   params:
-    size: 16000000
-    reps: 100
+    size: 440000
+    reps: 1
   args:
-  - '16000000'
-  - '100'
+  - '440000'
+  - '1'
   runtime_config:
     gpus: 1
   build_config: null
-  backends_validated:
-  - cuda
+  backends_validated: []
+- id: size1400000-r1
+  case: matvec-3d-stencil
+  variant: size
+  tier: l
+  footprint_bytes: 209296768
+  source:
+    kind: derived
+    derivation: 'Level 1 size tier l: upstream --size mechanism (setSize): problem size 1400000; reps 1 (one pass)'
+    upstream:
+      repo: LLNL/RAJAPerf
+      version: b0f1cd36afd7c2ac57fcb1dc676012be28fb1327
+      path: 'upstream --size mechanism (setSize): problem size 1400000; reps 1 (one pass)'
+  params:
+    size: 1400000
+    reps: 1
+  args:
+  - '1400000'
+  - '1'
+  runtime_config:
+    gpus: 1
+  build_config: null
+  backends_validated: []

@@ -34,91 +34,18 @@
 // ordered sequenes and sends data to the kernel. The kernel swaps the elements
 // accordingly in parallel.
 //
+// bitonic_sort: the frozen DRIVER (HeCBench bitonic-sort-cuda). It generates upstream's random sequence in host
+// memory, creates the device context and times one call of the implementation (cuda/impl/default.cu, interface
+// cuda/impl/impl.h) as the region of interest; then the device-error check, the golden capture, the optional CPU
+// reference check (upstream's serial BitonicSort) and the prints.
 #include "hpcperf_roi.h"
 #include "hpcperf_golden.h"
 #include <math.h>
 #include <string.h>
-#include <chrono>
 #include <iostream>
 #include <limits>
-#include <cuda.h>
-
-#define BLOCK_SIZE 256
-
-__global__
-void bitonic_sort (const int seq_len, const int two_power, int *a)
-{
-  int i = blockDim.x * blockIdx.x + threadIdx.x;
-
-  // Assign the bitonic sequence number.
-  int seq_num = i / seq_len;
-
-  // Variable used to identified the swapped element.
-  int swapped_ele = -1;
-
-  // Because the elements in the first half in the bitonic
-  // sequence may swap with elements in the second half,
-  // only the first half of elements in each sequence is
-  // required (seq_len/2).
-  int h_len = seq_len / 2;
-
-  if (i < (seq_len * seq_num) + h_len) swapped_ele = i + h_len;
-
-  // Check whether increasing or decreasing order.
-  int odd = seq_num / two_power;
-
-  // Boolean variable used to determine "increasing" or
-  // "decreasing" order.
-  bool increasing = ((odd % 2) == 0);
-
-  // Swap the elements in the bitonic sequence if needed
-  if (swapped_ele != -1) {
-    if (((a[i] > a[swapped_ele]) && increasing) ||
-	((a[i] < a[swapped_ele]) && !increasing)) {
-      int temp = a[i];
-      a[i] = a[swapped_ele];
-      a[swapped_ele] = temp;
-    }
-  }
-}
-
-void ParallelBitonicSort(int input[], int n) {
-
-  // n: the exponent used to set the array size. Array size = power(2, n)
-  int size = pow(2, n);
-  size_t size_bytes = sizeof(int) * size;
-
-  int *d_input;
-  cudaMalloc((void**)&d_input, size_bytes);
-  cudaMemcpy(d_input, input, size_bytes, cudaMemcpyHostToDevice);
-  
-  auto start = std::chrono::steady_clock::now();
-  HPCPERF_ROI_BEGIN_SYNC();  // tools/timing ROI: this timed GPU region
-
-  // step from 0, 1, 2, ...., n-1
-  for (int step = 0; step < n; step++) {
-    // for each step s, stage goes s, s-1, ..., 0
-    for (int stage = step; stage >= 0; stage--) {
-      // In each state, construct a number (num_seq) of bitonic sequences of
-      // size seq_len (2, 4, ...) num_seq stores the number of bitonic sequences
-      // at each stage. seq_len stores the length of the bitonic sequence at
-      // each stage.
-      int seq_len = pow(2, stage + 1);
-      // Constant used in the kernel: 2**(step-stage).
-      int two_power = 1 << (step - stage);
-      bitonic_sort<<< size/BLOCK_SIZE, BLOCK_SIZE >>> (seq_len, two_power, d_input);
-    }  // end stage
-  } // end step
-
-  cudaDeviceSynchronize();
-  HPCPERF_ROI_END_SYNC();
-  auto end = std::chrono::steady_clock::now();
-  auto time = std::chrono::duration_cast<std::chrono::nanoseconds>(end - start).count();
-  printf("Total kernel execution time: %f (ms)\n", time * 1e-6f);
-
-  cudaMemcpy(input, d_input, size_bytes, cudaMemcpyDeviceToHost);
-  cudaFree(d_input);
-}
+#include <cuda_runtime.h>
+#include "impl/impl.h"
 
 // Loop over the bitonic sequences at each stage in serial.
 void SwapElements(int step, int stage, int num_sequence, int seq_len,
@@ -216,15 +143,33 @@ int main(int argc, char *argv[]) {
   // Memory allocated to store gpu results
   int *data_gpu = (int *)malloc(size_bytes);
 
+  // [HPC-Performance-AI] the input of the implementation, separate from the result (upstream sorted data_gpu in place)
+  int *data_in = (int *)malloc(size_bytes);
+
   // Initialize the array randomly using a seed.
   srand(seed);
 
   for (int i = 0; i < size; i++) {
-    data_gpu[i] = data_cpu[i] = rand() % 1000;
+    data_in[i] = data_cpu[i] = rand() % 1000;   // upstream: data_gpu[i] = data_cpu[i] = rand() % 1000;
   }
 
+  // the result buffer is poisoned (all-ones bytes, -1: never one of the generated values 0..999) before the ROI
+  // (tools/golden), so an implementation that does not write it fails the check instead of passing
+  memset(data_gpu, 0xFF, size_bytes);
+  Input in = {data_in, n};
+  Output out = {data_gpu};
+
   std::cout << "Bitonic sort (parallel)..\n";
-  ParallelBitonicSort(data_gpu, n);
+  cudaFree(0);  // tools/timing: CUDA context (+ EAGER module load) before the ROI, input-independent
+  HPCPERF_ROI_BEGIN_SYNC();  // tools/timing ROI (Level 1 rule): one entry, the whole task of the implementation
+  impl_run(in, out);
+  HPCPERF_ROI_END_SYNC();  // tools/timing ROI: the checked result (the sorted array) is in host memory
+  // [HPC-Performance-AI fix] a failed run must not exit 0: the device calls of the implementation need not be checked
+  // (upstream's are not), so an allocation, launch or copy error may still be pending here
+  { cudaError_t hpcperf_err = cudaDeviceSynchronize();
+    if (hpcperf_err == cudaSuccess) hpcperf_err = cudaGetLastError();
+    if (hpcperf_err != cudaSuccess) { fprintf(stderr, "CUDA error: %s\n", cudaGetErrorString(hpcperf_err)); exit(1); } }
+  impl_release();
   hpcperf_golden_output("sorted", data_gpu, size, "i32");   // tools/golden: the checked output (after the D2H copy)
 
 
@@ -245,6 +190,7 @@ int main(int argc, char *argv[]) {
   // Clean CPU memory.
   free(data_cpu);
   free(data_gpu);
+  free(data_in);
 
   return 0;
 }

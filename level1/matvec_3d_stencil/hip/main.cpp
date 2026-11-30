@@ -8,9 +8,16 @@
 // default problem size, reps, and data initialization.
 // Validation: element-wise comparison of b.
 //
+// matvec_3d_stencil: the frozen DRIVER. It generates RAJAPerf's input (x, the 14 stored coefficient arrays, the
+// real-zone list) in host memory, creates the device context and times one call of the implementation
+// (hip/impl/default.cpp, interface hip/impl/impl.h) as the region of interest; then the device-error check, the
+// golden capture, the optional CPU reference check and the prints.
+//
 #include "hpcperf_roi.h"
 #include "hpcperf_golden.h"
 #include "rp_common.hpp"
+#include <cstring>
+#include "impl/impl.h"
 using Index_ptr = Index_type*;
 
 struct ADomain  // upstream apps/AppsData.hpp (3d path)
@@ -77,7 +84,7 @@ static void setRealZones_3d(Index_type* real_zones, const ADomain& domain)
   OP(dbl) OP(dbc) OP(dbr) OP(dcl) OP(dcc) OP(dcr) OP(dfl) OP(dfc) OP(dfr) \
   OP(cbl) OP(cbc) OP(cbr) OP(ccl) OP(ccc)
 
-// upstream MATVEC_3D_STENCIL.hpp
+// upstream MATVEC_3D_STENCIL.hpp (the CPU reference below; the GPU kernel is in impl/default.cpp)
 #define MATVEC_3D_STENCIL_BODY_INDEX \
   Index_type i = real_zones[ii];
 
@@ -93,28 +100,6 @@ static void setRealZones_3d(Index_type* real_zones, const ADomain& domain)
          ubl[i] * xubl[i] + ubc[i] * xubc[i] + ubr[i] * xubr[i] + \
          ucl[i] * xucl[i] + ucc[i] * xucc[i] + ucr[i] * xucr[i] + \
          ufl[i] * xufl[i] + ufc[i] * xufc[i] + ufr[i] * xufr[i] ;
-
-constexpr size_t block_size = 256;  // upstream default_gpu_block_size
-
-// upstream MATVEC_3D_STENCIL-Cuda.cpp (Base_CUDA kernel; same 55-pointer
-// argument structure, expressed via the stencil-name macro list)
-#define ARG_X(n) Real_ptr x##n,
-#define ARG_M(n) Real_ptr n,
-__launch_bounds__(block_size)
-__global__ void matvec_3d(Real_ptr b,
-                          MV3D_POS(ARG_X)
-                          MV3D_POS(ARG_M)
-                          Index_ptr real_zones,
-                          Index_type iend)
-{
-  Index_type ii = blockIdx.x * block_size + threadIdx.x;
-  if (ii < iend) {
-    MATVEC_3D_STENCIL_BODY_INDEX;
-    MATVEC_3D_STENCIL_BODY;
-  }
-}
-#undef ARG_X
-#undef ARG_M
 
 struct Ptrs {  // 27 stencil pointers for x and for the matrix
 #define DECL(n) Real_ptr x##n; Real_ptr n;
@@ -165,8 +150,6 @@ int main(int argc, char** argv)
   ADomain domain(rzmax, 3);
   const Index_type len = domain.lpz + 1;      // m_zonal_array_length
   const Index_type iend = domain.n_real_zones;
-  const size_t bytes = len * sizeof(Real_type);
-  const size_t zbytes = iend * sizeof(Index_type);
 
   // ---------------- host data (upstream setUp; init order preserved) -------
   auto host_setup = [&](Real_ptr& b, Real_ptr& x, Ptrs& m, Index_ptr& rz) {
@@ -185,41 +168,30 @@ int main(int argc, char** argv)
   Real_ptr b, x; Ptrs m; Index_ptr rz;
   host_setup(b, x, m, rz);
 
-  Real_ptr d_b, d_x; Ptrs dm; Index_ptr d_rz;
-  GPU_CHECK(cudaMalloc(&d_b, bytes));
-  GPU_CHECK(cudaMalloc(&d_x, bytes));
-  GPU_CHECK(cudaMemcpy(d_b, b, bytes, cudaMemcpyHostToDevice));
-  GPU_CHECK(cudaMemcpy(d_x, x, bytes, cudaMemcpyHostToDevice));
-#define DALLOC(n) GPU_CHECK(cudaMalloc(&dm.n, bytes)); \
-  GPU_CHECK(cudaMemcpy(dm.n, m.n, bytes, cudaMemcpyHostToDevice));
-  MV3D_ALLOC(DALLOC)
-#undef DALLOC
-  set_matrix_aliases(dm, domain.jp, domain.kp);
-  set_x_aliases(dm, d_x, domain.jp, domain.kp);
-  GPU_CHECK(cudaMalloc(&d_rz, zbytes));
-  GPU_CHECK(cudaMemcpy(d_rz, rz, zbytes, cudaMemcpyHostToDevice));
+  // the result buffer, separate from the input b (upstream updated b in place; the zones outside the real-zone list
+  // keep their initial 0.0): poisoned (all-ones bytes, NaN) before the ROI (tools/golden), so an implementation that
+  // does not write it fails the check instead of passing
+  Real_ptr b_out;
+  allocData(b_out, len);
+  memset(b_out, 0xFF, len * sizeof(Real_type));
+  Input in;
+  in.b = b; in.x = x;
+#define IN_SET(n) in.n = m.n;
+  MV3D_ALLOC(IN_SET)
+#undef IN_SET
+  in.real_zones = rz; in.jp = domain.jp; in.kp = domain.kp;
+  in.len = len; in.n_real_zones = iend; in.reps = run_reps;
+  Output out = {b_out};
 
-#define PASS_X(n) dm.x##n,
-#define PASS_M(n) dm.n,
-  HPCPERF_ROI_BEGIN();  // tools/timing ROI: the timed repetition loop
-  for (Index_type irep = 0; irep < run_reps; ++irep) {
-    const size_t grid_size = RP_DIVIDE_CEILING_INT(iend, (Index_type)block_size);
-    matvec_3d<<<grid_size, block_size>>>(d_b,
-        MV3D_POS(PASS_X)
-        MV3D_POS(PASS_M)
-        d_rz, iend);
-  }
-#undef PASS_X
-#undef PASS_M
-  GPU_CHECK(cudaGetLastError());
+  GPU_CHECK(cudaFree(0));  // tools/timing: CUDA context (+ EAGER module load) before the ROI, input-independent
+  HPCPERF_ROI_BEGIN_SYNC();  // tools/timing ROI (Level 1 rule): one entry, the whole task of the implementation
+  impl_run(in, out);
+  HPCPERF_ROI_END_SYNC();  // tools/timing ROI: the checked result is in host memory
+  // [HPC-Performance-AI fix] a failed run must not exit 0: an error the implementation left pending fails it here
   GPU_CHECK(cudaDeviceSynchronize());
-  HPCPERF_ROI_END();
-  GPU_CHECK(cudaMemcpy(b, d_b, bytes, cudaMemcpyDeviceToHost));
-  hpcperf_golden_output("b", b, len, "f64");   // tools/golden: the checked output
-  cudaFree(d_b); cudaFree(d_x); cudaFree(d_rz);
-#define DFREE(n) cudaFree(dm.n);
-  MV3D_ALLOC(DFREE)
-#undef DFREE
+  GPU_CHECK(cudaGetLastError());
+  impl_release();
+  hpcperf_golden_output("b", b_out, len, "f64");   // tools/golden: the checked output
 
   bool ok = true;
   if (hpcperf_skip_verify()) {
@@ -251,8 +223,9 @@ int main(int argc, char** argv)
     hpcperf_golden_output("b.cpu", b_r, len, "f64");   // the CPU reference (golden make only)
 
     // ------------------------------ validate ---------------------------------
-    ok = compareArrays("b", b_r, b, len, 1.0e-10);
+    ok = compareArrays("b", b_r, b_out, len, 1.0e-10);
     printf("%s\n", ok ? "PASS" : "FAIL");
   }
+  deallocData(b_out);
   return ok ? 0 : 1;
 }

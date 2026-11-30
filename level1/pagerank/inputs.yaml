@@ -4,15 +4,18 @@ schema: hpcperf-inputs-1
 benchmark: pagerank
 level: 1
 selector: null
-default_input: nodes16384
+default_input: nodes65536
 entry:
   kind: binary
   path: build/pagerank/cuda/pagerank_cuda
 timing:
-  kind: none
-  status: NEEDS_TIMING_SUPPORT
-  reason: the port exposes no timing option (upstream's benchmark_runner -t timing mode is not wired into the CLI);
-    only the verification line is printed
+  kind: roi
+  scope: 'the ROI log (tools/timing/roi): the one entry cuda/main.cc opens around impl_run (cuda/impl/default.cu),
+    from the CSR matrix in host memory to the rank vector in host memory -- device allocation, the uploads of the
+    matrix and of the start vector, the -m launches, the copy-back (Level 1 rule)'
+  reason: 'the default output carries no timer (upstream''s per-Run CPU/GPU activity line and the
+    HPCPERF_L1_PHASE_TIMING phase summary went with the Benchmark framework); the measured time is the ROI of the
+    driver / implementation split (2026-11-24)'
 baseline:
   method: 'the PageRank vector against the frozen B200 golden reference (`check:` / `golden:` below); the upstream
     CPU implementation (Verify) runs only once, offline, to validate that reference (tools/golden make)'
@@ -49,71 +52,76 @@ check:
   pass_regex: '^PASS: golden check'
   fail_regex: '^FAIL: golden check'
   basis: 'page_rank against the frozen B200 golden reference reference/<input_id>.json (max |a - g| / |g|
-    <= 1e-3 - d0, d0 = the golden''s deviation from the upstream CPU implementation measured when it was frozen); no
-    CPU reference is run'
+    <= (3e-5 - d0) / (1 + d0), d0 = the golden''s deviation from the upstream CPU implementation measured when it was
+    frozen; the correctness probe nodes16384-m5 has its own spec, tolerance 1e-5); no CPU reference is run'
   covers: all
-coverage:
-  status: MULTI_INPUT
-  reason: three sizes of the upstream N.data sweep from the repository's deterministic generator
+coverage: {status: MULTI_INPUT, reason: 'three size tiers s / m / l (Level 1, 2026-11-24)'}
+tiers:
+  basis: footprint
+  scaled: [nodes, gen_seed]
+  fixed: 'max_iterations 500 (PageRank power iterations, the task: upstream default -m, cuda/main.cc:56; the
+    iteration loop cuda/impl/default.cu:114, each step reading the vector the previous one wrote -- not a repetition);
+    avg_out_degree 16 (data/gen_input.py: out-degree randint(8, 24) per node, common/pr_benchmark.cc:117,130); gen_seed
+    follows the node count by data/gen_input.py''s rule 20260831 + nodes (cuda/main.cc:90), so it is not an independent
+    choice'
+  note: 'footprint = 4 (nodes + 1) + 8 links + 8 nodes bytes (row offsets, column numbers, values, two rank vectors;
+    cuda/impl/default.cu:71-75), links = the generated graph''s exact link count (about 16 per node). The matrix is
+    generated in memory by the driver option --gen <nodes> [seed] (2026-11-24; data/gen_input.py''s generate(),
+    bitwise the arrays read from its N.data files for the same size and seed -- the file form -i stays). Node counts
+    2^16, 2^19 and 3 x 2^19 for l (2^20 gives 140 MiB, 2^21 280 MiB: outside 160-256 MiB); multiples of 64 (the size
+    guard)'
 inputs:
-- id: nodes16384
-  case: pagerank-csr
-  variant: default
-  source:
-    kind: upstream-parameterized
-    upstream:
-      repo: NUCAR-DEV/Hetero-Mark
-      version: aa685e02705f4be380cba215c6df10b42262a9cd
-      path: 'pr benchmark -i 16384.data: the largest size of the upstream N.data sweep, generated at configure time
-        by data/gen_input.py (= ctest)'
-  params:
-    nodes: 16384
-    avg_out_degree: 16
-  args:
-  - -i
-  - build/pagerank/cuda/data/16384.data
-  runtime_config:
-    gpus: 1
-  build_config: null
-  backends_validated:
-  - cuda
-  input_form: file
-- id: nodes4096
+- id: nodes65536
   case: pagerank-csr
   variant: size
+  tier: s
+  footprint_bytes: 9163092
   source:
     kind: derived
-    derivation: 4096 nodes from the same deterministic generator (a smaller point of the upstream sweep)
-  params:
-    nodes: 4096
-    avg_out_degree: 16
-  args:
-  - -i
-  - build/pagerank/cuda/data/4096.data
-  runtime_config:
-    gpus: 1
+    derivation: 'Level 1 size tier s (device footprint ~8 MiB): a 65536-node graph generated in memory by the
+      driver option --gen 65536 20326367 (data/gen_input.py''s generate(): average out-degree 16, seed 20260831 + nodes as
+      for its derived sizes) instead of a configure-time N.data file; -m 500 (upstream default, the task''s power
+      iterations)'
+    upstream: {repo: NUCAR-DEV/Hetero-Mark, version: aa685e02705f4be380cba215c6df10b42262a9cd, path: 'src/pr: -i <CSR matrix file> [-m <max iterations>, default 500] (N.data sweep up to 16384 nodes; the data server is offline, the matrix follows data/gen_input.py)'}
+  params: {nodes: 65536, avg_out_degree: 16, max_iterations: 500, gen_seed: 20326367}
+  args: ['--gen', '65536', '20326367', '-m', '500']
+  runtime_config: {gpus: 1}
   build_config: null
-  backends_validated:
-  - cuda
-  input_form: file
-- id: nodes1024
+  backends_validated: []
+- id: nodes524288
   case: pagerank-csr
   variant: size
+  tier: m
+  footprint_bytes: 73420316
   source:
     kind: derived
-    derivation: 1024 nodes
-  params:
-    nodes: 1024
-    avg_out_degree: 16
-  args:
-  - -i
-  - build/pagerank/cuda/data/1024.data
-  runtime_config:
-    gpus: 1
+    derivation: 'Level 1 size tier m (device footprint ~64 MiB): a 524288-node graph generated in memory by the
+      driver option --gen 524288 20785119 (data/gen_input.py''s generate(): average out-degree 16, seed 20260831 + nodes as
+      for its derived sizes) instead of a configure-time N.data file; -m 500 (upstream default, the task''s power
+      iterations)'
+    upstream: {repo: NUCAR-DEV/Hetero-Mark, version: aa685e02705f4be380cba215c6df10b42262a9cd, path: 'src/pr: -i <CSR matrix file> [-m <max iterations>, default 500] (N.data sweep up to 16384 nodes; the data server is offline, the matrix follows data/gen_input.py)'}
+  params: {nodes: 524288, avg_out_degree: 16, max_iterations: 500, gen_seed: 20785119}
+  args: ['--gen', '524288', '20785119', '-m', '500']
+  runtime_config: {gpus: 1}
   build_config: null
-  backends_validated:
-  - cuda
-  input_form: file
+  backends_validated: []
+- id: nodes1572864
+  case: pagerank-csr
+  variant: size
+  tier: l
+  footprint_bytes: 220143580
+  source:
+    kind: derived
+    derivation: 'Level 1 size tier l (device footprint ~192 MiB): a 1572864-node graph generated in memory by the
+      driver option --gen 1572864 21833695 (data/gen_input.py''s generate(): average out-degree 16, seed 20260831 + nodes as
+      for its derived sizes) instead of a configure-time N.data file; -m 500 (upstream default, the task''s power
+      iterations)'
+    upstream: {repo: NUCAR-DEV/Hetero-Mark, version: aa685e02705f4be380cba215c6df10b42262a9cd, path: 'src/pr: -i <CSR matrix file> [-m <max iterations>, default 500] (N.data sweep up to 16384 nodes; the data server is offline, the matrix follows data/gen_input.py)'}
+  params: {nodes: 1572864, avg_out_degree: 16, max_iterations: 500, gen_seed: 21833695}
+  args: ['--gen', '1572864', '21833695', '-m', '500']
+  runtime_config: {gpus: 1}
+  build_config: null
+  backends_validated: []
 - id: nodes16384-m5
   purpose: correctness-probe
   probe_basis: >-

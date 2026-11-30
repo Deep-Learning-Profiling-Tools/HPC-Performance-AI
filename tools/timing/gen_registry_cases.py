@@ -14,7 +14,11 @@ registry entry (the engine additionally stores the input's full workload identit
 
 Level 1 row: the registry's own executable (`binary` of a materialized compile-time input, else the
 entry path), its arguments (repository-relative paths written as {REPO}/..., resolved when the case
-is run), the executable's directory as the working directory, and the input's env.
+is run), the executable's directory as the working directory, and the input's env. A benchmark with a
+`versions:` block (several implementations of the same task, one executable per version) gets one row
+per input AND version: case <input_id>@<version>, the executable from the entry path's {version}
+placeholder, the version in its own column; input_id stays the registry's id (the workload is the same
+for every version, the version is recorded next to it).
 Level 2 row: the application's run.sh with the registry selector set to the input id -- run.sh
 applies the input's knobs and arguments itself (tools/inputs/hpcperf_input_selector.sh) -- plus
 the names of the knobs the selector sets, which cases.py refuses when they are set in the caller's
@@ -38,7 +42,7 @@ import cases as C            # noqa: E402
 import hpcperf_inputs as hi  # noqa: E402
 
 L1_FILE, L2_FILE, L3_FILE = "level1_registry.tsv", "level2_registry.tsv", "level3_registry.tsv"
-L1_COLS = ("app", "case", "input_id", "materialized", "exe", "args", "cwd", "env", "timeout_s")
+L1_COLS = ("app", "case", "input_id", "materialized", "exe", "args", "cwd", "env", "timeout_s", "version")
 L2_COLS = ("app", "case", "input_id", "materialized", "selector", "registry_knobs", "gpus", "timeout_s")
 L1_MIN_TIMEOUT = 1800        # per run; the ctest default case's timeout when larger
 L2_MIN_TIMEOUT = 1800
@@ -51,9 +55,12 @@ L3_BUILD_VARIANT_VAR = {"lammps": "HPCPERF_LAMMPS_VARIANT"}
 HEADER = """# tools/timing/cases/{name} -- GENERATED from the inputs registry by tools/timing/gen_registry_cases.py.
 # Do not edit: change level{level}/<benchmark>/inputs.yaml and regenerate; `gen_registry_cases.py --check`
 # (run by `cases.py check` and the tests) fails when this file and the registry disagree.
-# One row per registered input; case == input_id. {{REPO}} is the repository root. "-" = empty.
+# {rows} {{REPO}} is the repository root. "-" = empty.
 #{cols}
 """
+ROWS_L23 = "One row per registered input; case == input_id."
+ROWS_L1 = ("One row per registered input (and version: a benchmark with versions has one row per input and version,\n"
+           "# case == <input_id>@<version>, version column); otherwise case == input_id.")
 
 
 def repo_arg(a):
@@ -97,13 +104,14 @@ def level1_rows():
         for inp in doc["inputs"]:
             if inp.get("purpose", "performance") == "correctness-probe":
                 continue   # checked, never timed
-            exe = inp.get("binary") or doc["entry"]["path"]
             env = ";".join(f"{k}={v}" for k, v in (inp.get("env") or {}).items())
-            rows.append({"app": app, "case": inp["id"], "input_id": inp["id"],
-                         "materialized": "1" if inp.get("materialized", True) is not False else "0",
-                         "exe": "{REPO}/" + exe, "args": quote_args(inp.get("args") or []),
-                         "cwd": "{REPO}/" + os.path.dirname(exe), "env": env,
-                         "timeout_s": str(max(L1_MIN_TIMEOUT, d_to))})
+            for ver in (hi.version_ids(doc) or [None]):
+                exe = hi.entry_path(doc, inp, ver)
+                rows.append({"app": app, "case": inp["id"] + (f"@{ver}" if ver else ""), "input_id": inp["id"],
+                             "materialized": "1" if inp.get("materialized", True) is not False else "0",
+                             "exe": "{REPO}/" + exe, "args": quote_args(inp.get("args") or []),
+                             "cwd": "{REPO}/" + os.path.dirname(exe), "env": env,
+                             "timeout_s": str(max(L1_MIN_TIMEOUT, d_to)), "version": ver or ""})
     return rows
 
 
@@ -165,7 +173,7 @@ def level3_rows():
 
 
 def render(name, level, cols, rows):
-    out = HEADER.format(name=name, level=level, cols="\t".join(cols))
+    out = HEADER.format(name=name, level=level, cols="\t".join(cols), rows=ROWS_L1 if level == 1 else ROWS_L23)
     for r in rows:
         out += "\t".join(cell(r[c]) for c in cols) + "\n"
     return out
@@ -204,7 +212,7 @@ def main(argv):
         for name, text in expected().items():
             with open(os.path.join(C.CASES, name), "w") as f:
                 f.write(text)
-            print(f"gen_registry_cases: wrote cases/{name} ({text.count(chr(10)) - 5} rows)")
+            print(f"gen_registry_cases: wrote cases/{name} ({sum(1 for l in text.splitlines() if not l.startswith('#'))} rows)")
         return 0
     except (C.CaseError, hi.InputError) as exc:
         print(f"gen_registry_cases: {exc}", file=sys.stderr)

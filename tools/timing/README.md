@@ -12,7 +12,8 @@ the inputs come from and in the protocol defaults.
 with the front-ends' defaults:
 
 ```bash
-tools/timing/measure_level1.sh --build-root build/gcc13 all      # Level 1: 1 warm-up + 5 clean + 1 profiled run per case
+tools/timing/measure_level1.sh --build-root <tree> all          # Level 1: 1 warm-up + 5 clean + 1 profiled run per case; <tree> = a fresh
+                                                                 # `cmake -S level1 -B <tree>` build (no default; stale binaries are refused)
 tools/timing/measure_level2.sh all                               # Level 2: 1 discarded warm-up + 3 clean + 1 profiled run per case, ranks bound explicitly
 tools/timing/measure_level3.sh all                               # Level 3: 13 applications, 2 GPUs each (own loop timers)
 python3 tools/timing/report.py --publish                         # results/timing -> docs/timing/
@@ -62,12 +63,18 @@ HPCPERF_ROI_END_SYNC();              /* before verification and final output */
 
 Inside the ROI: every step's work, including per-step copies, halo exchanges and
 per-step scalar diagnostics. Outside or excluded: start-up, input set-up and its
-one-time upload, warm-up, verification, bulk output. The markers are a no-op
+one-time upload, warm-up, verification, bulk output. **Level 1 since 2026-11-09** follows its own
+rule ([roi/README.md](roi/README.md), "Level 1 rule"): from the input in host memory to the checked
+result in host memory -- device allocation, uploads and the result copy-back inside, the device
+context (`cudaFree(0)` + `CUDA_MODULE_LOADING=EAGER`) outside, no in-process warm-up. The markers are a no-op
 unless measuring, so builds, ctest and `validate.sh` are unchanged. The API
 (C/C++, Fortran, Python), the placement rule and how to onboard an application:
-[roi/README.md](roi/README.md). All 50 Level 1 benchmarks (CUDA and HIP sources)
+[roi/README.md](roi/README.md). All 45 Level 1 benchmarks (CUDA and HIP sources)
 and all 26 Level 2 applications carry markers; where each ROI sits is recorded at
-the markers, in each Level 2 README and in `cases/level*_apps.tsv`.
+the markers, in each Level 2 README and in `cases/level*_apps.tsv`. Level 2's markers are pure
+insertions; Level 1's are not since 2026-11-09 -- the in-process warm-ups were removed and the context
+call added (driver code, never a kernel or a number), so a Level 1 ROI is the whole task for one input,
+not only the kernels.
 
 One set of markers serves two measurements:
 
@@ -78,8 +85,8 @@ One set of markers serves two measurements:
 
 | | Level 1 | Level 2 | Level 3 |
 |---|---|---|---|
-| unit | 51 cases of 50 benchmark binaries | 28 cases of 24 `level2/<app>/run.sh` | 10 cases of 10 `level3/<app>/run.sh`, 2 GPUs each |
-| region | ROI markers | ROI markers | **the application's own loop timer** (no markers, see below) |
+| unit | 46 cases of 45 benchmark binaries | 28 cases of 24 `level2/<app>/run.sh` | 10 cases of 10 `level3/<app>/run.sh`, 2 GPUs each |
+| region | ROI markers, Level 1 rule: input in host memory -> checked result in host memory (allocation, uploads, copy-back inside; context outside) | ROI markers, placement rule: the loop, without one-time set-up | **the application's own loop timer** (no markers, see below) |
 | runs per case | 1 warm-up + 5 clean + 1 profiled | 1 warm-up (discarded) + 3 clean + 1 profiled | 0 whole-process warm-up + 3 fixed clean + 1 separate profiled (QMCPACK: 3 clean, no profiled run by default); headline = median of the 3, spread (max - min) / median <= 10 % or UNSTABLE, no adaptive extension (final, 2026-10-03; the campaigns before it had 1 clean run) |
 | verification | outside the ROI; no CPU reference runs (default off, `tools/golden`); `HPCPERF_SKIP_VERIFY=1` also skips the remaining property checks | outside the ROI; `validate.sh` is never called | outside; `validate.sh` is never called, and only 2 of the 10 timing inputs are ones it checks |
 | FOM | none (the benchmarks' own printouts are not comparable) | the application's own metric where it prints one (16 of 24) | LAMMPS and SPARTA print one |
@@ -203,8 +210,8 @@ or `--history-page` (decision 2026-10-06: the page shows the latest results only
    failed input, the input (registry parameters / arguments / variables and the command as run), the
    code and binary identity, the caveats, and the history: every measurement of the input (pooled per
    configuration, marked current or earlier definition, "vs previous" only between measurements of the
-   same workload under the same protocol -- warm-up runs, binding policy and GPU -- so a protocol change
-   starts a new chain) and every attempt with its verdict (PASS, SUPERSEDED, INVALIDATED, NOT_RUN, ...).
+   same workload under the same protocol -- warm-up runs, binding policy, GPU, ROI rule and build-flag
+   file -- so a protocol, rule or flag change starts a new chain) and every attempt with its verdict (PASS, SUPERSEDED, INVALIDATED, NOT_RUN, ...).
 
 What is current and how records pool is decided by `registry_view.py` (the same module gives the counts
 and `registry_current.csv`): only a record the run verifier accepts for the input's CURRENT definition
@@ -213,7 +220,8 @@ input pool into one measurement **only through an explicit measurement group**: 
 in the results directory (schema `hpcperf-timing-measurement-groups-1`: base run id, extension run ids,
 reason, evidence), written by whoever ran the extension. A group is used only when all its records are in
 that same results directory and are the same configuration (platform, workload identity, executable
-sha256, source commit, protocol apart from the clean-run count); otherwise it is rejected and shown.
+sha256, source commit, protocol apart from the clean-run count, ROI rule, build-flag file); otherwise it is
+rejected and shown.
 Equal configuration alone never pools: two independent runs -- in one campaign or in two -- stay two
 measurements, and a record provided twice counts once. The newest measurement is current. Scientific correctness and
 blocker notes come from `annotations.json` next to the records (schema `hpcperf-timing-annotations-1`,
@@ -290,7 +298,7 @@ first, then `$HPCPERF_CTEST`, then a `PATH` ctest only if `ctest --version` work
 (ao_bench, gaussian_elimination, lud; nine before 2026-10-26) are wrapped by a
 repo-authored `verify.py`; their inner argv is obtained by importing the wrapper
 with `subprocess.run` intercepted, so the binary is measured directly and no
-wrapper is modified. The 41 benchmarks whose ctest runs the golden runner
+wrapper is modified. The 38 benchmarks whose ctest runs the golden runner
 (`tools/golden/hpcperf_golden.py run`) record the binary with the registry
 input's arguments (wrapper `golden`); the rest run their binary directly.
 
@@ -307,6 +315,26 @@ tools/timing/measure_level2.sh --registry --no-profile --clean-runs 3 kripke/z64
 * **The registry defines the inputs.** `cases/level1_registry.tsv`, `cases/level2_registry.tsv` and
   `cases/level3_registry.tsv` are generated from it by `gen_registry_cases.py` (one case per input, case = input
   id) and never edited; `cases.py check` (and the tests) fail when they drift from `inputs.yaml`.
+* **Versions (Level 1, 2026-11-24).** A benchmark whose `inputs.yaml` has a `versions:` block (several
+  implementations of the same task, one executable per version, `entry.path` with the literal `{version}`;
+  `tools/inputs/README.md`, "Versions") gets one case per input AND version: case `<input_id>@<version>`, the
+  version's executable, `input_id` unchanged, the version in its own column of `level1_registry.tsv` and as the 21st
+  field of a resolved case row. Selecting `<app>/<input_id>` runs every version of the input, `<app>/<input_id>@<v>`
+  one. The engine passes the version to `buildcheck.py stale --version` (the executable must be that version's; a
+  missing, unknown or foreign one is refused as `stale_binary`, never run), to `hpcperf_inputs.py identity
+  --version` (the stored `workload_identity.json` names the version, its executable and implementation sha256 next to
+  the version-free workload) and to `run_meta.txt` (`version=`). Records carry `version` (top level and in the
+  `registry` block), the CSVs a `version` column (`summary_level1.csv`, `registry_current.csv`, appended last). The
+  run verifier requires the record's case to be `<input_id>@<version>` with the version its identity names and checks
+  that version's executable. `registry_view.py` lists every input once per version and joins only the records of its
+  case: two versions of one input are never pooled (the version is part of the measurement configuration, so even an
+  explicit measurement group linking them is rejected), never one current result and never each other's "vs previous";
+  the page shows one row per input and version (`<input_id>@<version>`, with `registry_input_id` and `version`). The
+  case-table mode does the same from ctest: `gen_cases.py` names the case of each test after the executable it runs
+  (`default@<version>`, or the test name without the version token), refuses a test that runs no version's executable
+  and a version no test runs; `cases.py` refuses a versioned benchmark's case without a version, a version of an
+  unversioned one, an unknown version, another version's executable and a version without a case, and expands each
+  `level1_extra.tsv` input to one case per version.
 * **Level 3** cases (since 2026-10-02) run the application's `run.sh` with the registry selector set to the
   input id and `HPCPERF_GPUS` = the input's `runtime_config.gpus` (one MPI rank per GPU; all 57 registered
   inputs declare 1 GPU / 1 rank), plus the build-variant variable when the input's `params.variant` names one
@@ -328,7 +356,9 @@ tools/timing/measure_level2.sh --registry --no-profile --clean-runs 3 kripke/z64
 * **Level 1** cases run the registry's own executable: a materialized compile-time input (an NPB
   class, `tools/inputs/npb_materialize_class.sh`) runs its own binary, never the default one;
   repository-relative argument paths are resolved to absolute ones, generated datasets are the
-  input's own files.
+  input's own files. `--build-root` is refused with `--registry` (it would be ignored), and so is
+  `--backend HIP` (no HIP executable is registered); a stale executable is refused (section
+  [Level 1: what is refused before a run](#level-1-what-is-refused-before-a-run)).
 * **Level 2** cases run `run.sh` with the registry selector (`HPCPERF_<APP>_INPUT=<id>`); run.sh
   applies the input's knobs and arguments itself. The selector is an allowed input variable of the
   application (it is read indirectly, so the text scan of run.sh cannot see it); a hand-written case
@@ -414,7 +444,10 @@ tools/timing/measure_level2.sh --registry --no-profile --clean-runs 3 kripke/z64
 * **Level 3** has no ROI markers: its registered inputs (43) keep their earlier native timing only and
   are not measured by these front-ends.
 * **Dry run** (`--dry-run`) is a static plan: the engine starts nothing -- not run.sh, not a benchmark,
-  not even the device probe -- because not every run.sh honours `HPCPERF_DRY_RUN` (tests 14a/14b).
+  not even the device probe -- because not every run.sh honours `HPCPERF_DRY_RUN` (tests 14a/14b). So
+  `--collector auto` is printed as `auto (resolved at run time)`, not as "no profiler". Level 1 prints each
+  executable's build check (fresh / STALE_BINARY / BUILD_NOT_MATERIALIZED) and a summary line with the
+  counts and the refused cases.
 * **Invalidated runs.** A raw run shown to have measured another workload keeps its evidence and gets an
   `INVALIDATED.json` (see `tools/inputs/README.md`); `summarize.py` builds no record from it and does
   not load an existing record of it, so it reaches no CSV, report or baseline selection.
@@ -552,16 +585,68 @@ their captured outputs with the frozen B200 golden reference (`tools/golden/READ
 `hpcperf_golden.py make` is the only caller of the switch, once per input). The clean
 environment of a measurement never passes `HPCPERF_CPU_REFERENCE` and cases cannot set it
 (reserved name). `measure_level1.sh` still sets `HPCPERF_SKIP_VERIFY=1`, which now only
-switches off the checks that are not CPU references (graph_coloring's validity scan, binary_search's
+switches off the checks that are not CPU references (binary_search's
 `verify()` property check -- on by default since 2026-10-27 -- and lud's upstream host recomposition, which
 since 2026-10-27 runs only with `HPCPERF_CPU_REFERENCE=1`: lud's default check is the post-run residual of the
 captured factors, `level1/lud/lud_residual_check.py`, which a measurement never runs); `--keep-verify` leaves
 those on. ctest runs the golden comparison; the
-tests assert that no source enables the CPU reference by itself. NPB `is` verifies inside its timed kernels and cannot be separated
-without editing an upstream kernel: its ROI includes that check
-(`verify_vs_roi=inside`, caveated). `background_subtraction` generates frames inside
+tests assert that no source enables the CPU reference by itself. `background_subtraction` generates frames inside
 the frame loop (excluded from the ROI); its CPU reference (`merge_ref`) runs there only
 with `HPCPERF_CPU_REFERENCE=1`, i.e. never in a measurement.
+
+## Level 1: what is refused before a run
+
+(Since 2026-11-24.) A record names the commit and the marker lines of the sources it was measured from, so
+everything that would let it describe other code, another binary or a shared GPU is refused, not caveated:
+
+* **No implicit build tree.** The case-table mode needs `--build-root <tree>` (the trees lying around,
+  `build/all` and `build/gcc13`, are from 2026-09 and predate the Level 1 rule); `--registry` names each
+  input's executable and refuses `--build-root`. `--backend HIP` is refused: every Level 1 case names a
+  `*_cuda` binary (filtering the rows by the hip column used to run the CUDA binary under a HIP record).
+* **Stale binaries** (`stale_binary`, never run; `tools/timing/buildcheck.py`). For a benchmark with versions each
+  version's executable is checked on its own (`--version`; build inputs as below, every version's implementation file
+  included, so a change of any of them makes every version stale) and must be that version's (`mismatch`, exit 4, also
+  refused as `stale_binary`). A case's executable must be
+  newer than every build input: all files under `level1/<b>/` except what a build never reads (the other
+  backend's tree, `reference/`, tests, `__pycache__`, hidden files, `*.md`, `LICENSE*`, `inputs.yaml`,
+  `inputs/` and the top-level Python harness -- `verify.py`, `*_check.py`, `test_*.py`; `data/` and its
+  generators count), plus `tools/timing/roi/hpcperf_roi.h`, `tools/golden/hpcperf_golden.h` and
+  `level1/hpcperf_level1_flags.cmake`. An NPB class build (`build/<b>/cuda-class<X>/<b>_cuda`) also needs its
+  class header to be older, its source copy (`src/`) to equal `level1/<b>` with `cuda/npbparams.hpp` = the
+  class header (a copy that differs is stale even when the binary is newer; so is a copied file newer than
+  the binary), and its `materialize_manifest.json` (written by `tools/inputs/npb_materialize_class.sh`) to
+  agree with the copy and the header; a class build materialized before the manifest existed is judged by
+  the direct comparison. A missing executable is `build_not_materialized`. The record keeps the verdict
+  (`measurement.build_check`).
+* **One measured run per GPU** (`gpu_busy`). Before every run -- warm-up, clean, profiled -- the engine takes
+  an atomic `mkdir` lock per visible GPU (`build/timing/.locks/<host>/gpu-<uuid>`, all or none; the lock of
+  a dead owner -- or of a reused pid -- is reclaimed; another live measurement's lock is waited for up to
+  `--lock-wait` seconds, default 3600) and asks `nvidia-smi --query-compute-apps` for compute processes on
+  the visible GPUs (`CUDA_VISIBLE_DEVICES`, resolved to UUIDs; all GPUs when it is unset): any is foreign and
+  refuses the run. Without nvidia-smi the check is **unavailable**: the run goes ahead, the record's
+  `measurement.isolation.foreign_process_check` is null (never `ok`) and a caveat says that exclusivity is
+  not established. Locks are released after each run and on exit. Level 2/3 are not locked (their
+  launcher's audit checks the binding, not other users of the GPU).
+* **An ROI that never ends** (`roi_unterminated`): a clean run whose ROI log has a `U` line (or a `B`
+  without its `E`) left the ROI without END; its unended entry would read 0 s. It is no sample, and the
+  case stops.
+* **Bulk output** (Level 1, 2026-11-24): every run of a measurement (warm-up, clean, profiled) gets
+  `HPCPERF_SKIP_OUTPUT=1`, and the benchmarks that write a record of their result after the ROI skip it (bfs and
+  needleman_wunsch `result.txt`, hotspot / hotspot_3d `output.out`, srad_v1 `image_out.pgm`, ao_bench `ao.ppm`;
+  `roi/hpcperf_roi.h` `hpcperf_skip_output()`). The ROI is unchanged; the runs get shorter (a text dump of a large size
+  tier took longer than its ROI). ctest, the golden check and `hpcperf_inputs.py check` never set it, so the checks that
+  read those files still find them; a case cannot set it (`cases.py` RESERVED).
+* **Provenance.** `run_meta.txt` and the record carry `engine_env` (what the engine set: `HPCPERF_SKIP_VERIFY=1`,
+  `CUDA_MODULE_LOADING=EAGER`, `HPCPERF_SKIP_OUTPUT=1`), the collector's effective options and the caller's
+  `HPCPERF_NSYS_TRACE` / `HPCPERF_NSYS_SAMPLE` overrides, `roi_rule` (`level1-2026-11-09`; Level 2
+  `placement-rule`, Level 3 `app-timer`), `build_flags_sha256` and `git_dirty_hash` (a fingerprint of the
+  uncommitted changes under `level1/<b>`, `tools/timing/roi`, the golden header and the flag file; `clean`
+  when there are none). `roi_rule` and the flag hash are part of the "vs previous" key: records under
+  another rule or other flags are never chained.
+* `cases.py check` holds the sources to `cases/level1_apps.tsv`: `verify_vs_roi` is one of outside /
+  excluded / inside / none (`excluded` needs `roi_excludes`), `roi_excludes` is non-empty exactly when the
+  backend's sources carry `HPCPERF_ROI_EXCLUDE_*` markers, and every backend creates the device context
+  (`cudaFree(0)` / `hipFree(0)`) before its ROI opens (a static, by-name approximation of the call order).
 
 ## Tests
 
@@ -592,7 +677,14 @@ and matching),
 Level 3 (case resolution and refusal, every application's
 timer extracted from synthetic evidence, a missing or incomplete timer failing loudly,
 every cited source line existing, the dry run, the record, CSV and page, QMCPACK's
-profile default and its override), and the Level 2 CPU-binding policy (the table, its checks, the front-end defaults and the record) -- 82 checks.
+profile default and its override), the Level 2 CPU-binding policy (the table, its checks, the front-end defaults and the record),
+and the Level 1 refusals of group 27 (stale binaries incl. an NPB class copy and its manifest, the device lock and
+foreign-process check through an nvidia-smi shim and a fake binary, unended ROIs, provenance hashes, the comparison key,
+the front-end refusals and dry-run verdicts, the Level 1 source checks with negative fixtures), and versions in group 28
+(generated cases per input x version and their refusals, the case-table mode and gen_cases naming, buildcheck per version,
+the engine end to end with a fake versioned benchmark, records / verifier / registry view / page never pooling versions,
+`cases.py check` on a versioned fixture, `cases.py` script errors raised through `gen_registry_cases`) -- 111 checks (one
+needs `node`).
 
 ## Scope and what is UNVERIFIED
 
