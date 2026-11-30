@@ -2,9 +2,10 @@
 // bwt_with_suffix_array). The whole task between the driver's ROI markers (common/main.cpp): the rotation table
 // (start indices, padded with -1 to the next power of two) generated on the device, the upload of the string, the
 // bitonic sort of the table (one launch per (k, j) step), the reconstruction kernel and the copy of the transform
-// into out.bwt; blocks of 256 threads (upstream's only launch configuration). Program behaviour kept: as upstream,
-// the whole rotation table (the suffix array, table_size ints) is copied back to a host buffer and freed unused
-// (upstream's bwt() discarded it), and the device table and string are freed inside. The transform is copied straight
+// into out.bwt; blocks of 256 threads (upstream's only launch configuration). Program behaviour kept: the device
+// table and string are freed inside. Dead work removed (2026-11-29, user decision): upstream copied the whole rotation
+// table (the suffix array, table_size ints: 8 / 32 / 128 MiB at the s / m / l tiers) back into a fresh host buffer
+// and freed it unused (upstream's bwt() discarded it); the output does not depend on it. The transform is copied straight
 // into the driver's buffer (upstream: into a malloc'd buffer, then into the std::string bwt() returned). Upstream's
 // device timer was in the driver and is gone with the split. Kernels and the order of the device calls are upstream's.
 #include "impl.h"
@@ -75,7 +76,6 @@ void impl_run(const Input &in, Output &out) {
 
   int* d_table;
   cudaMalloc(&d_table, table_size_bytes);
-  int* table = (int*) malloc(table_size_bytes);
 
   int numBlocks = (table_size + blockSize - 1) / blockSize;
   generate_table<<<numBlocks,blockSize>>>(d_table, table_size, n);
@@ -95,11 +95,8 @@ void impl_run(const Input &in, Output &out) {
 
   cudaMemcpy(out.bwt, d_transformed_sequence, seq_size_bytes, cudaMemcpyDeviceToHost);
 
-  // the suffix array: copied back and freed unused, as upstream (bwt_with_suffix_array returned it, bwt() freed it)
-  cudaMemcpy(table, d_table, table_size_bytes, cudaMemcpyDeviceToHost);
   cudaFree(d_table);
   cudaFree(d_sequence);
-  free(table);
 }
 
 void impl_release() {
