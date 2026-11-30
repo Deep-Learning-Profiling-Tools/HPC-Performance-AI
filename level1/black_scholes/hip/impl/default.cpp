@@ -39,7 +39,7 @@
  */
 
 // black_scholes, the implementation: the whole task between the driver's ROI markers (hip/main.cc) -- the device
-// allocations, the upload of the options and of zeroed price arrays and the stream creation (upstream
+// allocations, the upload of the options and the stream creation (upstream
 // BsHipBenchmark::Initialize), the launches of upstream's kernel 8 tiles of 256 options at a time, each issued only
 // after hipStreamQuery has found the previous one finished, and the copy-back of both price arrays (upstream
 // BsHipBenchmark::Run). Kernel, launch configuration (blocks of 64 threads), the chunking with its polling and the
@@ -141,20 +141,10 @@ void impl_run(const Input &in, Output &out) {
   hipMemcpy(d_rand_array_, in.rand_array,
              num_tiles_ * tile_size_ * sizeof(float), hipMemcpyHostToDevice);
 
-  float *temp_call_price = reinterpret_cast<float *>(
-      malloc(num_tiles_ * tile_size_ * sizeof(float)));
-  float *temp_put_price = reinterpret_cast<float *>(
-      malloc(num_tiles_ * tile_size_ * sizeof(float)));
-  for (unsigned int i = 0; i < num_tiles_ * tile_size_; i++) {
-    temp_call_price[i] = 0;
-    temp_put_price[i] = 0;
-  }
-  hipMemcpy(d_call_price_, temp_call_price,
-             num_tiles_ * tile_size_ * sizeof(float), hipMemcpyHostToDevice);
-  hipMemcpy(d_put_price_, temp_put_price,
-             num_tiles_ * tile_size_ * sizeof(float), hipMemcpyHostToDevice);
-  free(temp_call_price);
-  free(temp_put_price);
+  // Dead work removed (2026-11-29, user decision): upstream's Initialize also zero-filled two host arrays of
+  // num_tiles_ x tile_size_ floats and uploaded them into d_call_price_ / d_put_price_ (2 x 64 MiB at the l tier);
+  // bs_hip overwrites every element of both (one thread per element, tile_size_ = 256 is a multiple of the block
+  // of 64 and the launches cover all num_tiles_ tiles), so the zero-fill and both uploads are gone.
 
   hipStreamCreate(&stream_);
 
