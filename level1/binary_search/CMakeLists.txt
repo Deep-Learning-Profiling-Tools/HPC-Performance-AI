@@ -42,11 +42,12 @@ foreach(_v IN LISTS HPCPERF_VERSIONS)
 endforeach()
 
 if(BUILD_TESTING)
-    # one smoke test per version: its executable on the registry's default input (n8388608) must exit 0 (a
+    # one smoke test per version: its executable on the registry's default input (n8388608-r1: repeat 1, the pure
+    # repetition is 1 since the size tiers; tools/timing/cases/level1.tsv measures this test) must exit 0 (a
     # device error exits 1; upstream's property check verify() runs by default and exits 1 on a wrong result).
     # The golden comparison of the captured outputs is not wired per version here.
     foreach(_v IN LISTS HPCPERF_VERSIONS)
-        add_test(NAME binary_search_${_v}_run COMMAND binary_search_${_v}_${_hpcperf_be} 8388608 100)
+        add_test(NAME binary_search_${_v}_run COMMAND binary_search_${_v}_${_hpcperf_be} 8388608 1)
         set_tests_properties(binary_search_${_v}_run PROPERTIES TIMEOUT 600)
     endforeach()
 endif()

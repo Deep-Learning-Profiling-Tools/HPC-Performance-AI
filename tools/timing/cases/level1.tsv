@@ -8,25 +8,25 @@
 #app	case	exe	args	cwd	timeout_s	wrapper	pass_regex
 adam	default	{BUILD}/level1/adam/adam_cuda	524288 200 100	{BUILD}/level1/adam	600	golden	PASS: golden check
 aes	default	{BUILD}/level1/aes/aes_cuda	--gen 8 20260839 -k {BUILD}/level1/aes/data/key.hex	{BUILD}/level1/aes	600	golden	PASS: golden check
-all_pairs_distance	default@k1	{BUILD}/level1/all_pairs_distance/all_pairs_distance_k1_cuda	10000	{BUILD}/level1/all_pairs_distance	600	direct	-
-all_pairs_distance	default@k2	{BUILD}/level1/all_pairs_distance/all_pairs_distance_k2_cuda	10000	{BUILD}/level1/all_pairs_distance	600	direct	-
-all_pairs_distance	default@k3	{BUILD}/level1/all_pairs_distance/all_pairs_distance_k3_cuda	10000	{BUILD}/level1/all_pairs_distance	600	direct	-
+all_pairs_distance	default@k1	{BUILD}/level1/all_pairs_distance/all_pairs_distance_k1_cuda	1 1024	{BUILD}/level1/all_pairs_distance	600	direct	-
+all_pairs_distance	default@k2	{BUILD}/level1/all_pairs_distance/all_pairs_distance_k2_cuda	1 1024	{BUILD}/level1/all_pairs_distance	600	direct	-
+all_pairs_distance	default@k3	{BUILD}/level1/all_pairs_distance/all_pairs_distance_k3_cuda	1 1024	{BUILD}/level1/all_pairs_distance	600	direct	-
 ao_bench	default	{BUILD}/level1/ao_bench/ao_bench_cuda	100	{BUILD}/level1/ao_bench	900	verify.py	PASS: aobench image check
-atomic_reduction	default@v1	{BUILD}/level1/atomic_reduction/atomic_reduction_v1_cuda	-	{BUILD}/level1/atomic_reduction	600	direct	-
-atomic_reduction	default@v2	{BUILD}/level1/atomic_reduction/atomic_reduction_v2_cuda	-	{BUILD}/level1/atomic_reduction	600	direct	-
-atomic_reduction	default@v4	{BUILD}/level1/atomic_reduction/atomic_reduction_v4_cuda	-	{BUILD}/level1/atomic_reduction	600	direct	-
-atomic_reduction	default@v8	{BUILD}/level1/atomic_reduction/atomic_reduction_v8_cuda	-	{BUILD}/level1/atomic_reduction	600	direct	-
-atomic_reduction	default@v16	{BUILD}/level1/atomic_reduction/atomic_reduction_v16_cuda	-	{BUILD}/level1/atomic_reduction	600	direct	-
+atomic_reduction	default@v1	{BUILD}/level1/atomic_reduction/atomic_reduction_v1_cuda	52428800 1	{BUILD}/level1/atomic_reduction	600	direct	-
+atomic_reduction	default@v2	{BUILD}/level1/atomic_reduction/atomic_reduction_v2_cuda	52428800 1	{BUILD}/level1/atomic_reduction	600	direct	-
+atomic_reduction	default@v4	{BUILD}/level1/atomic_reduction/atomic_reduction_v4_cuda	52428800 1	{BUILD}/level1/atomic_reduction	600	direct	-
+atomic_reduction	default@v8	{BUILD}/level1/atomic_reduction/atomic_reduction_v8_cuda	52428800 1	{BUILD}/level1/atomic_reduction	600	direct	-
+atomic_reduction	default@v16	{BUILD}/level1/atomic_reduction/atomic_reduction_v16_cuda	52428800 1	{BUILD}/level1/atomic_reduction	600	direct	-
 background_subtraction	default@split	{BUILD}/level1/background_subtraction/background_subtraction_split_cuda	4096 2048 102	{BUILD}/level1/background_subtraction	600	direct	-
 background_subtraction	default@merged	{BUILD}/level1/background_subtraction/background_subtraction_merged_cuda	4096 2048 102	{BUILD}/level1/background_subtraction	600	direct	-
 backprop	default	{BUILD}/level1/backprop/backprop_cuda	65536	{BUILD}/level1/backprop	600	golden	PASS: golden check
 bezier_surface	default	{BUILD}/level1/bezier_surface/bezier_surface_cuda	-f {REPO}/level1/bezier_surface/data/control.txt -n 4096	{BUILD}/level1/bezier_surface	600	golden	PASS: golden check
 bfs	default	{BUILD}/level1/bfs/bfs_cuda	--gen 1572864 1	{BUILD}/level1/bfs	900	golden	PASS: golden check
 bilateral_filter	default	{BUILD}/level1/bilateral_filter/bilateral_filter_cuda	4144 2016 0.5 0.5 1 3	{BUILD}/level1/bilateral_filter	600	golden	PASS: golden check
-binary_search	default@bs1	{BUILD}/level1/binary_search/binary_search_bs1_cuda	8388608 100	{BUILD}/level1/binary_search	600	direct	-
-binary_search	default@bs2	{BUILD}/level1/binary_search/binary_search_bs2_cuda	8388608 100	{BUILD}/level1/binary_search	600	direct	-
-binary_search	default@bs3	{BUILD}/level1/binary_search/binary_search_bs3_cuda	8388608 100	{BUILD}/level1/binary_search	600	direct	-
-binary_search	default@bs4	{BUILD}/level1/binary_search/binary_search_bs4_cuda	8388608 100	{BUILD}/level1/binary_search	600	direct	-
+binary_search	default@bs1	{BUILD}/level1/binary_search/binary_search_bs1_cuda	8388608 1	{BUILD}/level1/binary_search	600	direct	-
+binary_search	default@bs2	{BUILD}/level1/binary_search/binary_search_bs2_cuda	8388608 1	{BUILD}/level1/binary_search	600	direct	-
+binary_search	default@bs3	{BUILD}/level1/binary_search/binary_search_bs3_cuda	8388608 1	{BUILD}/level1/binary_search	600	direct	-
+binary_search	default@bs4	{BUILD}/level1/binary_search/binary_search_bs4_cuda	8388608 1	{BUILD}/level1/binary_search	600	direct	-
 bitonic_sort	default	{BUILD}/level1/bitonic_sort/bitonic_sort_cuda	24 2	{BUILD}/level1/bitonic_sort	600	golden	PASS: golden check
 black_scholes	default	{BUILD}/level1/black_scholes/black_scholes_cuda	-x 1048576	{BUILD}/level1/black_scholes	600	golden	PASS: golden check
 block_scan	default@raking	{BUILD}/level1/block_scan/block_scan_raking_cuda	8192 1	{BUILD}/level1/block_scan	600	direct	-
@@ -46,8 +46,12 @@ fir	default	{BUILD}/level1/fir/fir_cuda	-y 1024 -x 4096	{BUILD}/level1/fir	600	g
 floyd_warshall	default	{BUILD}/level1/floyd_warshall/floyd_warshall_cuda	1000 1	{BUILD}/level1/floyd_warshall	1200	golden	PASS: golden check
 ft	default	{BUILD}/level1/ft/ft_cuda	-	{BUILD}/level1/ft	1200	direct	Verification    =               SUCCESSFUL
 gaussian_elimination	default	{BUILD}/level1/gaussian_elimination/gaussian_elimination_cuda	-f {REPO}/level1/gaussian_elimination/data/matrix208.txt	{BUILD}/level1/gaussian_elimination	900	verify.py	PASS
-histogram	default@smem	{BUILD}/level1/histogram/histogram_smem_cuda	--i=100	{BUILD}/level1/histogram	600	direct	-
-histogram	default@gmem	{BUILD}/level1/histogram/histogram_gmem_cuda	--i=100	{BUILD}/level1/histogram	600	direct	-
+histogram	uchar1@smem	{BUILD}/level1/histogram/histogram_smem_cuda	--genre=uchar1 --width=3584 --height=2016 --i=1 --entropy=0	{BUILD}/level1/histogram	600	direct	-
+histogram	uchar4@smem	{BUILD}/level1/histogram/histogram_smem_cuda	--genre=uchar4 --width=1920 --height=1080 --i=1 --entropy=0	{BUILD}/level1/histogram	600	direct	-
+histogram	float4@smem	{BUILD}/level1/histogram/histogram_smem_cuda	--genre=float4 --width=896 --height=504 --i=1 --entropy=0	{BUILD}/level1/histogram	600	direct	-
+histogram	uchar1@gmem	{BUILD}/level1/histogram/histogram_gmem_cuda	--genre=uchar1 --width=3584 --height=2016 --i=1 --entropy=0	{BUILD}/level1/histogram	600	direct	-
+histogram	uchar4@gmem	{BUILD}/level1/histogram/histogram_gmem_cuda	--genre=uchar4 --width=1920 --height=1080 --i=1 --entropy=0	{BUILD}/level1/histogram	600	direct	-
+histogram	float4@gmem	{BUILD}/level1/histogram/histogram_gmem_cuda	--genre=float4 --width=896 --height=504 --i=1 --entropy=0	{BUILD}/level1/histogram	600	direct	-
 hotspot	default	{BUILD}/level1/hotspot/hotspot_cuda	1024 2 2 {REPO}/level1/hotspot/data/temp_512 {REPO}/level1/hotspot/data/power_512 output.out --expand 2	{BUILD}/level1/hotspot	900	golden	PASS: golden check
 hotspot_3d	default	{BUILD}/level1/hotspot_3d/hotspot_3d_cuda	320 8 100 --gen 1 output.out	{BUILD}/level1/hotspot_3d	900	golden	PASS: golden check
 jacobi_2d	default	{BUILD}/level1/jacobi_2d/jacobi_2d_cuda	-	{BUILD}/level1/jacobi_2d	900	golden	PASS: golden check

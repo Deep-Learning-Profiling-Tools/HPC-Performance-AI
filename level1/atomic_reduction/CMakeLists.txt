@@ -42,11 +42,12 @@ foreach(_v IN LISTS HPCPERF_VERSIONS)
 endforeach()
 
 if(BUILD_TESTING)
-    # one smoke test per version: its executable with no arguments (upstream's default problem: 52428800 ints, N =
-    # 100) must exit 0 (a device error exits 1). The golden comparison of the captured outputs is not wired per
+    # one smoke test per version: its executable on the registry's default input (n52428800-r1: 52428800 ints, N = 1;
+    # without arguments upstream's N = 100 pure repeats would run, and tools/timing/cases/level1.tsv measures this
+    # test) must exit 0 (a device error exits 1). The golden comparison of the captured outputs is not wired per
     # version here; the registered inputs (inputs.yaml) are the size tiers s / m / l.
     foreach(_v IN LISTS HPCPERF_VERSIONS)
-        add_test(NAME atomic_reduction_${_v}_run COMMAND atomic_reduction_${_v}_${_hpcperf_be})
+        add_test(NAME atomic_reduction_${_v}_run COMMAND atomic_reduction_${_v}_${_hpcperf_be} 52428800 1)
         set_tests_properties(atomic_reduction_${_v}_run PROPERTIES TIMEOUT 600)
     endforeach()
 endif()

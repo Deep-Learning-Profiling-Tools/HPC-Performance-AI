@@ -42,11 +42,17 @@ foreach(_v IN LISTS HPCPERF_VERSIONS)
 endforeach()
 
 if(BUILD_TESTING)
-    # one smoke test per version: its executable on upstream's run line (--i=100, random 1920x1080 image, all three
-    # genres) must exit 0 (a device error exits 1). The golden comparison of the captured outputs is not wired per
-    # version here.
+    # one smoke test per version and genre: the version's executable on the s-tier input of that genre in inputs.yaml
+    # (one genre, --i=1; tools/timing/cases/level1.tsv measures these tests, so they must be one input and one variant
+    # of the task -- upstream's run line --i=100 without --genre timed all three genres x 100 pure repeats in one ROI)
+    # must exit 0 (a device error exits 1). The golden comparison of the captured outputs is not wired per version here.
+    set(_hpcperf_smoke_uchar1 --genre=uchar1 --width=3584 --height=2016 --i=1 --entropy=0)
+    set(_hpcperf_smoke_uchar4 --genre=uchar4 --width=1920 --height=1080 --i=1 --entropy=0)
+    set(_hpcperf_smoke_float4 --genre=float4 --width=896 --height=504 --i=1 --entropy=0)
     foreach(_v IN LISTS HPCPERF_VERSIONS)
-        add_test(NAME histogram_${_v}_run COMMAND histogram_${_v}_${_hpcperf_be} --i=100)
-        set_tests_properties(histogram_${_v}_run PROPERTIES TIMEOUT 600)
+        foreach(_g uchar1 uchar4 float4)
+            add_test(NAME histogram_${_v}_${_g} COMMAND histogram_${_v}_${_hpcperf_be} ${_hpcperf_smoke_${_g}})
+            set_tests_properties(histogram_${_v}_${_g} PROPERTIES TIMEOUT 600)
+        endforeach()
     endforeach()
 endif()

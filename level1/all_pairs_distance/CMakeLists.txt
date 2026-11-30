@@ -42,11 +42,12 @@ foreach(_v IN LISTS HPCPERF_VERSIONS)
 endforeach()
 
 if(BUILD_TESTING)
-    # one smoke test per version: its executable on upstream's run line (10000 iterations of the 224-instance
-    # problem) must exit 0 (a device error exits 1). The golden comparison of the captured outputs is not wired per
-    # version here; the registered inputs (inputs.yaml) are the size tiers s / m / l.
+    # one smoke test per version: its executable on the registry's default input (n1024-iter1: one iteration of the
+    # 1024-instance problem; upstream's run line was 10000 pure repeats of the 224-instance problem, and
+    # tools/timing/cases/level1.tsv measures this test) must exit 0 (a device error exits 1). The golden comparison of
+    # the captured outputs is not wired per version here; the registered inputs (inputs.yaml) are the size tiers.
     foreach(_v IN LISTS HPCPERF_VERSIONS)
-        add_test(NAME all_pairs_distance_${_v}_run COMMAND all_pairs_distance_${_v}_${_hpcperf_be} 10000)
+        add_test(NAME all_pairs_distance_${_v}_run COMMAND all_pairs_distance_${_v}_${_hpcperf_be} 1 1024)
         set_tests_properties(all_pairs_distance_${_v}_run PROPERTIES TIMEOUT 600)
     endforeach()
 endif()
