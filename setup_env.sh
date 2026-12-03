@@ -41,12 +41,16 @@ mkdir -p "$ROOT/.tools/bin"
 # Order: conda already on PATH -> project-local Miniforge -> known site
 # install (dev machine) -> bootstrap a project-local Miniforge.
 CONDA_BASE=""
+CONDA_COMMAND=conda
 if command -v conda >/dev/null 2>&1; then
     CONDA_BASE="$(conda info --base 2>/dev/null)"
 fi
 for cand in "$ROOT/.tools/miniforge3" "/projects/kzhou6/bcui2/env_software/miniconda3"; do
     [ -n "$CONDA_BASE" ] && break
-    [ -x "$cand/bin/conda" ] && CONDA_BASE="$cand"
+    if [ -x "$cand/bin/conda" ]; then
+        CONDA_BASE="$cand"
+        CONDA_COMMAND="$cand/bin/conda"
+    fi
 done
 if [ -z "$CONDA_BASE" ]; then
     say "No conda found -- bootstrapping project-local Miniforge into .tools/miniforge3"
@@ -56,12 +60,12 @@ if [ -z "$CONDA_BASE" ]; then
         rm -f "$ROOT/.tools/miniforge.sh"
     fi
     [ -n "$CONDA_BASE" ] || { fail "could not bootstrap Miniforge (no network or no curl/wget?)"; exit 1; }
+    CONDA_COMMAND="$CONDA_BASE/bin/conda"
 fi
-if [ -f "$CONDA_BASE/etc/profile.d/conda.sh" ]; then
-    . "$CONDA_BASE/etc/profile.d/conda.sh"
+if CONDA_HOOK="$(CONDA_AUTO_ACTIVATE_BASE=false "$CONDA_COMMAND" shell.bash hook)" && eval "$CONDA_HOOK"; then
     ok "Conda: $(conda --version 2>/dev/null) (base: $CONDA_BASE)"
 else
-    fail "conda base at $CONDA_BASE has no profile.d/conda.sh"
+    fail "could not initialize the Conda Bash hook (base: $CONDA_BASE)"
     exit 1
 fi
 
@@ -80,7 +84,10 @@ else
         || fail "conda env create failed"
 fi
 [ -x "$CONDA_ENV_PREFIX/bin/python" ] || { fail "project env has no python"; exit 1; }
-set +u; conda activate "$CONDA_ENV_PREFIX"; set -u  # conda activation scripts are not set-u clean
+# Conda activation scripts are not set-u clean.
+set +u
+conda activate "$CONDA_ENV_PREFIX" || { fail "could not activate $CONDA_ENV_PREFIX"; exit 1; }
+set -u
 
 # ----------------------------------------------------------- 3. .tools / cloc
 if [ -x "$ROOT/.tools/bin/cloc" ]; then
