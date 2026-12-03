@@ -37,21 +37,26 @@ if [ -d "$_HPCPERF_CONDA_ENV" ]; then
     #   1. conda already on PATH   2. the project-local Miniforge that
     #   setup_env.sh bootstraps    3. a known site install (dev machine)
     _HPCPERF_CONDA_BASE=""
+    _HPCPERF_CONDA_COMMAND=conda
     if command -v conda >/dev/null 2>&1; then
         _HPCPERF_CONDA_BASE="$(conda info --base 2>/dev/null)"
     fi
     for _cand in "$HPC_PERFORMANCE_AI_ROOT/.tools/miniforge3" \
                  "/projects/kzhou6/bcui2/env_software/miniconda3"; do
         [ -n "$_HPCPERF_CONDA_BASE" ] && break
-        [ -x "$_cand/bin/conda" ] && _HPCPERF_CONDA_BASE="$_cand"
+        if [ -x "$_cand/bin/conda" ]; then
+            _HPCPERF_CONDA_BASE="$_cand"
+            _HPCPERF_CONDA_COMMAND="$_cand/bin/conda"
+        fi
     done
-    if [ -n "$_HPCPERF_CONDA_BASE" ] && [ -f "$_HPCPERF_CONDA_BASE/etc/profile.d/conda.sh" ]; then
-        . "$_HPCPERF_CONDA_BASE/etc/profile.d/conda.sh"
+    if [ -n "$_HPCPERF_CONDA_BASE" ] &&
+        _HPCPERF_CONDA_HOOK="$(CONDA_AUTO_ACTIVATE_BASE=false "$_HPCPERF_CONDA_COMMAND" shell.bash hook)" &&
+        eval "$_HPCPERF_CONDA_HOOK"; then
         if [ "${CONDA_PREFIX:-}" != "$_HPCPERF_CONDA_ENV" ]; then
             conda activate "$_HPCPERF_CONDA_ENV"
         fi
     else
-        echo "[WARN] conda not found; project Conda environment not activated."
+        echo "[WARN] Could not initialize Conda. Project Conda environment was not activated."
     fi
 else
     echo "[WARN] Project Conda environment not found. Run ./setup_env.sh first."
@@ -222,4 +227,4 @@ if [ -d /opt/rocm ]; then
     _hpcperf_prepend LD_LIBRARY_PATH "$ROCM_PATH/lib"
 fi
 
-unset _HPCPERF_CONDA_ENV _HPCPERF_CONDA_BASE _HPCPERF_CC_SOURCE _cand
+unset _HPCPERF_CONDA_ENV _HPCPERF_CONDA_BASE _HPCPERF_CONDA_COMMAND _HPCPERF_CONDA_HOOK _HPCPERF_CC_SOURCE _cand
