@@ -356,6 +356,10 @@ build_umpire() {
 }
 
 build_chai() {
+  local umpire_cmake="$INST/umpire/lib64/cmake"
+  if [[ -f "$INST/umpire/lib/cmake/umpire/umpire-config.cmake" ]]; then
+    umpire_cmake="$INST/umpire/lib/cmake"
+  fi
   git -C "$SRC/chai" submodule update --init --depth 1 blt >> "$LOGS/chai.log" 2>&1 || true
   cmake_build chai . \
     -DCMAKE_C_COMPILER="$CC" -DCMAKE_CXX_COMPILER="$CXX" \
@@ -364,7 +368,7 @@ build_chai() {
     -DCHAI_ENABLE_RAJA_PLUGIN=ON -DCHAI_ENABLE_MANAGED_PTR=ON \
     -DENABLE_TESTS=OFF -DENABLE_EXAMPLES=OFF -DENABLE_DOCS=OFF -DENABLE_BENCHMARKS=OFF \
     -Dcamp_DIR="$INST/raja/lib/cmake/camp" -Draja_DIR="$INST/raja/lib/cmake/raja" \
-    -Dumpire_DIR="$INST/umpire/lib64/cmake/umpire" -Dfmt_DIR="$INST/umpire/lib64/cmake/fmt"
+    -Dumpire_DIR="$umpire_cmake/umpire" -Dfmt_DIR="$umpire_cmake/fmt"
 }
 
 build_hypre() {
@@ -454,7 +458,8 @@ fi
 case "$CUDA_ARCH" in
   70) KOKKOS_ARCH=VOLTA70;;    75) KOKKOS_ARCH=TURING75;;
   80) KOKKOS_ARCH=AMPERE80;;   86) KOKKOS_ARCH=AMPERE86;;  89) KOKKOS_ARCH=ADA89;;
-  90) KOKKOS_ARCH=HOPPER90;;   100) KOKKOS_ARCH=BLACKWELL100;; 120) KOKKOS_ARCH=BLACKWELL120;;
+  90) KOKKOS_ARCH=HOPPER90;;
+  100) KOKKOS_ARCH=BLACKWELL100;; 103) KOKKOS_ARCH=BLACKWELL103;; 120) KOKKOS_ARCH=BLACKWELL120;;
   *) fail "no Kokkos architecture mapping for compute capability $CUDA_ARCH";;
 esac
 CONDA="${CONDA_PREFIX:?conda env not active}"
