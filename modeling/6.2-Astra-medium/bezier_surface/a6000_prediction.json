@@ -1,0 +1,70 @@
+{
+  "benchmark": "bezier_surface",
+  "codex_model": "gpt-6.2-astra",
+  "reasoning_effort": "medium",
+  "measurement_source": "/home/lld/Genesis/HPC-Performance-AI/results/timing/summary_level1.csv",
+  "workloads": [
+    {
+      "metadata": {
+        "case": "default",
+        "input_id": "",
+        "version": "",
+        "inputs_argv": "[\"/home/lld/Genesis/HPC-Performance-AI/build/level1/bezier_surface/bezier_surface_cuda\", \"-f\", \"/home/lld/Genesis/HPC-Performance-AI/level1/bezier_surface/data/control.txt\", \"-n\", \"4096\"]",
+        "inputs_env": "",
+        "platform": "nvidia-rtx-a6000.cuda13.0",
+        "device_product": "RTX A6000",
+        "device_arch": "sm_86",
+        "device_count": "8",
+        "device_memory_mib": "49140",
+        "device_core_clock_max_mhz": "2100",
+        "device_power_limit_w": "300",
+        "host_cpu_model": "AMD EPYC 7643 48-Core Processor"
+      },
+      "method": "The supplied model returns 0.0466932675776 seconds for the host-to-host CUDA ROI. The launch arguments select data/control.txt and -n 4096, matching the registered n4096 input. The default case and empty version map to the model's default CUDA implementation. inputs.yaml specifies one GPU for this input. The eight-device inventory therefore contributes one RTX A6000 with 84 SMs to the prediction.\n\nFor P = 4096\u00b2 output points, the bicubic kernel models 249 simple FP32 operations and 30 source-level pow calls per point, plus 31P + 4096 divisions overall. It adds the three arithmetic service times. Its memory estimate is 192 bytes of control points per block plus 12P output bytes multiplied by the store factor. Sixteen 256-thread blocks occupy one partial wave, giving utilization 16/84. The model divides the larger of the arithmetic and memory times by this utilization. Arithmetic sets the kernel estimate at 34.08 ms. The ROI also includes a 192-byte pageable upload, a blocking 201,326,592-byte download taking 12.58 ms, and 32 microseconds of fixed overhead. File parsing and verification fall outside the timer.\n\nAll throughput and latency values are assumptions. I retained the model's full-wave rates of 10,000 FP32 Gop/s, 100 billion pow calls/s and 500 billion divides/s because the supplied files give source counts but no calibration for the compiled instructions. Pow lowering is the largest arithmetic uncertainty. I used 600 GB/s for effective device bandwidth and retained the 2\u00d7 store factor to allow extra transactions for strided XYZ writes. I assumed 16 GB/s in each host transfer direction to allow for pageable staging. The achieved download rate matters because the copy is serial with the kernel. I retained warm-context defaults of 10 microseconds per allocation, 3 per copy, 5 per launch and 1 for residual host work. The reported 2100 MHz maximum clock and 300 W power limit do not establish sustained instruction rates.",
+      "arguments": [
+        "--input",
+        "n4096",
+        "--variant",
+        "default",
+        "--sms",
+        "84",
+        "--fp32-gops",
+        "10000",
+        "--pow-gcalls",
+        "100",
+        "--div-gcalls",
+        "500",
+        "--device-gbps",
+        "600",
+        "--store-factor",
+        "2",
+        "--h2d-gbps",
+        "16",
+        "--d2h-gbps",
+        "16",
+        "--malloc-us",
+        "10",
+        "--launch-us",
+        "5",
+        "--copy-us",
+        "3",
+        "--host-us",
+        "1"
+      ],
+      "measurements": [
+        {
+          "run_id": "20261202T182935Z-1098627",
+          "roi_wall_s": 0.031676067,
+          "predicted_over_measured": 1.4740866527905752,
+          "signed_error_percent": 47.408665279057516
+        }
+      ],
+      "status": "compared",
+      "prediction": {
+        "input": "n4096",
+        "variant": "default",
+        "predicted_seconds": 0.0466932675776
+      }
+    }
+  ]
+}

@@ -1,0 +1,52 @@
+{
+  "benchmark": "pagerank",
+  "codex_model": "gpt-6.2-astra",
+  "reasoning_effort": "medium",
+  "measurement_source": "/home/lld/Genesis/HPC-Performance-AI/results/timing/summary_level1.csv",
+  "workloads": [
+    {
+      "metadata": {
+        "case": "default",
+        "input_id": "",
+        "version": "",
+        "inputs_argv": "[\"/home/lld/Genesis/HPC-Performance-AI/build/level1/pagerank/pagerank_cuda\", \"--gen\", \"65536\", \"20326367\", \"-m\", \"500\"]",
+        "inputs_env": "",
+        "platform": "nvidia-rtx-a6000.cuda13.0",
+        "device_product": "RTX A6000",
+        "device_arch": "sm_86",
+        "device_count": "8",
+        "device_memory_mib": "49140",
+        "device_core_clock_max_mhz": "2100",
+        "device_power_limit_w": "300",
+        "host_cpu_model": "AMD EPYC 7643 48-Core Processor"
+      },
+      "method": "Predicted timed ROI wall time is 0.01683982 s. The launch arguments `--gen 65536 20326367 -m 500` exactly match `nodes65536` in inputs.yaml. The default case and empty version select the model's `default` CUDA implementation. The matched input specifies one GPU and uses 500 dependent PageRank iterations. The eight RTX A6000 devices are machine inventory.\n\nThe registered footprint F = 9,163,092 bytes gives e = (F \u2212 12n \u2212 4)/8 = 1,047,082 directed edges for n = 65,536 nodes. I assume 6 MiB of usable cache on the A6000. At that threshold the 256 KiB input rank vector fits, while the graph streams from DRAM each iteration. The model thus charges F DRAM bytes, 12(n + e) = 13,351,416 logical request bytes, and 2e FP32 operations per iteration. I assume effective rates of 300 GB/s for DRAM and 500 GB/s for logical on-chip requests to account for variable row lengths, strided accesses across threads, and indirect rank loads. These rates and usable capacity are modeling assumptions. The supplied 2,100 MHz maximum core clock and 300 W power limit do not establish sustained throughput.\n\nWith the model's 10,000 GFLOP/s effective FP32 default, each kernel takes 2 \u00b5s dispatch plus the maximum of 0.21 \u00b5s arithmetic, 26.70 \u00b5s on-chip access, and 30.54 \u00b5s DRAM access. Host submissions are ready every 4 \u00b5s, so only the first submission adds to the serialized kernel time. Setup includes five 12 \u00b5s device allocations, 4 \u00b5s combined host allocation/free, a 256 KiB host fill at 12 GB/s, and four uploads at 20 GB/s with 4 \u00b5s overhead each. The final blocking download returns 256 KiB at 20 GB/s plus 4 \u00b5s. I retained these illustrative defaults because the supplied metadata gives no measured copy, host, or API rates, and FP32 throughput has little effect here. Graph generation and verification fall outside the ROI. The main uncertainty is the balance between DRAM and on-chip time, particularly how much of the CSR data survives between iterations and how efficiently the irregular accesses use bandwidth.",
+      "arguments": [
+        "--input",
+        "nodes65536",
+        "--variant",
+        "default",
+        "--cache-mib",
+        "6",
+        "--dram-gbs",
+        "300",
+        "--cache-gbs",
+        "500"
+      ],
+      "measurements": [
+        {
+          "run_id": "20261202T182935Z-1098627",
+          "roi_wall_s": 0.016810329,
+          "predicted_over_measured": 1.0017543340962256,
+          "signed_error_percent": 0.1754334096225607
+        }
+      ],
+      "status": "compared",
+      "prediction": {
+        "input": "nodes65536",
+        "variant": "default",
+        "predicted_seconds": 0.01683981993333347
+      }
+    }
+  ]
+}

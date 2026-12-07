@@ -1,0 +1,60 @@
+{
+  "benchmark": "hotspot",
+  "codex_model": "gpt-6.2-astra",
+  "reasoning_effort": "medium",
+  "measurement_source": "/home/lld/Genesis/HPC-Performance-AI/results/timing/summary_level1.csv",
+  "workloads": [
+    {
+      "metadata": {
+        "case": "default",
+        "input_id": "",
+        "version": "",
+        "inputs_argv": "[\"/home/lld/Genesis/HPC-Performance-AI/build/level1/hotspot/hotspot_cuda\", \"1024\", \"2\", \"2\", \"/home/lld/Genesis/HPC-Performance-AI/level1/hotspot/data/temp_512\", \"/home/lld/Genesis/HPC-Performance-AI/level1/hotspot/data/power_512\", \"output.out\", \"--expand\", \"2\"]",
+        "inputs_env": "",
+        "platform": "nvidia-rtx-a6000.cuda13.0",
+        "device_product": "RTX A6000",
+        "device_arch": "sm_86",
+        "device_count": "8",
+        "device_memory_mib": "49140",
+        "device_core_clock_max_mhz": "2100",
+        "device_power_limit_w": "300",
+        "host_cpu_model": "AMD EPYC 7643 48-Core Processor"
+      },
+      "method": "Predicted timed ROI is 0.000948958 s. The launch arguments match g1024-p2-t2-ex2 in inputs.yaml. Expansion by 2 turns each 512\u00d7512 input into a 1024\u00d71024 field before timing begins. Pyramid height 2 and simulation length 2 give one two-step kernel launch. The empty version and default case select the model\u2019s default CUDA implementation. The registered input uses one RTX A6000 from the eight-GPU inventory.\n\nThe ROI includes host setup, three 4 MiB device allocations, two 4 MiB uploads, one kernel submission and execution, and one synchronous 4 MiB download. I assumed 16 decimal GB/s of end-to-end pageable payload bandwidth in each direction to account for host staging. That gives 786.432 \u00b5s of payload transfer, about 83% of the prediction. Negotiated link bandwidth, host memory placement, and directional copy rates are unspecified.\n\nThe kernel uses 86\u00d786 blocks of 16\u00d716 threads with a 12-cell output stride. The model clips halo loads and updates at the grid edges. It takes the maximum of global-memory time, shared-memory time, arithmetic time, and barrier time. I assumed effective logical bandwidths of 500 GB/s global and 6000 GB/s shared to allow for tile access efficiency and occupancy. Arithmetic time adds 15 operations per cell update at 1500 Gop/s and four coefficient quotients per launched lane at 500 Gop/s. These effective rates allow for mixed precision and uncertain compiler hoisting. At an assumed 350 million whole-block barrier completions/s, four barriers per block give 84.526 \u00b5s, the largest kernel term.\n\nI retained the model\u2019s illustrative latency defaults because the supplied machine metadata gives no CUDA API latencies. Host setup is 1 \u00b5s, allocation is 20 \u00b5s per call, fixed copy overhead is 4 \u00b5s per call, submission is 5 \u00b5s, and residual synchronization is 0 \u00b5s because the final download already waits for the kernel. Together these contribute 78 \u00b5s. All throughput and latency values are modeling assumptions. The supplied 2100 MHz maximum clock and 300 W power limit do not establish sustained rates.",
+      "arguments": [
+        "--input",
+        "g1024-p2-t2-ex2",
+        "--variant",
+        "default",
+        "--h2d-gbs",
+        "16",
+        "--d2h-gbs",
+        "16",
+        "--global-gbs",
+        "500",
+        "--shared-gbs",
+        "6000",
+        "--stencil-gops",
+        "1500",
+        "--quotient-gops",
+        "500",
+        "--barrier-mblocks",
+        "350"
+      ],
+      "measurements": [
+        {
+          "run_id": "20261202T182935Z-1098627",
+          "roi_wall_s": 0.004556924,
+          "predicted_over_measured": 0.20824523610350185,
+          "signed_error_percent": -79.17547638964982
+        }
+      ],
+      "status": "compared",
+      "prediction": {
+        "input": "g1024-p2-t2-ex2",
+        "variant": "default",
+        "predicted_seconds": 0.0009489577142857142
+      }
+    }
+  ]
+}

@@ -1,0 +1,56 @@
+{
+  "benchmark": "energy",
+  "codex_model": "gpt-6.2-astra",
+  "reasoning_effort": "medium",
+  "measurement_source": "/home/lld/Genesis/HPC-Performance-AI/results/timing/summary_level1.csv",
+  "workloads": [
+    {
+      "metadata": {
+        "case": "default",
+        "input_id": "",
+        "version": "",
+        "inputs_argv": "[\"/home/lld/Genesis/HPC-Performance-AI/build/level1/energy/energy_cuda\", \"1700000\", \"1\"]",
+        "inputs_env": "",
+        "platform": "nvidia-rtx-a6000.cuda13.0",
+        "device_product": "RTX A6000",
+        "device_arch": "sm_86",
+        "device_count": "8",
+        "device_memory_mib": "49140",
+        "device_core_clock_max_mhz": "2100",
+        "device_power_limit_w": "300",
+        "host_cpu_model": "AMD EPYC 7643 48-Core Processor"
+      },
+      "method": "Predicted ROI wall time is approximately 0.01531 s. The launch arguments 1700000 and 1 exactly match the registered large input in inputs.yaml. Its runtime_config specifies one GPU out of the eight installed. The default case and empty version select Base_CUDA. The ROI starts with 15 allocations and 15 pageable uploads of 13.6 MB each, runs six kernels once in one stream, synchronizes, and copies two 13.6 MB outputs back. All sizes are decimal. Positive delvc gives a compressed fraction of zero. The six kernels therefore move 48, 16, 56, 24, 64 and 8 logical bytes per element, respectively. For each kernel the model takes the larger of memory time and compute time, summing arithmetic, predicate, division and square-root service times on the compute side. All six are bandwidth-limited at the selected rates. I assume 610 GB/s sustained device bandwidth for streaming arrays, 500 GFLOP/s for ordinary FP64 work and 25 Gop/s for the more expensive FP64 division in body 5. The 500 Gop/s square-root default has zero weight for this input. These effective rates are estimates for one sm_86 RTX A6000, not measured specifications. I assume 16 GB/s in each host-transfer direction to allow for pageable staging. The 204 MB upload and 27.2 MB download then account for 14.45 ms before fixed costs, making the unknown negotiated link rate and host-memory placement the main uncertainties. I retain the model's warm-context latency assumptions because the metadata supplies no API timings: 12 \u00b5s per allocation, 4 \u00b5s per copy, 4 \u00b5s per host launch, 1 \u00b5s per device dispatch, 0.5 \u00b5s for the error check and 3 \u00b5s for synchronization. The model overlaps host submission with ordered device execution and excludes setup, release and verification.",
+      "arguments": [
+        "--input",
+        "size1700000-r1",
+        "--variant",
+        "default",
+        "--h2d-gbs",
+        "16",
+        "--d2h-gbs",
+        "16",
+        "--device-gbs",
+        "610",
+        "--fp64-gflops",
+        "500",
+        "--div-gops",
+        "25"
+      ],
+      "measurements": [
+        {
+          "run_id": "20261202T182935Z-1098627",
+          "roi_wall_s": 0.016551223,
+          "predicted_over_measured": 0.9251864477395267,
+          "signed_error_percent": -7.4813552260473255
+        }
+      ],
+      "status": "compared",
+      "prediction": {
+        "input": "size1700000-r1",
+        "variant": "default",
+        "predicted_seconds": 0.015312967213114754
+      }
+    }
+  ]
+}

@@ -1,0 +1,54 @@
+{
+  "benchmark": "matvec_3d_stencil",
+  "codex_model": "gpt-6.2-astra",
+  "reasoning_effort": "medium",
+  "measurement_source": "/home/lld/Genesis/HPC-Performance-AI/results/timing/summary_level1.csv",
+  "workloads": [
+    {
+      "metadata": {
+        "case": "default",
+        "input_id": "",
+        "version": "",
+        "inputs_argv": "[\"/home/lld/Genesis/HPC-Performance-AI/build/level1/matvec_3d_stencil/matvec_3d_stencil_cuda\", \"1400000\", \"1\"]",
+        "inputs_env": "",
+        "platform": "nvidia-rtx-a6000.cuda13.0",
+        "device_product": "RTX A6000",
+        "device_arch": "sm_86",
+        "device_count": "8",
+        "device_memory_mib": "49140",
+        "device_core_clock_max_mhz": "2100",
+        "device_power_limit_w": "300",
+        "host_cpu_model": "AMD EPYC 7643 48-Core Processor"
+      },
+      "method": "Predicted host-to-host CUDA ROI is 0.0147734 s. The binary arguments 1400000 and 1 match the registered target size and one repetition in inputs.yaml. The default case and empty version select the default CUDA implementation. The input specifies one GPU, so the prediction uses one RTX A6000 from the eight-device inventory.\n\nThe model rounds the geometry to 112\u00b3 = 1,404,928 active zones and 1,547,323 entries per padded array. It uploads 209,296,768 bytes for b, x, 14 stored coefficient arrays and the zone indices, then returns 12,378,584 bytes for b. The single stencil launch performs 53 FP64 FLOPs per zone, or 74,461,184 FLOPs. The retained reuse default of 0.5 places device traffic halfway between all requested words and the unique words touched, giving 411,892,144 bytes. Kernel time is the larger of 0.149 ms for arithmetic and 0.686 ms for device traffic.\n\nAll four rates are assumptions. For the sm_86 A6000, 0.5 sustained FP64 TFLOP/s reflects limited double-precision throughput, and 600 effective GB/s assumes substantial streaming bandwidth with losses from indexed stencil accesses. The supplied 2100 MHz maximum core clock and 300 W power limit do not establish sustained rates. I used 16 GB/s in each direction for pageable transfers to allow for host staging. The negotiated link, NUMA placement and directional copy rates are unknown. These transfers dominate the estimate at 13.081 ms outbound to the GPU and 0.774 ms back to the host.\n\nWith no machine-specific latency or cache measurements supplied, I retained the model's reuse and fixed-cost defaults. Seventeen allocations at 10 \u00b5s each, eighteen copy intercepts at 3 \u00b5s each, 0.2 \u00b5s for alias setup, 5 \u00b5s for launch and 3 \u00b5s for synchronization total 0.2322 ms. The model adds these costs, the transfers and the kernel serially within impl_run, assuming a warm CUDA context.",
+      "arguments": [
+        "--input",
+        "size1400000-r1",
+        "--variant",
+        "default",
+        "--fp64-tflops",
+        "0.5",
+        "--device-gbps",
+        "600",
+        "--h2d-gbps",
+        "16",
+        "--d2h-gbps",
+        "16"
+      ],
+      "measurements": [
+        {
+          "run_id": "20261202T182935Z-1098627",
+          "roi_wall_s": 0.02212782,
+          "predicted_over_measured": 0.6676390356875042,
+          "signed_error_percent": -33.236096431249585
+        }
+      ],
+      "status": "compared",
+      "prediction": {
+        "input": "size1400000-r1",
+        "variant": "default",
+        "predicted_seconds": 0.014773396406666667
+      }
+    }
+  ]
+}

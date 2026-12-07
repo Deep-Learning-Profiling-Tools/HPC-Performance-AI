@@ -1,0 +1,54 @@
+{
+  "benchmark": "ltimes",
+  "codex_model": "gpt-6.2-astra",
+  "reasoning_effort": "medium",
+  "measurement_source": "/home/lld/Genesis/HPC-Performance-AI/results/timing/summary_level1.csv",
+  "workloads": [
+    {
+      "metadata": {
+        "case": "default",
+        "input_id": "",
+        "version": "",
+        "inputs_argv": "[\"/home/lld/Genesis/HPC-Performance-AI/build/level1/ltimes/ltimes_cuda\", \"1600000\", \"50\"]",
+        "inputs_env": "",
+        "platform": "nvidia-rtx-a6000.cuda13.0",
+        "device_product": "RTX A6000",
+        "device_arch": "sm_86",
+        "device_count": "8",
+        "device_memory_mib": "49140",
+        "device_core_clock_max_mhz": "2100",
+        "device_power_limit_w": "300",
+        "host_cpu_model": "AMD EPYC 7643 48-Core Processor"
+      },
+      "method": "The supplied model predicts 0.01738 s for the timed host-to-host CUDA ROI. The launch arguments 1600000 and 50 exactly match the size1600000 entry in inputs.yaml, which is also the registered default. The default case and empty version map to the model's sole CUDA implementation, Base_CUDA. The entry specifies one GPU, so the eight-card inventory contributes no scaling factor.\n\nWith 6 directions and 32 groups, the model rounds 1600000/(6 \u00d7 32) to 8333 zones. Each launch updates 8333 \u00d7 32 \u00d7 25 = 6666400 outputs with six FP64 multiply-adds each, totaling 79996800 FLOPs. The launch uses 33336 blocks of 256 lanes, giving an active fraction of 0.78116. The model streams phi twice and psi and ell once, totaling 119463088 bytes per launch. Kernel time is the larger of the compute and memory times. At 0.50 all-lanes-active FP64 TFLOP/s and 540 decimal GB/s, those times are approximately 205 and 221 microseconds, respectively.\n\nBoth device rates are assumptions. The FP64 rate reflects the limited native double-precision throughput of the sm_86 workstation GPU and leaves the inactive-lane adjustment to the model. The bandwidth estimate allows for imperfect coalescing and reuse in the streaming estimate. The supplied 2100 MHz maximum clock and 300 W power limit specify operating limits. Sustained clock, achieved bandwidth and physical traffic are unknown. The two kernel times are close enough that a change in either effective rate could change which term dominates.\n\nThe ROI uploads 66131888 bytes once and downloads 53331200 bytes of phi once. I retained the model's illustrative pageable-copy rates of 20 GB/s H2D and 18 GB/s D2H because the negotiated link and host-memory placement are unspecified. I also retained its warm-context defaults of 10 microseconds per allocation, 3 per copy setup, 4 per launch submission and 3 total for residual control, since no platform-specific API costs were supplied. The three allocations, four copy setups and control add 45 microseconds. With submission time s and kernel time k, the 50 ordered launches take s + 49 \u00d7 max(s,k) + k. The resulting ROI comprises 3.307 ms upload, 11.066 ms for the launch batch, 2.963 ms download and 0.045 ms fixed overhead.",
+      "arguments": [
+        "--input",
+        "size1600000",
+        "--variant",
+        "default",
+        "--fp64-tflops",
+        "0.50",
+        "--device-gbps",
+        "540",
+        "--h2d-gbps",
+        "20",
+        "--d2h-gbps",
+        "18"
+      ],
+      "measurements": [
+        {
+          "run_id": "20261202T182935Z-1098627",
+          "roi_wall_s": 0.025270589,
+          "predicted_over_measured": 0.6877495368818464,
+          "signed_error_percent": -31.225046311815362
+        }
+      ],
+      "status": "compared",
+      "prediction": {
+        "input": "size1600000",
+        "variant": "default",
+        "predicted_seconds": 0.01737983588148148
+      }
+    }
+  ]
+}

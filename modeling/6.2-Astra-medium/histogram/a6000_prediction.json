@@ -1,0 +1,260 @@
+{
+  "benchmark": "histogram",
+  "codex_model": "gpt-6.2-astra",
+  "reasoning_effort": "medium",
+  "measurement_source": "/home/lld/Genesis/HPC-Performance-AI/results/timing/summary_level1.csv",
+  "workloads": [
+    {
+      "metadata": {
+        "case": "float4@gmem",
+        "input_id": "",
+        "version": "gmem",
+        "inputs_argv": "[\"/home/lld/Genesis/HPC-Performance-AI/build/level1/histogram/histogram_gmem_cuda\", \"--genre=float4\", \"--width=896\", \"--height=504\", \"--i=1\", \"--entropy=0\"]",
+        "inputs_env": "",
+        "platform": "nvidia-rtx-a6000.cuda13.0",
+        "device_product": "RTX A6000",
+        "device_arch": "sm_86",
+        "device_count": "8",
+        "device_memory_mib": "49140",
+        "device_core_clock_max_mhz": "2100",
+        "device_power_limit_w": "300",
+        "host_cpu_model": "AMD EPYC 7643 48-Core Processor"
+      },
+      "method": "model.py predicts 0.000710810720 s. The launch matches the registered 896\u00d7504 float4 input, one iteration, entropy reduction 0, and the gmem executable. All six matched inputs specify one GPU in inputs.yaml. The eight installed A6000s supply no parallel speedup. For all six predictions, ROI time is the sum of upload, first-pass binning, dependent merge, readback, and 44 \u00b5s of fixed costs. The retained warm-context defaults are three allocations at 8 \u00b5s each, one partial-buffer free at 5 \u00b5s, one query at 1 \u00b5s, two launches at 4 \u00b5s each, two copy startups at 3 \u00b5s each, and 0 \u00b5s residual boundary cost. The machine metadata identifies sm_86, a maximum clock of 2100 MHz and a 300 W limit. Sustained rates are assumptions. I use 12 decimal GB/s in each host-transfer direction to allow for pageable-buffer staging. Host link configuration and NUMA placement are unspecified. I retain the model's device rates because the supplied metadata gives no workload-specific calibration. This case uploads 7,225,344 bytes, bins three channels per pixel, and returns 3,072 bytes. After clearing the global partials, the pixel-loop time is the maximum of global traffic at 600 GB/s, two decode operations per update at 500 Gop/s, and 1,354,752 updates at 35 Gupdates/s with a 1+31/256 collision multiplier. The retained 0.02 backing fraction charges 2% of the logical eight atomic bytes per update to global bandwidth, assuming hot partials mostly stay cached. Atomics set the loop time. The six-block merge takes the larger of its byte cost at 40 GB/s and its add cost at 80 Gadds/s. These lower merge rates account for limited concurrency. Upload is the largest ROI term at 602.112 \u00b5s.",
+      "arguments": [
+        "--input",
+        "float4-w896-h504-i1",
+        "--variant",
+        "gmem",
+        "--h2d-gbs",
+        "12",
+        "--d2h-gbs",
+        "12"
+      ],
+      "measurements": [
+        {
+          "run_id": "20261202T182935Z-1098627",
+          "roi_wall_s": 0.001739534,
+          "predicted_over_measured": 0.40862134341726003,
+          "signed_error_percent": -59.137865658273995
+        }
+      ],
+      "status": "compared",
+      "prediction": {
+        "input": "float4-w896-h504-i1",
+        "variant": "gmem",
+        "predicted_seconds": 0.00071081072
+      }
+    },
+    {
+      "metadata": {
+        "case": "float4@smem",
+        "input_id": "",
+        "version": "smem",
+        "inputs_argv": "[\"/home/lld/Genesis/HPC-Performance-AI/build/level1/histogram/histogram_smem_cuda\", \"--genre=float4\", \"--width=896\", \"--height=504\", \"--i=1\", \"--entropy=0\"]",
+        "inputs_env": "",
+        "platform": "nvidia-rtx-a6000.cuda13.0",
+        "device_product": "RTX A6000",
+        "device_arch": "sm_86",
+        "device_count": "8",
+        "device_memory_mib": "49140",
+        "device_core_clock_max_mhz": "2100",
+        "device_power_limit_w": "300",
+        "host_cpu_model": "AMD EPYC 7643 48-Core Processor"
+      },
+      "method": "model.py predicts 0.000679655936 s. The executable and case select smem for the registered 896\u00d7504 float4 launch, one iteration and entropy reduction 0 on one A6000. The ROI includes the 7,225,344-byte upload, 44 \u00b5s of warm-runtime costs itemized in workload 0, two dependent kernel stages, and a 3,072-byte readback. The shared kernel clears 768 bins plus three padding words per block. Its loop takes the maximum of pixel fetch at 600 GB/s, float decode at 500 Gop/s, shared read-modify-write traffic at 4,000 GB/s, and 1,354,752 updates at 200 Gupdates/s with a 1+31/256 collision multiplier. Pixel fetch sets the loop time. Exporting the 256 partial histograms uses the slower of shared read and global write bandwidth. Six blocks then merge them at the model defaults of 40 GB/s and 80 Gadds/s. The retained rates approximate the fixed grid and its limited merge concurrency. The 12 GB/s pageable-transfer override gives a 602.112 \u00b5s upload, the largest uncertainty in the total. All effective rates are assumptions.",
+      "arguments": [
+        "--input",
+        "float4-w896-h504-i1",
+        "--variant",
+        "smem",
+        "--h2d-gbs",
+        "12",
+        "--d2h-gbs",
+        "12"
+      ],
+      "measurements": [
+        {
+          "run_id": "20261202T182935Z-1098627",
+          "roi_wall_s": 0.000974206,
+          "predicted_over_measured": 0.6976511497568276,
+          "signed_error_percent": -30.234885024317236
+        }
+      ],
+      "status": "compared",
+      "prediction": {
+        "input": "float4-w896-h504-i1",
+        "variant": "smem",
+        "predicted_seconds": 0.000679655936
+      }
+    },
+    {
+      "metadata": {
+        "case": "uchar1@gmem",
+        "input_id": "",
+        "version": "gmem",
+        "inputs_argv": "[\"/home/lld/Genesis/HPC-Performance-AI/build/level1/histogram/histogram_gmem_cuda\", \"--genre=uchar1\", \"--width=3584\", \"--height=2016\", \"--i=1\", \"--entropy=0\"]",
+        "inputs_env": "",
+        "platform": "nvidia-rtx-a6000.cuda13.0",
+        "device_product": "RTX A6000",
+        "device_arch": "sm_86",
+        "device_count": "8",
+        "device_memory_mib": "49140",
+        "device_core_clock_max_mhz": "2100",
+        "device_power_limit_w": "300",
+        "host_cpu_model": "AMD EPYC 7643 48-Core Processor"
+      },
+      "method": "model.py predicts 0.000900898723 s. The 3584\u00d72016 uchar1 launch matches the registered small input exactly, with gmem, one iteration, entropy reduction 0 and one GPU. The assumed 12 GB/s pageable transfers give a 602.112 \u00b5s upload for 7,225,344 bytes and a 1,024-byte readback. The fixed ROI cost is 44 \u00b5s as itemized in workload 0. The first pass clears 256 global bins per block, then performs one decode and one atomic update per pixel. Loop time is the maximum of global traffic at 600 GB/s including 2% of logical atomic traffic, decode at 500 Gop/s, and collision-adjusted atomics at 35 Gupdates/s. Atomics set the loop time. The model derives bin probabilities p from the truncated average of three random bytes and applies the default multiplier 1+31\u00d7sum(p\u00b2). This accounts for the higher collision probability of grayscale values even at entropy reduction 0. Two blocks merge the partials using the retained 40 GB/s and 80 Gadds/s small-grid rates. Pageable upload throughput and cache-resident atomic service are the main uncertain assumptions.",
+      "arguments": [
+        "--input",
+        "uchar1-w3584-h2016-i1",
+        "--variant",
+        "gmem",
+        "--h2d-gbs",
+        "12",
+        "--d2h-gbs",
+        "12"
+      ],
+      "measurements": [
+        {
+          "run_id": "20261202T182935Z-1098627",
+          "roi_wall_s": 0.001839394,
+          "predicted_over_measured": 0.4897801793462667,
+          "signed_error_percent": -51.02198206537333
+        }
+      ],
+      "status": "compared",
+      "prediction": {
+        "input": "uchar1-w3584-h2016-i1",
+        "variant": "gmem",
+        "predicted_seconds": 0.0009008987232084469
+      }
+    },
+    {
+      "metadata": {
+        "case": "uchar1@smem",
+        "input_id": "",
+        "version": "smem",
+        "inputs_argv": "[\"/home/lld/Genesis/HPC-Performance-AI/build/level1/histogram/histogram_smem_cuda\", \"--genre=uchar1\", \"--width=3584\", \"--height=2016\", \"--i=1\", \"--entropy=0\"]",
+        "inputs_env": "",
+        "platform": "nvidia-rtx-a6000.cuda13.0",
+        "device_product": "RTX A6000",
+        "device_arch": "sm_86",
+        "device_count": "8",
+        "device_memory_mib": "49140",
+        "device_core_clock_max_mhz": "2100",
+        "device_power_limit_w": "300",
+        "host_cpu_model": "AMD EPYC 7643 48-Core Processor"
+      },
+      "method": "model.py predicts 0.000696624669 s. The launch selects the registered 3584\u00d72016 uchar1 input and smem implementation, one iteration, entropy reduction 0, on one A6000. Upload, fixed costs and readback use the same 7,225,344 bytes, 44 \u00b5s and 1,024 bytes as workload 2. The 256 blocks each clear 259 shared words including padding. The loop takes the maximum of input fetch at 600 GB/s, decode at 500 Gop/s, eight shared bytes per update at 4,000 GB/s, and 7,225,344 updates at 200 Gupdates/s penalized by the grayscale collision multiplier 1+31\u00d7sum(p\u00b2). The atomic term wins. Export moves 262,144 active partial bytes from shared to global memory, followed by the two-block merge at 40 GB/s and 80 Gadds/s. The on-device defaults are uncalibrated estimates for this grid. The assumed 12 GB/s pageable upload contributes 602.112 \u00b5s, so host staging and placement matter more to the total than merge throughput.",
+      "arguments": [
+        "--input",
+        "uchar1-w3584-h2016-i1",
+        "--variant",
+        "smem",
+        "--h2d-gbs",
+        "12",
+        "--d2h-gbs",
+        "12"
+      ],
+      "measurements": [
+        {
+          "run_id": "20261202T182935Z-1098627",
+          "roi_wall_s": 0.001789294,
+          "predicted_over_measured": 0.38932934920783174,
+          "signed_error_percent": -61.06706507921682
+        }
+      ],
+      "status": "compared",
+      "prediction": {
+        "input": "uchar1-w3584-h2016-i1",
+        "variant": "smem",
+        "predicted_seconds": 0.0006966246685614782
+      }
+    },
+    {
+      "metadata": {
+        "case": "uchar4@gmem",
+        "input_id": "",
+        "version": "gmem",
+        "inputs_argv": "[\"/home/lld/Genesis/HPC-Performance-AI/build/level1/histogram/histogram_gmem_cuda\", \"--genre=uchar4\", \"--width=1920\", \"--height=1080\", \"--i=1\", \"--entropy=0\"]",
+        "inputs_env": "",
+        "platform": "nvidia-rtx-a6000.cuda13.0",
+        "device_product": "RTX A6000",
+        "device_arch": "sm_86",
+        "device_count": "8",
+        "device_memory_mib": "49140",
+        "device_core_clock_max_mhz": "2100",
+        "device_power_limit_w": "300",
+        "host_cpu_model": "AMD EPYC 7643 48-Core Processor"
+      },
+      "method": "model.py predicts 0.000955764320 s. The registered 1920\u00d71080 uchar4 input matches the gmem launch with one iteration and entropy reduction 0 on one GPU. Four bytes per pixel cross the host link, giving an 8,294,400-byte upload or 691.2 \u00b5s at the assumed pageable rate of 12 GB/s. RGB contributes three updates per pixel, or 6,220,800 total. The first kernel clears 786,432 active partial bytes and takes the maximum of global traffic at 600 GB/s, byte decode at 500 Gop/s, and atomics at 35 Gupdates/s with a uniform-bin multiplier of 1+31/256. The model charges 2% of logical atomic traffic to backing memory and predicts that atomic service limits the loop. Six blocks merge 256 partials for each of 768 bins at the retained 40 GB/s and 80 Gadds/s rates. The ROI also includes 44 \u00b5s of fixed costs and the 3,072-byte download at 12 GB/s. Effective upload and global atomic rates are assumptions and dominate the uncertainty.",
+      "arguments": [
+        "--input",
+        "uchar4-w1920-h1080-i1",
+        "--variant",
+        "gmem",
+        "--h2d-gbs",
+        "12",
+        "--d2h-gbs",
+        "12"
+      ],
+      "measurements": [
+        {
+          "run_id": "20261202T182935Z-1098627",
+          "roi_wall_s": 0.002053793,
+          "predicted_over_measured": 0.46536545795997947,
+          "signed_error_percent": -53.46345420400205
+        }
+      ],
+      "status": "compared",
+      "prediction": {
+        "input": "uchar4-w1920-h1080-i1",
+        "variant": "gmem",
+        "predicted_seconds": 0.00095576432
+      }
+    },
+    {
+      "metadata": {
+        "case": "uchar4@smem",
+        "input_id": "",
+        "version": "smem",
+        "inputs_argv": "[\"/home/lld/Genesis/HPC-Performance-AI/build/level1/histogram/histogram_smem_cuda\", \"--genre=uchar4\", \"--width=1920\", \"--height=1080\", \"--i=1\", \"--entropy=0\"]",
+        "inputs_env": "",
+        "platform": "nvidia-rtx-a6000.cuda13.0",
+        "device_product": "RTX A6000",
+        "device_arch": "sm_86",
+        "device_count": "8",
+        "device_memory_mib": "49140",
+        "device_core_clock_max_mhz": "2100",
+        "device_power_limit_w": "300",
+        "host_cpu_model": "AMD EPYC 7643 48-Core Processor"
+      },
+      "method": "model.py predicts 0.000791572196 s. The case and executable select smem for the registered 1920\u00d71080 uchar4 launch, one iteration and entropy reduction 0 on one A6000. The model sums the 8,294,400-byte upload, 44 \u00b5s fixed runtime cost, binning, merge, and 3,072-byte readback. The 256 blocks each clear 771 shared words including padding. Their loop takes the maximum of pixel fetch at 600 GB/s, byte decode at 500 Gop/s, eight shared bytes per update at 4,000 GB/s, and 6,220,800 RGB updates at 200 Gupdates/s with the 1+31/256 collision penalty. Atomics set the loop time. Export writes 786,432 active partial bytes to global memory. The six-block merge uses the model's limited-concurrency defaults of 40 GB/s and 80 Gadds/s. All device rates are retained estimates. The assumed 12 GB/s pageable host-transfer rate contributes 691.2 \u00b5s for upload alone and is the principal uncertainty.",
+      "arguments": [
+        "--input",
+        "uchar4-w1920-h1080-i1",
+        "--variant",
+        "smem",
+        "--h2d-gbs",
+        "12",
+        "--d2h-gbs",
+        "12"
+      ],
+      "measurements": [
+        {
+          "run_id": "20261202T182935Z-1098627",
+          "roi_wall_s": 0.001971773,
+          "predicted_over_measured": 0.40145199067032566,
+          "signed_error_percent": -59.854800932967436
+        }
+      ],
+      "status": "compared",
+      "prediction": {
+        "input": "uchar4-w1920-h1080-i1",
+        "variant": "smem",
+        "predicted_seconds": 0.000791572196
+      }
+    }
+  ]
+}

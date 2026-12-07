@@ -1,0 +1,50 @@
+{
+  "benchmark": "ep",
+  "codex_model": "gpt-6.2-astra",
+  "reasoning_effort": "medium",
+  "measurement_source": "/home/lld/Genesis/HPC-Performance-AI/results/timing/summary_level1.csv",
+  "workloads": [
+    {
+      "metadata": {
+        "case": "default",
+        "input_id": "",
+        "version": "",
+        "inputs_argv": "[\"/home/lld/Genesis/HPC-Performance-AI/build/level1/ep/ep_cuda\"]",
+        "inputs_env": "",
+        "platform": "nvidia-rtx-a6000.cuda13.0",
+        "device_product": "RTX A6000",
+        "device_arch": "sm_86",
+        "device_count": "8",
+        "device_memory_mib": "49140",
+        "device_core_clock_max_mhz": "2100",
+        "device_power_limit_w": "300",
+        "host_cpu_model": "AMD EPYC 7643 48-Core Processor"
+      },
+      "method": "The supplied model predicts 0.3452 s of CUDA ROI wall time on one RTX A6000. The bare ep_cuda launch, default case, and empty version match the compile-time class B default in inputs.yaml. Classes A and C use separate builds. The class B entry specifies one GPU, so the eight-device inventory contributes no scaling factor.\n\nClass B sets M=30 and MK=16. The kernel processes P=2^30 candidate pairs on 16,384 threads in 512 one-warp blocks. With the model's uniform-sampling assumption, A=(\u03c0/4)P pairs pass the disk test. The model counts 39P + 6A + 18S basic FP64 source operations, where S counts RNG skip-ahead multiplications and squarings. I assume 350 billion basic operations/s for the A6000's dependency-heavy FP64 RNG and 4 billion accepted log/divide/sqrt sequences/s for the divergent transform. These effective rates are estimates, not device specifications. They give about 0.134 s for basic arithmetic and 0.211 s for transforms. The model adds these times and takes the larger of that sum and private-array memory time.\n\nI retained the model's assumptions of 600 GB/s device bandwidth, 20% of RNG-array traffic and 5% of histogram traffic reaching device memory, and 1 billion contended FP64 atomic adds/s for the 12 final updates per thread. Memory service is below compute time. The default saturation threshold of 512 blocks gives a fill factor of 1 for this grid. Actual utilization with one warp per block, compiled FP64 instruction costs, and sustained clock under the supplied 300 W limit are the main uncertainties. The reported 2100 MHz is a maximum clock.\n\nThe ROI also includes 17 host seed calls at 25 ns each, three host and three device allocations at 1 and 10 \u00b5s each respectively, three zero fills at 3 \u00b5s startup each, one 5 \u00b5s launch, and three device-to-host copies totaling 49,152 bytes at 12 GB/s plus 5 \u00b5s startup each. The host reduction uses the larger of its arithmetic time at 1 billion adds/s and memory time at 20 GB/s, followed by 1 \u00b5s residual overhead. I retained these unmeasured defaults because the transferred result is small, the fixed costs contribute little to the prediction, and the metadata supplies no host or transfer calibration.",
+      "arguments": [
+        "--input",
+        "class-b",
+        "--variant",
+        "default",
+        "--fp64-gops",
+        "350",
+        "--transform-gpairs",
+        "4"
+      ],
+      "measurements": [
+        {
+          "run_id": "20261202T182935Z-1098627",
+          "roi_wall_s": 0.434035371,
+          "predicted_over_measured": 0.7953670492629078,
+          "signed_error_percent": -20.46329507370922
+        }
+      ],
+      "status": "compared",
+      "prediction": {
+        "input": "class-b",
+        "variant": "default",
+        "predicted_seconds": 0.34521743230800145
+      }
+    }
+  ]
+}

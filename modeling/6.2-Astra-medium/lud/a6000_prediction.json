@@ -1,0 +1,34 @@
+{
+  "benchmark": "lud",
+  "codex_model": "gpt-6.2-astra",
+  "reasoning_effort": "medium",
+  "measurement_source": "/home/lld/Genesis/HPC-Performance-AI/results/timing/summary_level1.csv",
+  "workloads": [
+    {
+      "metadata": {
+        "case": "default",
+        "input_id": "",
+        "version": "",
+        "inputs_argv": "[\"/home/lld/Genesis/HPC-Performance-AI/build/level1/lud/lud_cuda\", \"-s\", \"256\", \"-v\"]",
+        "inputs_env": "",
+        "platform": "nvidia-rtx-a6000.cuda13.0",
+        "device_product": "RTX A6000",
+        "device_arch": "sm_86",
+        "device_count": "8",
+        "device_memory_mib": "49140",
+        "device_core_clock_max_mhz": "2100",
+        "device_power_limit_w": "300",
+        "host_cpu_model": "AMD EPYC 7643 48-Core Processor"
+      },
+      "method": "The explicit launch `lud_cuda -s 256 -v` selects a generated 256 \u00d7 256 FP32 matrix on one RTX A6000. The count of eight describes machine inventory. Verification occurs outside the timed ROI. With 16 \u00d7 16 tiles, the model\u2019s equations give 3 \u00d7 16 \u2212 2 = 46 kernel launches between the upload and download, with one 262,144-byte device allocation and 262,144 bytes copied in each direction. The model.py CLI accepts only s2048, s4096, and s8192 and exposes no numeric size argument. The case is `default`, so the `model-default` fallback does not apply. No valid argument list represents this launch, and A6000 hardware overrides cannot correct the matrix size.",
+      "arguments": [],
+      "measurements": [
+        {
+          "run_id": "20261202T182935Z-1098627",
+          "roi_wall_s": 0.000712907
+        }
+      ],
+      "status": "unsupported"
+    }
+  ]
+}

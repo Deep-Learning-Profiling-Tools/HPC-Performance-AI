@@ -1,0 +1,50 @@
+{
+  "benchmark": "fir",
+  "codex_model": "gpt-6.2-astra",
+  "reasoning_effort": "medium",
+  "measurement_source": "/home/lld/Genesis/HPC-Performance-AI/results/timing/summary_level1.csv",
+  "workloads": [
+    {
+      "metadata": {
+        "case": "default",
+        "input_id": "",
+        "version": "",
+        "inputs_argv": "[\"/home/lld/Genesis/HPC-Performance-AI/build/level1/fir/fir_cuda\", \"-y\", \"1024\", \"-x\", \"4096\"]",
+        "inputs_env": "",
+        "platform": "nvidia-rtx-a6000.cuda13.0",
+        "device_product": "RTX A6000",
+        "device_arch": "sm_86",
+        "device_count": "8",
+        "device_memory_mib": "49140",
+        "device_core_clock_max_mhz": "2100",
+        "device_power_limit_w": "300",
+        "host_cpu_model": "AMD EPYC 7643 48-Core Processor"
+      },
+      "method": "Predicted ROI wall time is 0.01706 s on one RTX A6000. The fir_cuda launch arguments -y 1024 -x 4096 exactly match the registered default in inputs.yaml: 1,024 signal blocks, 4,096 FP32 samples per block, 16 taps, seed 1, and runtime_config.gpus=1. The version field is empty and the case selects the default implementation. The eight GPUs are machine inventory.\n\nThe model sums 49.2224 \u00b5s of setup and 1,024 serialized iterations of 16.6116 \u00b5s each. Setup includes one host allocation, four device allocations, two 64-byte host history clears, and three 64-byte uploads. Each iteration uploads 16,384 bytes of signal and 64 bytes of history, launches one kernel, copies 16,384 bytes back synchronously, then updates history on the host. Each transfer costs 3 \u00b5s plus bytes divided by its directional rate.\n\nThe kernel uses 64 CUDA blocks of 64 threads. I assume effective A6000 rates of 160 GFLOP/s and 60 GB/s for this small grid with dependent tap accumulation and limited memory concurrency. These are modeling assumptions. The supplied 2,100 MHz maximum clock and 300 W power limit do not establish sustained throughput. I retain the default reload fraction of zero because neighboring outputs reuse overlapping samples and all threads share 16 coefficients. The kernel estimate is the larger of 131,072 FLOPs at 160 GFLOP/s and 32,892 distinct bytes at 60 GB/s, giving 0.8192 \u00b5s per launch.\n\nI retain the uncalibrated defaults of 12 GB/s in each direction for pageable transfers, 20 GB/s for cached host history accesses, 4 \u00b5s per launch, 10 \u00b5s per device allocation, 0.2 \u00b5s per host allocation, and 0.05 \u00b5s of host loop overhead per iteration. The supplied metadata gives no host-link or CUDA API latency measurements. Fixed copy and launch costs dominate: a 1 \u00b5s change in the per-copy assumption shifts the ROI by about 3.08 ms across 3,075 copies.",
+      "arguments": [
+        "--input",
+        "y1024-x4096",
+        "--variant",
+        "default",
+        "--fp32-gflops",
+        "160",
+        "--device-gbs",
+        "60"
+      ],
+      "measurements": [
+        {
+          "run_id": "20261202T182935Z-1098627",
+          "roi_wall_s": 0.031079203,
+          "predicted_over_measured": 0.5489040629516786,
+          "signed_error_percent": -45.10959370483214
+        }
+      ],
+      "status": "compared",
+      "prediction": {
+        "input": "y1024-x4096",
+        "variant": "default",
+        "predicted_seconds": 0.0170595008
+      }
+    }
+  ]
+}

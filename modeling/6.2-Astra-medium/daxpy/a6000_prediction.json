@@ -1,0 +1,56 @@
+{
+  "benchmark": "daxpy",
+  "codex_model": "gpt-6.2-astra",
+  "reasoning_effort": "medium",
+  "measurement_source": "/home/lld/Genesis/HPC-Performance-AI/results/timing/summary_level1.csv",
+  "workloads": [
+    {
+      "metadata": {
+        "case": "default",
+        "input_id": "",
+        "version": "",
+        "inputs_argv": "[\"/home/lld/Genesis/HPC-Performance-AI/build/level1/daxpy/daxpy_cuda\"]",
+        "inputs_env": "",
+        "platform": "nvidia-rtx-a6000.cuda13.0",
+        "device_product": "RTX A6000",
+        "device_arch": "sm_86",
+        "device_count": "8",
+        "device_memory_mib": "49140",
+        "device_core_clock_max_mhz": "2100",
+        "device_power_limit_w": "300",
+        "host_cpu_model": "AMD EPYC 7643 48-Core Processor"
+      },
+      "method": "Predicted ROI wall time is about 0.02102 s. The executable has no trailing arguments. For the default case and empty version, inputs.yaml matches that launch to size1000000, variant default, with 1,000,000 FP64 elements, 500 dependent updates of y, and one GPU. The eight RTX A6000 devices are machine inventory. Each pass performs 2 million FLOPs and moves 24 MB by reading x and y and writing y. The two vectors occupy 16 decimal MB, above the assumed 6 MB usable L2 threshold, so model.py charges DRAM bandwidth on every pass. I assume an effective 650 GB/s for contiguous streaming and 0.48 TFLOP/s for FP64. These are performance estimates, not measured rates. Per pass, the model takes the larger of 36.92 \u00b5s for memory and 4.17 \u00b5s for arithmetic, then adds 2 \u00b5s for dispatch. Host issue at 4 \u00b5s per launch overlaps serial GPU execution after the first launch. The 1 \u00b5s last-error check also overlaps execution, followed by 3 \u00b5s of synchronization overhead. The ROI includes two 8 MB allocations at 20 \u00b5s each, two 8 MB uploads and one 8 MB download. I assume 16 GB/s in each direction to allow for pageable staging, plus 4 \u00b5s per copy. All fixed latencies retain the model defaults because the supplied metadata gives no host or driver latency measurements. The default L2 rate of 3000 GB/s is unused. The main uncertainty is achieved DRAM bandwidth across 500 passes, including partial cache reuse omitted by the model. Pageable transfer rates also depend on host placement and link conditions. The reported 2100 MHz maximum clock and 300 W power limit do not establish sustained rates.",
+      "arguments": [
+        "--input",
+        "size1000000",
+        "--variant",
+        "default",
+        "--fp64-tflops",
+        "0.48",
+        "--dram-gbs",
+        "650",
+        "--cache-mb",
+        "6",
+        "--h2d-gbs",
+        "16",
+        "--d2h-gbs",
+        "16"
+      ],
+      "measurements": [
+        {
+          "run_id": "20261202T182935Z-1098627",
+          "roi_wall_s": 0.020857849,
+          "predicted_over_measured": 1.0077999155875725,
+          "signed_error_percent": 0.7799915587572537
+        }
+      ],
+      "status": "compared",
+      "prediction": {
+        "input": "size1000000",
+        "variant": "default",
+        "predicted_seconds": 0.021020538461538337
+      }
+    }
+  ]
+}

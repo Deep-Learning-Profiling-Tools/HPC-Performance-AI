@@ -1,0 +1,58 @@
+{
+  "benchmark": "burrows_wheeler_transform",
+  "codex_model": "gpt-6.2-astra",
+  "reasoning_effort": "medium",
+  "measurement_source": "/home/lld/Genesis/HPC-Performance-AI/results/timing/summary_level1.csv",
+  "workloads": [
+    {
+      "metadata": {
+        "case": "default",
+        "input_id": "",
+        "version": "",
+        "inputs_argv": "[\"/home/lld/Genesis/HPC-Performance-AI/build/level1/burrows_wheeler_transform/burrows_wheeler_transform_cuda\", \"8388608\"]",
+        "inputs_env": "",
+        "platform": "nvidia-rtx-a6000.cuda13.0",
+        "device_product": "RTX A6000",
+        "device_arch": "sm_86",
+        "device_count": "8",
+        "device_memory_mib": "49140",
+        "device_core_clock_max_mhz": "2100",
+        "device_power_limit_w": "300",
+        "host_cpu_model": "AMD EPYC 7643 48-Core Processor"
+      },
+      "method": "The supplied model predicts 0.178329 s of CUDA ROI wall time. The executable argument 8388608 exactly matches the registered medium tier and default input n8388608. The default case and empty version map to the sole CUDA implementation, default. inputs.yaml specifies one active GPU for this tier. The eight RTX A6000 devices are machine inventory.\n\nThe input has n = 2^23 characters, so the rotation table has T = n entries without padding. The bitonic sort runs 23 \u00d7 24 / 2 = 276 sequential passes, each comparing 4,194,304 real pairs. Each kernel takes the maximum of memory time, simple integer operation time, and runtime remainder time. With 4.5 inspected characters per rotation, 8 effective bytes serviced per gathered character, and a 0.5 exchange fraction, a sort pass accounts for 352,321,536 effective bytes, 161,480,704 simple integer operations, and 37,748,736 remainders. At the selected rates, memory service sets the pass time at about 641 \u00b5s before dispatch. The ROI also includes scalar setup, three allocations, table generation, an n-byte upload, reconstruction, an n-byte download, and two frees. The model allows host sort submissions to run ahead of device execution. It charges only the transformed string download, following model.py's explicit correction to the older inputs.yaml description.\n\nThe supplied hardware specifications identify sm_86, 49,140 MiB of memory, a maximum core clock of 2,100 MHz, and a 300 W limit. All effective rates are assumptions. I use 550 decimal GB/s for device service over the 32 MiB table and 8 MiB input, retaining the model's 8-byte gather factor to account for irregular byte reads and cache reuse. I assume 3,500 billion simple integer lane operations/s and 80 billion runtime remainders/s across the active GPU, allowing for divergent comparisons and the higher cost of remainder operations. I use 18 GB/s in each host-link direction for the 8 MiB pageable copies. The metadata supplies neither sustained rates nor negotiated link details.\n\nThe 4.5-character mean is a workload assumption. Independent ATCG rotations average 4/3 inspected characters, but later bitonic merge steps compare closer lexical ranks that share longer prefixes. The pass-averaged prefix length and effective gather traffic are the main uncertainties because they determine the dominant memory term. I retain the model's half-swap approximation and its uncalibrated fixed costs of 4 \u00b5s per host launch, 1 \u00b5s per device dispatch, 3 \u00b5s per copy, 10 \u00b5s per allocation, 5 \u00b5s per free, and 0.5 \u00b5s for setup. Only the analytical model was executed.",
+      "arguments": [
+        "--input",
+        "n8388608",
+        "--variant",
+        "default",
+        "--device-gbs",
+        "550",
+        "--integer-gops",
+        "3500",
+        "--mod-gops",
+        "80",
+        "--prefix-chars",
+        "4.5",
+        "--h2d-gbs",
+        "18",
+        "--d2h-gbs",
+        "18"
+      ],
+      "measurements": [
+        {
+          "run_id": "20261202T182935Z-1098627",
+          "roi_wall_s": 0.09351386,
+          "predicted_over_measured": 1.9069815363598273,
+          "signed_error_percent": 90.69815363598272
+        }
+      ],
+      "status": "compared",
+      "prediction": {
+        "input": "n8388608",
+        "variant": "default",
+        "predicted_seconds": 0.1783292044137378
+      }
+    }
+  ]
+}

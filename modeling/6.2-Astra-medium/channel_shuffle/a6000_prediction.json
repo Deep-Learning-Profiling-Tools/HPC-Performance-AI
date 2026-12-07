@@ -1,0 +1,52 @@
+{
+  "benchmark": "channel_shuffle",
+  "codex_model": "gpt-6.2-astra",
+  "reasoning_effort": "medium",
+  "measurement_source": "/home/lld/Genesis/HPC-Performance-AI/results/timing/summary_level1.csv",
+  "workloads": [
+    {
+      "metadata": {
+        "case": "default",
+        "input_id": "",
+        "version": "",
+        "inputs_argv": "[\"/home/lld/Genesis/HPC-Performance-AI/build/level1/channel_shuffle/channel_shuffle_cuda\", \"2\", \"224\", \"224\", \"1\", \"nhwc\", \"1\", \"32\"]",
+        "inputs_env": "",
+        "platform": "nvidia-rtx-a6000.cuda13.0",
+        "device_product": "RTX A6000",
+        "device_arch": "sm_86",
+        "device_count": "8",
+        "device_memory_mib": "49140",
+        "device_core_clock_max_mhz": "2100",
+        "device_power_limit_w": "300",
+        "host_cpu_model": "AMD EPYC 7643 48-Core Processor"
+      },
+      "method": "Predicted ROI wall time is 0.000957168 s on one RTX A6000. The seven launch tokens exactly match the inputs.yaml entry for 2 groups, 224 \u00d7 224 pixels, one launch, NHWC, batch 1, and 32 channels. That entry specifies one GPU out of the eight installed. The default case and empty version match the model's sole CUDA implementation, default.\n\nEach FP32 tensor occupies B = 1 \u00d7 32 \u00d7 224 \u00d7 224 \u00d7 4 = 6,422,528 bytes. Assume 16 decimal GB/s in each direction for pageable host transfers, allowing for staging and using equal rates because the metadata gives no directional measurements. Upload and download each take 401.408 \u00b5s plus the 4 \u00b5s copy intercept. The NHWC kernel time is the maximum of three terms: 2B at an assumed 600 GB/s of useful global bandwidth (21.408 \u00b5s), 2B at the default 5,000 GB/s of shared bandwidth (2.569 \u00b5s), and 50,176 pixel blocks at the default 500 million blocks/s (100.352 \u00b5s). The 600 GB/s override allows for imperfect global-memory utilization on the A6000. The block-rate term dominates because each 256-thread block handles just 32 channels and incurs a barrier. The shared and block rates are illustrative defaults retained because the supplied metadata provides no calibration for this kernel. The NCHW rate is unused.\n\nThe model sums the dependent stages. Its warm-context defaults add 54 \u00b5s: two allocations at 12 \u00b5s each, two frees at 8 \u00b5s each, two copy intercepts at 4 \u00b5s each, one launch at 5 \u00b5s, and 1 \u00b5s of host work. These are retained as unmeasured per-call estimates. The synchronous download already accounts for waiting on the kernel. Pageable copies contribute most of the prediction, so actual host-link throughput and NUMA placement are the largest uncertainties. All effective rates are assumptions. The reported 2,100 MHz maximum clock and 300 W power limit do not establish sustained bandwidth or block throughput.",
+      "arguments": [
+        "--input",
+        "nhwc-n1-c32-g2-w224-h224-rep1",
+        "--variant",
+        "default",
+        "--h2d-gbps",
+        "16",
+        "--d2h-gbps",
+        "16",
+        "--device-gbps",
+        "600"
+      ],
+      "measurements": [
+        {
+          "run_id": "20261202T182935Z-1098627",
+          "roi_wall_s": 0.004830514,
+          "predicted_over_measured": 0.19815034176487223,
+          "signed_error_percent": -80.18496582351278
+        }
+      ],
+      "status": "compared",
+      "prediction": {
+        "input": "nhwc-n1-c32-g2-w224-h224-rep1",
+        "variant": "default",
+        "predicted_seconds": 0.000957168
+      }
+    }
+  ]
+}

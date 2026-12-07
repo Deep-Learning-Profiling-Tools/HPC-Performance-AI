@@ -1,0 +1,200 @@
+{
+  "benchmark": "binary_search",
+  "codex_model": "gpt-6.2-astra",
+  "reasoning_effort": "medium",
+  "measurement_source": "/home/lld/Genesis/HPC-Performance-AI/results/timing/summary_level1.csv",
+  "workloads": [
+    {
+      "metadata": {
+        "case": "default@bs1",
+        "input_id": "",
+        "version": "bs1",
+        "inputs_argv": "[\"/home/lld/Genesis/HPC-Performance-AI/build/level1/binary_search/binary_search_bs1_cuda\", \"8388608\", \"1\"]",
+        "inputs_env": "",
+        "platform": "nvidia-rtx-a6000.cuda13.0",
+        "device_product": "RTX A6000",
+        "device_arch": "sm_86",
+        "device_count": "8",
+        "device_memory_mib": "49140",
+        "device_core_clock_max_mhz": "2100",
+        "device_power_limit_w": "300",
+        "host_cpu_model": "AMD EPYC 7643 48-Core Processor"
+      },
+      "method": "Model prediction: 0.021899115 s. The launch arguments 8388608 and 1 match registered input n8388608-r1, with 16,777,216 queries and one launch. The executable suffix, case and version select bs1, the 23-level interval bisection. inputs.yaml specifies one GPU out of the eight installed. For all four workloads the ROI sums 96 MiB uploaded, kernel time, 128 MiB downloaded and 54 \u00b5s of fixed costs. Kernel time takes the maximum of issue work, cache-sector traffic and DRAM traffic divided by their respective rates, plus the bs4 barrier when applicable. The shared A6000 overrides are assumptions. Pageable host staging motivates 16 GB/s upload and 15 GB/s download. Dependent, scattered probes motivate 420 GB/s DRAM and 1800 GB/s cache service, with 4 MiB of effective key residency allowing for streaming interference. The supplied 49,140 MiB device capacity accommodates the 224 MiB footprint. Actual link throughput, key residency and sector service rates are unspecified. The model's illustrative defaults of 3500 billion lane-operation equivalents/s, 12 \u00b5s per allocation, 4 \u00b5s per copy, 5 \u00b5s per launch and 1 \u00b5s residual are retained because the supplied 2100 MHz maximum clock and 300 W power limit do not determine these costs.",
+      "arguments": [
+        "--input",
+        "n8388608-r1",
+        "--variant",
+        "bs1",
+        "--h2d-gbs",
+        "16",
+        "--d2h-gbs",
+        "15",
+        "--dram-gbs",
+        "420",
+        "--cache-gbs",
+        "1800",
+        "--cache-mib",
+        "4"
+      ],
+      "measurements": [
+        {
+          "run_id": "20261202T182935Z-1098627",
+          "roi_wall_s": 0.029845593,
+          "predicted_over_measured": 0.7337470236616562,
+          "signed_error_percent": -26.62529763383438
+        }
+      ],
+      "status": "compared",
+      "prediction": {
+        "input": "n8388608-r1",
+        "variant": "bs1",
+        "predicted_seconds": 0.02189911503316716
+      }
+    },
+    {
+      "metadata": {
+        "case": "default@bs2",
+        "input_id": "",
+        "version": "bs2",
+        "inputs_argv": "[\"/home/lld/Genesis/HPC-Performance-AI/build/level1/binary_search/binary_search_bs2_cuda\", \"8388608\", \"1\"]",
+        "inputs_env": "",
+        "platform": "nvidia-rtx-a6000.cuda13.0",
+        "device_product": "RTX A6000",
+        "device_arch": "sm_86",
+        "device_count": "8",
+        "device_memory_mib": "49140",
+        "device_core_clock_max_mhz": "2100",
+        "device_power_limit_w": "300",
+        "host_cpu_model": "AMD EPYC 7643 48-Core Processor"
+      },
+      "method": "Model prediction: 0.021899115 s. The launch pair matches n8388608-r1 and its one-GPU configuration. The case, version and executable select bs2, the bounds-checked bitwise search. It computes the starting step per thread and skips the final key load for one possible query rank. The model assigns bs2 and bs1 the same probe traffic. Their issue counts differ, but DRAM service determines both kernel times at the assumed rates. The ROI adds the same 96 MiB upload, 128 MiB download and 54 \u00b5s fixed overhead as workload 0. All hardware assumptions and retained defaults are shared. The predicted tie depends on the model's uniform query ranks and its effective rates for dependent probes.",
+      "arguments": [
+        "--input",
+        "n8388608-r1",
+        "--variant",
+        "bs2",
+        "--h2d-gbs",
+        "16",
+        "--d2h-gbs",
+        "15",
+        "--dram-gbs",
+        "420",
+        "--cache-gbs",
+        "1800",
+        "--cache-mib",
+        "4"
+      ],
+      "measurements": [
+        {
+          "run_id": "20261202T182935Z-1098627",
+          "roi_wall_s": 0.047488425,
+          "predicted_over_measured": 0.46114637478853343,
+          "signed_error_percent": -53.88536252114666
+        }
+      ],
+      "status": "compared",
+      "prediction": {
+        "input": "n8388608-r1",
+        "variant": "bs2",
+        "predicted_seconds": 0.02189911503316716
+      }
+    },
+    {
+      "metadata": {
+        "case": "default@bs3",
+        "input_id": "",
+        "version": "bs3",
+        "inputs_argv": "[\"/home/lld/Genesis/HPC-Performance-AI/build/level1/binary_search/binary_search_bs3_cuda\", \"8388608\", \"1\"]",
+        "inputs_env": "",
+        "platform": "nvidia-rtx-a6000.cuda13.0",
+        "device_product": "RTX A6000",
+        "device_arch": "sm_86",
+        "device_count": "8",
+        "device_memory_mib": "49140",
+        "device_core_clock_max_mhz": "2100",
+        "device_power_limit_w": "300",
+        "host_cpu_model": "AMD EPYC 7643 48-Core Processor"
+      },
+      "method": "Model prediction: 0.021899115 s. The launch pair matches n8388608-r1 and its one-GPU configuration. The case, version and executable select bs3, which computes the starting step per thread and clamps an out-of-range candidate to the sentinel. Each query therefore makes all 23 probes. The extra load relative to bs2 occurs for only one rank among 8,388,607 under the model's uniform-rank assumption. DRAM service determines the kernel term, giving essentially the same ROI at this precision. The 96 MiB upload, 128 MiB download, fixed API costs, effective rates and cache-residency assumption are shared with workload 0. Compiler lowering and actual cache reuse could change the relative times.",
+      "arguments": [
+        "--input",
+        "n8388608-r1",
+        "--variant",
+        "bs3",
+        "--h2d-gbs",
+        "16",
+        "--d2h-gbs",
+        "15",
+        "--dram-gbs",
+        "420",
+        "--cache-gbs",
+        "1800",
+        "--cache-mib",
+        "4"
+      ],
+      "measurements": [
+        {
+          "run_id": "20261202T182935Z-1098627",
+          "roi_wall_s": 0.047276346,
+          "predicted_over_measured": 0.46321505402503876,
+          "signed_error_percent": -53.67849459749612
+        }
+      ],
+      "status": "compared",
+      "prediction": {
+        "input": "n8388608-r1",
+        "variant": "bs3",
+        "predicted_seconds": 0.021899115166496425
+      }
+    },
+    {
+      "metadata": {
+        "case": "default@bs4",
+        "input_id": "",
+        "version": "bs4",
+        "inputs_argv": "[\"/home/lld/Genesis/HPC-Performance-AI/build/level1/binary_search/binary_search_bs4_cuda\", \"8388608\", \"1\"]",
+        "inputs_env": "",
+        "platform": "nvidia-rtx-a6000.cuda13.0",
+        "device_product": "RTX A6000",
+        "device_arch": "sm_86",
+        "device_count": "8",
+        "device_memory_mib": "49140",
+        "device_core_clock_max_mhz": "2100",
+        "device_power_limit_w": "300",
+        "host_cpu_model": "AMD EPYC 7643 48-Core Processor"
+      },
+      "method": "Model prediction: 0.021964651 s. The launch pair matches n8388608-r1 and its one-GPU configuration. The case, version and executable select bs4. It performs the same 23 clamped probes as bs3, but thread zero computes the starting step once per 256-thread block and shares it across that block. Reduced setup work leaves DRAM service as the largest kernel term. The model then adds 65,536 blocks \u00d7 1 ns/block = 65.536 \u00b5s to the bs3 prediction. The 1 ns default represents exposed barrier cost amortized across concurrent blocks. It is retained because no barrier calibration is supplied. Transfer volumes, effective rates, fixed API costs and their uncertainties are shared with workload 0.",
+      "arguments": [
+        "--input",
+        "n8388608-r1",
+        "--variant",
+        "bs4",
+        "--h2d-gbs",
+        "16",
+        "--d2h-gbs",
+        "15",
+        "--dram-gbs",
+        "420",
+        "--cache-gbs",
+        "1800",
+        "--cache-mib",
+        "4"
+      ],
+      "measurements": [
+        {
+          "run_id": "20261202T182935Z-1098627",
+          "roi_wall_s": 0.030445431,
+          "predicted_over_measured": 0.7214432657069766,
+          "signed_error_percent": -27.855673429302342
+        }
+      ],
+      "status": "compared",
+      "prediction": {
+        "input": "n8388608-r1",
+        "variant": "bs4",
+        "predicted_seconds": 0.021964651166496423
+      }
+    }
+  ]
+}

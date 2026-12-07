@@ -1,0 +1,52 @@
+{
+  "benchmark": "adam",
+  "codex_model": "gpt-6.2-astra",
+  "reasoning_effort": "medium",
+  "measurement_source": "/home/lld/Genesis/HPC-Performance-AI/results/timing/summary_level1.csv",
+  "workloads": [
+    {
+      "metadata": {
+        "case": "default",
+        "input_id": "",
+        "version": "",
+        "inputs_argv": "[\"/home/lld/Genesis/HPC-Performance-AI/build/level1/adam/adam_cuda\", \"524288\", \"200\", \"100\"]",
+        "inputs_env": "",
+        "platform": "nvidia-rtx-a6000.cuda13.0",
+        "device_product": "RTX A6000",
+        "device_arch": "sm_86",
+        "device_count": "8",
+        "device_memory_mib": "49140",
+        "device_core_clock_max_mhz": "2100",
+        "device_power_limit_w": "300",
+        "host_cpu_model": "AMD EPYC 7643 48-Core Processor"
+      },
+      "method": "Predicted timed ROI is 0.14073 s on one RTX A6000. The launch tuple matches the registered default input exactly: 524288 FP32 elements, 200 steps per launch and 100 launches. The default case and empty version select the model's sole CUDA implementation. inputs.yaml specifies one GPU for this input. Eight GPUs are installed. Each launch uses 2048 blocks of 256 threads, and successive launches update the same m, v and p arrays in one stream.\n\nFor N elements and T steps, the kernel time is the maximum of five service times. The work counts per launch are N(5+11T) ordinary FP32 operations, N(1+3T) divides, 2NT powf results, NT sqrtf results and 28N bytes of device traffic. The last count assumes the default state-reload fraction of zero because each thread can retain its state across steps. I assume 600 GB/s effective device bandwidth for coalesced accesses and 16 GB/s in each direction for pageable host transfers, allowing for staging. These are single-card estimates. The supplied 2100 MHz maximum clock and 300 W power limit do not establish sustained rates. I retain the model's illustrative 20000 GFLOP/s for ordinary FP32 and 1000, 150 and 1000 billion lane results/s for divide, powf and sqrtf, respectively, because the supplied files provide no compiler-specific calibration. At those rates, the two powf evaluations per element per step set the kernel time at 1.3981 ms per launch.\n\nSetup includes four allocations and four uploads totaling 8388608 bytes. The launch stage takes H+G+99\u00d7max(H,G), where H is host submission time and G is dispatch plus kernel time. Finish includes a 2097152-byte download of p and residual synchronization. I retain the unmeasured fixed costs of 10 \u00b5s per allocation, 3 \u00b5s per copy, 5 \u00b5s per submission, 2 \u00b5s per dispatch and 1 \u00b5s for final synchronization. The largest uncertainty is how the compiler evaluates the warp-uniform powf operands. A change in their effective rate directly changes the dominant term. Dependency stalls and the model's assumption of ideal overlap between math pipelines also affect accuracy.",
+      "arguments": [
+        "--input",
+        "n524288-t200",
+        "--variant",
+        "default",
+        "--memory-gbs",
+        "600",
+        "--h2d-gbs",
+        "16",
+        "--d2h-gbs",
+        "16"
+      ],
+      "measurements": [
+        {
+          "run_id": "20261202T182935Z-1098627",
+          "roi_wall_s": 0.029331256,
+          "predicted_over_measured": 4.797833864780061,
+          "signed_error_percent": 379.7833864780061
+        }
+      ],
+      "status": "compared",
+      "prediction": {
+        "input": "n524288-t200",
+        "variant": "default",
+        "predicted_seconds": 0.14072649333333334
+      }
+    }
+  ]
+}

@@ -1,0 +1,54 @@
+{
+  "benchmark": "pressure",
+  "codex_model": "gpt-6.2-astra",
+  "reasoning_effort": "medium",
+  "measurement_source": "/home/lld/Genesis/HPC-Performance-AI/results/timing/summary_level1.csv",
+  "workloads": [
+    {
+      "metadata": {
+        "case": "default",
+        "input_id": "",
+        "version": "",
+        "inputs_argv": "[\"/home/lld/Genesis/HPC-Performance-AI/build/level1/pressure/pressure_cuda\", \"1700000\", \"1\"]",
+        "inputs_env": "",
+        "platform": "nvidia-rtx-a6000.cuda13.0",
+        "device_product": "RTX A6000",
+        "device_arch": "sm_86",
+        "device_count": "8",
+        "device_memory_mib": "49140",
+        "device_core_clock_max_mhz": "2100",
+        "device_power_limit_w": "300",
+        "host_cpu_model": "AMD EPYC 7643 48-Core Processor"
+      },
+      "method": "Predicted ROI wall time is 0.006164 s. The launch arguments 1700000 and 1 exactly match the registered size1700000-r1 input in inputs.yaml, with 1,700,000 doubles per array and one kernel pair. The default case and empty version select the model's Base_CUDA implementation. The registry specifies one GPU for this input. Eight is the machine inventory.\n\nThe ROI includes five device allocations of 13.6 MB each, five serial pageable uploads totaling 68 MB, two ordered kernel launches, synchronization, and two downloads totaling 27.2 MB. I assume effective rates of 16 GB/s in each transfer direction to account for host staging. The supplied metadata gives no negotiated PCIe link or NUMA placement to justify a more precise or asymmetric estimate. At these rates, transfers take 5.950 ms before fixed copy costs and dominate the prediction.\n\nFor the coalesced kernels, I assume 600 GB/s of effective logical device bandwidth and 500 GFLOP/s of effective FP64 throughput on the RTX A6000. These are modeling assumptions. The reported 2100 MHz maximum clock and 300 W power limit do not establish sustained rates. Using decimal giga units, kernel 1 takes the maximum of 16N bytes divided by device bandwidth and 2N operations divided by FP64 throughput. Kernel 2 takes the maximum of the corresponding times for 32N bytes, N FP64 operations, and 7N predicate operations. I retain the default 5000 Gop/s predicate rate because predicate issue is below the memory-time bound. Device memory traffic sets both kernel times at 45.33 and 90.67 microseconds before dispatch.\n\nI retain the model's warm-context fixed costs because the supplied files give no machine-specific API latencies. Allocation costs 10 microseconds per call, copy setup 3 per call, host submission 3 per launch, device dispatch 1 per launch, error checking 0.2, and final synchronization 2. The second submission and error check overlap queued GPU work. Allocations contribute 50 microseconds, copy setup contributes 21, and the kernel loop including synchronization contributes 143. Effective pageable transfer rates are the largest uncertainty for this single repetition.",
+      "arguments": [
+        "--input",
+        "size1700000-r1",
+        "--variant",
+        "default",
+        "--device-gbs",
+        "600",
+        "--fp64-gflops",
+        "500",
+        "--h2d-gbs",
+        "16",
+        "--d2h-gbs",
+        "16"
+      ],
+      "measurements": [
+        {
+          "run_id": "20261202T182935Z-1098627",
+          "roi_wall_s": 0.007487302,
+          "predicted_over_measured": 0.8232605015798747,
+          "signed_error_percent": -17.673949842012526
+        }
+      ],
+      "status": "compared",
+      "prediction": {
+        "input": "size1700000-r1",
+        "variant": "default",
+        "predicted_seconds": 0.006163999999999999
+      }
+    }
+  ]
+}

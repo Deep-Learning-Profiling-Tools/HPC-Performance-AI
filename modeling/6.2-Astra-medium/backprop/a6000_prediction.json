@@ -1,0 +1,56 @@
+{
+  "benchmark": "backprop",
+  "codex_model": "gpt-6.2-astra",
+  "reasoning_effort": "medium",
+  "measurement_source": "/home/lld/Genesis/HPC-Performance-AI/results/timing/summary_level1.csv",
+  "workloads": [
+    {
+      "metadata": {
+        "case": "default",
+        "input_id": "",
+        "version": "",
+        "inputs_argv": "[\"/home/lld/Genesis/HPC-Performance-AI/build/level1/backprop/backprop_cuda\", \"65536\"]",
+        "inputs_env": "",
+        "platform": "nvidia-rtx-a6000.cuda13.0",
+        "device_product": "RTX A6000",
+        "device_arch": "sm_86",
+        "device_count": "8",
+        "device_memory_mib": "49140",
+        "device_core_clock_max_mhz": "2100",
+        "device_power_limit_w": "300",
+        "host_cpu_model": "AMD EPYC 7643 48-Core Processor"
+      },
+      "method": "Predicted synchronized ROI wall time is 0.00353 s for one training step. The launch argument 65536 matches the registered n65536 input, which inputs.yaml identifies as the default variant with one GPU. The version field is empty. The network has 65,536 inputs, 16 hidden units and one output. Both kernels launch 4,096 blocks of 256 threads on one of the eight installed RTX A6000s.\n\nThe model sums the stages in execution order. On the EPYC 7643, flattening the two weight matrices moves 18.87 MB of useful data. I assume 10 GB/s for this serial loop to account for row-pointer reads and first writes to newly allocated pages, giving 1.89 ms. Five uploads totaling 13.63 MB and three downloads totaling 4.98 MB contribute another 1.40 ms of payload time. I assume effective pageable-copy rates of 13 GB/s to the GPU and 14 GB/s from it. The negotiated link, NUMA placement and staging costs are unspecified. Host packing and transfers dominate the estimate.\n\nEach kernel takes its launch latency plus the larger of operations divided by compute rate and useful bytes divided by bandwidth. The grid exceeds the default 160-block saturation threshold. I assume 400 GB/s of useful GPU bandwidth to allow for tile accesses and row misalignment. I retain 5,000 GOP/s for FP32 forward work and use 450 GOP/s for mixed-precision adjustment to allow for double arithmetic and casts. Both kernels are bandwidth-limited under these assumptions, taking about 22 and 43 microseconds respectively before launch costs.\n\nFor the host layer I retain the model defaults of 8 GB/s for strided partial reads and 1 billion dependent additions/s. The latter sets the 65.5-microsecond reduction time. The small remaining layer uses 4 GOP/s and 40 ns per sigmoid. With no platform-specific API costs supplied, I retain 1 microsecond per host allocation (3), 10 per device allocation (6), 4 per copy (8), 5 per launch (2), and 2 for the forward synchronization and error check, totaling 107 microseconds. All rates and latencies are modeling assumptions. The supplied 2,100 MHz maximum clock and 300 W power limit do not establish sustained throughput.",
+      "arguments": [
+        "--input",
+        "n65536",
+        "--variant",
+        "default",
+        "--pack-gbs",
+        "10",
+        "--h2d-gbs",
+        "13",
+        "--d2h-gbs",
+        "14",
+        "--gpu-gbs",
+        "400",
+        "--adjust-gops",
+        "450"
+      ],
+      "measurements": [
+        {
+          "run_id": "20261202T182935Z-1098627",
+          "roi_wall_s": 0.010769338,
+          "predicted_over_measured": 0.32784287397881196,
+          "signed_error_percent": -67.2157126021188
+        }
+      ],
+      "status": "compared",
+      "prediction": {
+        "input": "n65536",
+        "variant": "default",
+        "predicted_seconds": 0.0035306507207692305
+      }
+    }
+  ]
+}
